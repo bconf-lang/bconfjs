@@ -1,0 +1,10 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "types": [],
+        "customConditions": ["browser"]
+    },
+    "include": ["src/**/*.js", "src/**/*.ts"],
+    "exclude": ["src/**/*.node.js", "src/**/*.node.ts", "src/**/*.test.js", "src/**/*.test.ts"]
+}

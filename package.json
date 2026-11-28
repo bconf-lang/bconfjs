@@ -8,6 +8,7 @@
     "type": "module",
     "main": "src/index.js",
     "scripts": {
+        "test": "node --test \"src/**.test.js\"",
         "lint": "oxlint",
         "format": "oxfmt"
     },

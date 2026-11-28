@@ -119,38 +119,38 @@ export class Lexer {
      * @returns {number}
      */
     #peek(offset = 0) {
-        const cp = this.#input.codePointAt(this.#offset + offset);
-        if (cp === undefined) {
+        const codepoint = this.#input.codePointAt(this.#offset + offset);
+        if (codepoint === undefined) {
             return EOF;
         }
 
-        return cp;
+        return codepoint;
     }
 
     /** @returns {number} */
     #advance() {
-        let cp = this.#input.codePointAt(this.#offset);
-        if (cp === undefined) {
+        let codepoint = this.#input.codePointAt(this.#offset);
+        if (codepoint === undefined) {
             return EOF;
         }
 
-        const units = cp > 0xffff ? 2 : 1;
+        const units = codepoint > 0xffff ? 2 : 1;
         this.#offset += units;
 
         // Normalizing CRLF newlines to just LF
-        if (cp === Char.CR && this.#peek() === Char.LF) {
+        if (codepoint === Char.CR && this.#peek() === Char.LF) {
             this.#offset++;
-            cp = Char.LF;
+            codepoint = Char.LF;
         }
 
-        if (cp === Char.LF) {
+        if (codepoint === Char.LF) {
             this.#row++;
             this.#col = 0;
         } else {
             this.#col++;
         }
 
-        return cp;
+        return codepoint;
     }
 
     /**
@@ -183,18 +183,20 @@ export class Lexer {
     }
 
     /**
-     * @param {number} cp
+     * @param {number} codepoint
      * @param {LexerContext['stringDelim']} delim
      * @returns {boolean}
      */
-    #atStringDelimiter(cp, delim) {
+    #atStringDelimiter(codepoint, delim) {
         if (delim === StringTypes.MultiLine) {
             return (
-                cp === Char.DQuote && this.#peek(1) === Char.DQuote && this.#peek(2) === Char.DQuote
+                codepoint === Char.DQuote &&
+                this.#peek(1) === Char.DQuote &&
+                this.#peek(2) === Char.DQuote
             );
         }
 
-        return cp === Char.DQuote;
+        return codepoint === Char.DQuote;
     }
 
     /** @param {number} max */
@@ -291,15 +293,15 @@ export class Lexer {
     }
 
     /**
-     * @param {number} cp
+     * @param {number} codepoint
      * @returns {boolean}
      */
-    #isNewline(cp) {
-        if (cp === Char.LF) {
+    #isNewline(codepoint) {
+        if (codepoint === Char.LF) {
             return true;
         }
 
-        if (cp === Char.CR && this.#peek(1) === Char.LF) {
+        if (codepoint === Char.CR && this.#peek(1) === Char.LF) {
             return true;
         }
 
@@ -317,7 +319,7 @@ export class Lexer {
                 // Prevent creating an additional empty TokenText token when reaching the end
                 // of the comment, otherwise if there was text before reaching the end, it will
                 // be returned properly
-                if (this.#offset == loc.offset) {
+                if (this.#offset === loc.offset) {
                     return this.#readToken();
                 }
 
@@ -373,7 +375,7 @@ export class Lexer {
         const loc = this.#createSourceLocation();
 
         if (isIdentifierChar(this.#peek())) {
-            let ident = this.#readIdentifier();
+            const ident = this.#readIdentifier();
 
             if (ident === Keyword.True || ident === Keyword.False) {
                 return this.#createToken(TokenTypes.Boolean, ident, loc);
@@ -648,66 +650,66 @@ class ContextStack {
 }
 
 /**
- * @param {number} cp
+ * @param {number} codepoint
  * @returns {boolean}
  */
-function isHexDigit(cp) {
+function isHexDigit(codepoint) {
     return (
-        (cp >= 0x30 /** 0 */ && cp <= 0x39) /** 9 */ ||
-        (cp >= 0x41 /** A */ && cp <= 0x46) /** F */ ||
-        (cp >= 0x61 /** A */ && cp <= 0x66) /** F */
+        (codepoint >= 0x30 /** 0 */ && codepoint <= 0x39) /** 9 */ ||
+        (codepoint >= 0x41 /** A */ && codepoint <= 0x46) /** F */ ||
+        (codepoint >= 0x61 /** A */ && codepoint <= 0x66) /** F */
     );
 }
 
 /**
- * @param {number} cp
+ * @param {number} codepoint
  * @returns {boolean}
  */
-function isIdentifierChar(cp) {
+function isIdentifierChar(codepoint) {
     return (
-        cp === 0x21 ||
-        cp === 0x23 ||
-        (cp >= 0x25 && cp <= 0x26) ||
-        (cp >= 0x2a && cp <= 0x2b) ||
-        cp === 0x2d ||
-        (cp >= 0x30 && cp <= 0x3a) ||
-        (cp >= 0x41 && cp <= 0x5a) ||
-        cp === 0x5c ||
-        (cp >= 0x5e && cp <= 0x5f) ||
-        (cp >= 0x61 && cp <= 0x7a) ||
-        cp === 0x7e ||
-        (cp >= 0xa1 && cp <= 0xd7ff) ||
-        (cp >= 0xe000 && cp <= 0x10ffff)
+        codepoint === 0x21 ||
+        codepoint === 0x23 ||
+        (codepoint >= 0x25 && codepoint <= 0x26) ||
+        (codepoint >= 0x2a && codepoint <= 0x2b) ||
+        codepoint === 0x2d ||
+        (codepoint >= 0x30 && codepoint <= 0x3a) ||
+        (codepoint >= 0x41 && codepoint <= 0x5a) ||
+        codepoint === 0x5c ||
+        (codepoint >= 0x5e && codepoint <= 0x5f) ||
+        (codepoint >= 0x61 && codepoint <= 0x7a) ||
+        codepoint === 0x7e ||
+        (codepoint >= 0xa1 && codepoint <= 0xd7ff) ||
+        (codepoint >= 0xe000 && codepoint <= 0x10ffff)
     );
 }
 
 /**
- * @param {number} cp
+ * @param {number} codepoint
  * @param {number} type
  * @returns {boolean}
  */
-function isAllowedStringChar(cp, type) {
+function isAllowedStringChar(codepoint, type) {
     return (
-        (type === StringTypes.MultiLine && (cp === Char.Tab || cp === Char.LF)) ||
-        cp === 0x20 ||
-        cp === 0x21 ||
-        (cp >= 0x23 && cp <= 0x5b) ||
-        (cp >= 0x5d && cp <= 0x7e) ||
-        (cp >= 0xa0 && cp <= 0xd7ff) ||
-        (cp >= 0xe000 && cp <= 0x10ffff)
+        (type === StringTypes.MultiLine && (codepoint === Char.Tab || codepoint === Char.LF)) ||
+        codepoint === 0x20 ||
+        codepoint === 0x21 ||
+        (codepoint >= 0x23 && codepoint <= 0x5b) ||
+        (codepoint >= 0x5d && codepoint <= 0x7e) ||
+        (codepoint >= 0xa0 && codepoint <= 0xd7ff) ||
+        (codepoint >= 0xe000 && codepoint <= 0x10ffff)
     );
 }
 
 /**
- * @param {number} cp
+ * @param {number} codepoint
  * @returns {boolean}
  */
-function isAllowedCommentChar(cp) {
+function isAllowedCommentChar(codepoint) {
     return (
-        cp === Char.Tab ||
-        (cp >= 0x20 && cp <= 0x7e) ||
-        (cp >= 0xa0 && cp <= 0xd7ff) ||
-        (cp >= 0xe000 && cp <= 0x10ffff)
+        codepoint === Char.Tab ||
+        (codepoint >= 0x20 && codepoint <= 0x7e) ||
+        (codepoint >= 0xa0 && codepoint <= 0xd7ff) ||
+        (codepoint >= 0xe000 && codepoint <= 0x10ffff)
     );
 }
 

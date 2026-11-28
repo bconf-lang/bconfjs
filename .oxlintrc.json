@@ -1,10 +1,109 @@
 {
     "$schema": "./node_modules/oxlint/configuration_schema.json",
-    "plugins": ["typescript", "unicorn", "oxc"],
+    "plugins": ["typescript", "unicorn", "oxc", "jsdoc", "import", "promise", "node"],
     "categories": {
-        "correctness": "error"
+        "correctness": "error",
+        "suspicious": "warn",
+        "perf": "warn"
     },
-    "rules": {},
+    "options": {
+        "typeAware": true,
+        "reportUnusedDisableDirectives": "warn"
+    },
+    "rules": {
+        "no-underscore-dangle": "off",
+
+        "eqeqeq": "error",
+        "curly": "error",
+        "no-var": "error",
+        "prefer-const": "error",
+        "no-else-return": "error",
+        "no-useless-return": "error",
+        "no-loop-func": "error",
+        "no-fallthrough": "error",
+        "no-sequences": "error",
+        "no-return-assign": "error",
+        "no-self-compare": "error",
+        "no-throw-literal": "error",
+        "no-constructor-return": "error",
+        "no-promise-executor-return": "error",
+        "no-param-reassign": "error",
+        "no-prototype-builtins": "error",
+        "no-duplicate-imports": ["error", { "allowSeparateTypeImports": true }],
+        "no-empty": ["error", { "allowEmptyCatch": true }],
+        "radix": "error",
+        "guard-for-in": "error",
+        "new-cap": "error",
+        "no-array-constructor": "error",
+        "no-object-constructor": "error",
+        "no-console": "warn",
+        "prefer-template": "warn",
+        "prefer-rest-params": "warn",
+        "prefer-spread": "warn",
+        "no-useless-computed-key": "warn",
+
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/no-explicit-any": "error",
+        "typescript/explicit-function-return-type": "error",
+        "typescript/explicit-module-boundary-types": "error",
+        "typescript/no-floating-promises": [
+            "error",
+            {
+                "allowForKnownSafeCalls": [
+                    {
+                        "from": "package",
+                        "name": [
+                            "describe",
+                            "test",
+                            "it",
+                            "suite",
+                            "before",
+                            "after",
+                            "beforeEach",
+                            "afterEach"
+                        ],
+                        "package": "node:test"
+                    }
+                ]
+            }
+        ],
+        "typescript/no-misused-promises": "error",
+        "typescript/no-unsafe-argument": "error",
+        "typescript/no-unsafe-assignment": "error",
+        "typescript/no-unsafe-call": "error",
+        "typescript/no-unsafe-member-access": "error",
+        "typescript/no-unsafe-return": "error",
+        "typescript/switch-exhaustiveness-check": [
+            "warn",
+            { "considerDefaultExhaustiveForUnions": true }
+        ],
+        "typescript/prefer-as-const": "error",
+        "typescript/no-empty-object-type": "error",
+        "typescript/no-unsafe-function-type": "error",
+        "typescript/no-wrapper-object-types": "error",
+        "typescript/no-invalid-void-type": "error",
+        "typescript/no-import-type-side-effects": "error",
+        "typescript/consistent-type-imports": "error",
+        "typescript/ban-ts-comment": "error",
+        "typescript/prefer-ts-expect-error": "error",
+        "typescript/no-require-imports": "error",
+        "typescript/no-namespace": "error",
+
+        "jsdoc/check-property-names": "error",
+        "jsdoc/check-tag-names": "error",
+        "jsdoc/empty-tags": "error",
+        "jsdoc/implements-on-classes": "error",
+        "jsdoc/no-defaults": "off",
+        "jsdoc/require-param": "error",
+        "jsdoc/require-property-description": "warn",
+        "jsdoc/require-param-name": "error",
+        "jsdoc/require-param-type": "error",
+        "jsdoc/require-property": "error",
+        "jsdoc/require-property-name": "error",
+        "jsdoc/require-property-type": "error",
+        "jsdoc/require-returns": "error",
+        "jsdoc/require-returns-type": "error"
+    },
     "env": {
         "builtin": true
     }

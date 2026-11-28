@@ -9,12 +9,13 @@
         "checkJs": true,
         "noEmit": true,
         "strict": true,
+        "noImplicitReturns": true,
         "noUncheckedIndexedAccess": true,
         "exactOptionalPropertyTypes": true,
         "isolatedModules": true,
         "verbatimModuleSyntax": true,
         "erasableSyntaxOnly": true,
-        "skipLibCheck": true
+        "skipLibCheck": false
     },
     "include": ["src/**/*.js", "src/**/*.ts"],
     "exclude": ["src/**/*.browser.js", "src/**/*.browser.ts"]

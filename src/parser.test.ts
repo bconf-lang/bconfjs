@@ -268,7 +268,7 @@ describe("Token streams", () => {
     test("reports a missing spread source at the end of a token stream", () => {
         const parser = new Parser([token(TokenTypes.Spread, "...", 0)]);
 
-        assert.throws(() => parser.parseDocument(), /Expected a value/);
+        assert.throws(() => parser.parseDocument(), /Expected a spread source/);
     });
 
     test("reports a missing array spread source", () => {
@@ -280,7 +280,7 @@ describe("Token streams", () => {
             token(TokenTypes.RightSquareBracket, "]", 10),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Expected a value/);
+        assert.throws(() => parser.parseDocument(), /Expected a spread source/);
     });
 
     test("reports an unterminated string at the end of a token stream", () => {
@@ -511,6 +511,37 @@ describe("Keys", () => {
         );
     });
 
+    test("allows a quoted key containing only an embedded value", () => {
+        const source = '"${$key}" = 1';
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath(
+                    [
+                        string(
+                            [
+                                embedded(
+                                    variable(
+                                        [varKey("$key", false, locate(source, 3))],
+                                        locate(source, 3),
+                                    ),
+                                    locate(source, 1),
+                                ),
+                            ],
+                            false,
+                            locate(source, 0),
+                        ),
+                    ],
+                    locate(source, 0),
+                ),
+                "=",
+                int(1, locate(source, 12)),
+                locate(source, 0),
+            ),
+        );
+    });
+
     test("parses quoted keys with embedded values", () => {
         assertDocument(
             '"${$prefix}_name" = true',
@@ -725,6 +756,18 @@ describe("Keys", () => {
 
     test("rejects a missing key after a dot at the end of input", () => {
         assert.throws(() => parse("value."), /Expected a key after `\.` but found end of input/);
+    });
+
+    test("rejects an empty quoted key", () => {
+        assert.throws(() => parse('"" = 1'), /Quoted keys cannot be empty/);
+    });
+
+    test("rejects an empty quoted key after a dot", () => {
+        assert.throws(() => parse('value."" = 1'), /Quoted keys cannot be empty/);
+    });
+
+    test("rejects an empty quoted key in a variable path", () => {
+        assert.throws(() => parse('value = $config.""'), /Quoted keys cannot be empty/);
     });
 
     test("rejects a multi-line string as a key", () => {
@@ -1618,6 +1661,18 @@ describe("Strings", () => {
                     ),
                     locate(source, 0),
                 ),
+            );
+        });
+        test("rejects a block literal embedded in a string", () => {
+            assert.throws(
+                () => parse('value = "${{ a = 1 }}"'),
+                /Embedded values cannot contain block or array literals/,
+            );
+        });
+        test("rejects an array literal embedded in a string", () => {
+            assert.throws(
+                () => parse('value = "${[1, 2]}"'),
+                /Embedded values cannot contain block or array literals/,
             );
         });
         test("rejects an empty embedded value", () => {
@@ -2815,6 +2870,32 @@ describe("Resolvers", () => {
         assert.throws(() => parse('value = (true "a")'), /Expected `\)`/);
     });
 
+    test("rejects primitive non-boolean resolver conditions", () => {
+        assert.throws(
+            () => parse('value = (1 => "a" | "b")'),
+            /Resolver conditions must be a boolean or dynamic value/,
+        );
+        assert.throws(
+            () => parse('value = ("x" => "a" | "b")'),
+            /Resolver conditions must be a boolean or dynamic value/,
+        );
+        assert.throws(
+            () => parse('value = (null => "a" | "b")'),
+            /Resolver conditions must be a boolean or dynamic value/,
+        );
+    });
+
+    test("rejects block and array resolver conditions", () => {
+        assert.throws(
+            () => parse('value = ({ a = 1 } => "a" | "b")'),
+            /Resolver conditions must be a boolean or dynamic value/,
+        );
+        assert.throws(
+            () => parse('value = ([1, 2] => "a" | "b")'),
+            /Resolver conditions must be a boolean or dynamic value/,
+        );
+    });
+
     test("throws when a resolver is not closed", () => {
         assert.throws(() => parse("a = (1"), /Expected `\)`/);
     });
@@ -3678,6 +3759,13 @@ describe("Spreads", () => {
                 locate(source, 0),
             ),
         );
+    });
+
+    test("rejects primitive spread sources", () => {
+        assert.throws(() => parse('value = [..."abc"]'), /Expected a spread source/);
+        assert.throws(() => parse("value = [...1]"), /Expected a spread source/);
+        assert.throws(() => parse("value = [...true]"), /Expected a spread source/);
+        assert.throws(() => parse("value = [...null]"), /Expected a spread source/);
     });
 
     test("rejects a spread as a directive argument", () => {
@@ -4648,6 +4736,79 @@ describe("Error recovery", () => {
                     ],
                     locate(source, 8),
                 ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an embedded block literal as a bad expression", () => {
+        const source = 'value = "${{ a = 1 }}"';
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string(
+                    [embedded(createBadExpression(locate(source, 11)), locate(source, 9))],
+                    false,
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an invalid spread source as a bad array item", () => {
+        const source = "value = [...1]";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array([createBadExpression(locate(source, 12))], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an invalid resolver condition as a bad expression", () => {
+        const source = 'value = (1 => "a" | "b")';
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            string([text("a", locate(source, 15))], false, locate(source, 14)),
+                            locate(source, 9),
+                            createBadExpression(locate(source, 9)),
+                        ),
+                        branch(
+                            string([text("b", locate(source, 21))], false, locate(source, 20)),
+                            locate(source, 20),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an empty quoted key and continues with the value", () => {
+        const source = '"" = 1';
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([createBadExpression(locate(source, 0))], locate(source, 0)),
+                "=",
+                int(1, locate(source, 5)),
                 locate(source, 0),
             ),
         );

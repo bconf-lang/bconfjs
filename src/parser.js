@@ -7,6 +7,7 @@
  *   CommentNode,
  *   DirectiveNode,
  *   DocumentNode,
+ *   EmbeddedValueChunk,
  *   Expression,
  *   IdentifierNode,
  *   IndexComponent,
@@ -560,8 +561,19 @@ export class Parser {
                 }
 
                 return this.#parseIndexComponent();
-            case TokenTypes.DoubleQuote:
-                return this.#parseString();
+            case TokenTypes.DoubleQuote: {
+                const key = this.#parseString();
+
+                if (key.type === "string" && key.chunks.length === 0) {
+                    if (!this.#recover) {
+                        this.#error(token, "Quoted keys cannot be empty", createBadExpression);
+                    }
+
+                    return createBadExpression(token.loc);
+                }
+
+                return key;
+            }
             default:
                 return this.#error(
                     token,
@@ -634,6 +646,25 @@ export class Parser {
         this.#attachInnerComments(component, comments.inner);
         this.#advance();
         return component;
+    }
+
+    /** @returns {Expression} */
+    #parseEmbeddedValue() {
+        const token = this.#peek();
+
+        if (
+            token.type === TokenTypes.LeftCurlyBrace ||
+            token.type === TokenTypes.LeftSquareBracket
+        ) {
+            return this.#error(
+                token,
+                "Embedded values cannot contain block or array literals",
+                createBadExpression,
+                EMBEDDED_STOP,
+            );
+        }
+
+        return this.#parseValue(EMBEDDED_STOP);
     }
 
     /**
@@ -769,7 +800,7 @@ export class Parser {
                     const comments = this.#createCommentState();
                     this.#skipTrivia(comments, null);
 
-                    const embedded = this.#parseValue(EMBEDDED_STOP);
+                    const embedded = this.#parseEmbeddedValue();
                     this.#attachLeadingComments(embedded, comments);
                     this.#skipTrivia(comments, embedded);
 
@@ -1024,9 +1055,28 @@ export class Parser {
         return resolver;
     }
 
+    /**
+     * @param {Expression} node
+     * @returns {boolean}
+     */
+    #isResolverCondition(node) {
+        switch (node.type) {
+            case "boolean":
+            case "variable":
+            case "modifier":
+            case "resolver":
+            case "directive":
+            case "badExpression":
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** @returns {ResolverBranchNode} */
     #parseResolverBranch() {
-        const loc = this.#peek().loc;
+        const firstToken = this.#peek();
+        const loc = firstToken.loc;
         const first = this.#parseValue(RESOLVER_STOP);
         const beforeArrow = this.#createCommentState();
         this.#skipTrivia(beforeArrow, first);
@@ -1039,6 +1089,28 @@ export class Parser {
         }
 
         this.#flushPendingComments(beforeArrow);
+
+        let condition = first;
+        if (!this.#isResolverCondition(first)) {
+            if (!this.#recover) {
+                this.#error(
+                    firstToken,
+                    "Resolver conditions must be a boolean or dynamic value",
+                    createBadExpression,
+                    RESOLVER_STOP,
+                );
+            }
+
+            const badCondition = createBadExpression(first.loc);
+            if (first.leadingComments) {
+                badCondition.leadingComments = first.leadingComments;
+            }
+            if (first.trailingComments) {
+                badCondition.trailingComments = first.trailingComments;
+            }
+            condition = badCondition;
+        }
+
         this.#advance();
 
         const beforeValue = this.#createCommentState();
@@ -1048,7 +1120,7 @@ export class Parser {
         this.#skipTrivia(beforeValue, value);
         this.#flushPendingComments(beforeValue);
 
-        const branch = createResolverBranchNode(value, loc, first);
+        const branch = createResolverBranchNode(value, loc, condition);
         this.#attachInnerComments(branch, [...beforeArrow.inner, ...beforeValue.inner]);
         return branch;
     }
@@ -1196,7 +1268,24 @@ export class Parser {
 
         this.#advance();
 
-        return createSpreadNode(this.#parseValue(stopAt), token.loc);
+        const source = this.#peek();
+        switch (source.type) {
+            case TokenTypes.MutableVar:
+            case TokenTypes.ConstantVar:
+            case TokenTypes.Identifier:
+            case TokenTypes.LeftParen:
+            case TokenTypes.LeftCurlyBrace:
+            case TokenTypes.LeftSquareBracket:
+            case TokenTypes.Directive:
+                return createSpreadNode(this.#parseValue(stopAt), token.loc);
+            default:
+                return this.#error(
+                    source,
+                    `Expected a spread source but found ${describeToken(source)}`,
+                    createNode,
+                    stopAt,
+                );
+        }
     }
 
     /**

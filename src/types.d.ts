@@ -333,12 +333,24 @@ export type LoadedFile = {
 
 export type FileLoader = (specifier: string, from: string | undefined) => MaybePromise<LoadedFile>;
 
-export type ModifierContext = {
+export type EvaluationState = Record<string, unknown>;
+
+export type EvaluationContext = {
     loc: SourceLocation;
     env: Record<string, string | undefined>;
+    state: EvaluationState;
+    filename: string | undefined;
+    fail(message: string): never;
+    evaluate(node: Expression): Promise<EvaluatedValue>;
+    resolve(node: Expression): Promise<EvaluatedValue>;
     resolveKeyPath(path: KeyPathNode | string): Promise<EvaluatedValue>;
     hasKeyPath(path: KeyPathNode | string): Promise<boolean>;
-    fail(message: string): never;
+    loadFile(specifier: string): Promise<LoadedFile>;
+    evaluateFile(specifier: string): Promise<FileEvaluation>;
+    runVariableDeclarations(block: BlockLiteralNode): Promise<void>;
+    getVariable(name: string): ExportedVariable | undefined;
+    exportVariable(name: string): void;
+    getExportedVariables(): ReadonlyMap<string, ExportedVariable>;
 };
 
 export type ExportedVariable = {
@@ -351,33 +363,22 @@ export type FileEvaluation = {
     exports: Map<string, ExportedVariable>;
 };
 
-export type DirectiveContext = ModifierContext & {
-    filename: string | undefined;
-    evaluate(node: Expression): Promise<EvaluatedValue>;
-    resolve(node: Expression): Promise<EvaluatedValue>;
-    loadFile(specifier: string): Promise<LoadedFile>;
-    evaluateFile(specifier: string): Promise<FileEvaluation>;
-    runVariableDeclarations(block: BlockLiteralNode): Promise<void>;
-    getVariable(name: string): ExportedVariable | undefined;
-    exportVariable(name: string): void;
-    getExportedVariables(): ReadonlyMap<string, ExportedVariable>;
-};
-
 export type ModifierFn = (
     args: EvaluatedValue[],
-    ctx: ModifierContext,
+    ctx: EvaluationContext,
 ) => MaybePromise<EvaluatedValue>;
 
 export type DirectiveResult = Statement | Expression | DocumentNode | undefined;
 
 export type DirectiveFn = (
     args: (IdentifierNode | Expression)[],
-    ctx: DirectiveContext,
+    ctx: EvaluationContext,
 ) => MaybePromise<DirectiveResult>;
 
 export type EvaluatorOpts = {
     filename?: string;
     env?: Record<string, string | undefined>;
+    state?: EvaluationState;
     loadFile?: FileLoader;
     modifiers?: Record<string, ModifierFn>;
     directives?: Record<string, DirectiveFn>;

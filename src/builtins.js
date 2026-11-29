@@ -1,17 +1,16 @@
 /**
  * @import {
  *   BlockLiteralNode,
- *   DirectiveContext,
  *   DirectiveFn,
  *   DirectiveResult,
  *   EvaluatedValue,
+ *   EvaluationContext,
  *   ExportedVariable,
  *   Expression,
  *   FloatLiteralNode,
  *   IdentifierNode,
  *   IntLiteralNode,
  *   MaybePromise,
- *   ModifierContext,
  *   ModifierFn,
  *   StringLiteralNode
  * } from "./types.js"
@@ -41,7 +40,7 @@ import {
 
 /**
  * @param {string} value
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {StringLiteralNode}
  */
 function makeString(value, ctx) {
@@ -53,7 +52,7 @@ function makeString(value, ctx) {
  *
  * @param {EvaluatedValue[]} values
  * @param {number} result
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {IntLiteralNode | FloatLiteralNode}
  */
 function makeNumberResult(values, result, ctx) {
@@ -67,7 +66,7 @@ function makeNumberResult(values, result, ctx) {
  * @param {number} min
  * @param {number} max
  * @param {string} name
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  */
 function expectArgs(args, min, max, name, ctx) {
     if (args.length < min || args.length > max) {
@@ -84,7 +83,7 @@ function expectArgs(args, min, max, name, ctx) {
 /**
  * @param {EvaluatedValue[]} args
  * @param {number} index
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {EvaluatedValue}
  */
 function arg(args, index, ctx) {
@@ -100,7 +99,7 @@ function arg(args, index, ctx) {
 /**
  * @param {EvaluatedValue} value
  * @param {string} name
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {string}
  */
 function expectString(value, name, ctx) {
@@ -114,7 +113,7 @@ function expectString(value, name, ctx) {
 /**
  * @param {EvaluatedValue} value
  * @param {string} name
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {number}
  */
 function expectNumber(value, name, ctx) {
@@ -128,7 +127,7 @@ function expectNumber(value, name, ctx) {
 /**
  * @param {EvaluatedValue} value
  * @param {string} name
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {boolean}
  */
 function expectBoolean(value, name, ctx) {
@@ -142,7 +141,7 @@ function expectBoolean(value, name, ctx) {
 /**
  * @param {EvaluatedValue} value
  * @param {string} name
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {BlockLiteralNode}
  */
 function expectBlock(value, name, ctx) {
@@ -177,7 +176,7 @@ function constrainedEqual(left, right) {
 
 /**
  * @param {EvaluatedValue} value
- * @param {ModifierContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {{ value: number; isFloat: boolean }}
  */
 function toNumber(value, ctx) {
@@ -211,7 +210,7 @@ function toNumber(value, ctx) {
 export const builtinModifiers = {
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     ref(args, ctx) {
@@ -221,7 +220,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     defined(args, ctx) {
@@ -233,7 +232,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     env(args, ctx) {
@@ -250,7 +249,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     string(args, ctx) {
@@ -266,7 +265,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     number(args, ctx) {
@@ -279,7 +278,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     int(args, ctx) {
@@ -289,7 +288,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     float(args, ctx) {
@@ -299,7 +298,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     bool(args, ctx) {
@@ -323,7 +322,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     eq(args, ctx) {
@@ -336,7 +335,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     lt(args, ctx) {
@@ -349,7 +348,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     gt(args, ctx) {
@@ -362,7 +361,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     not(args, ctx) {
@@ -372,7 +371,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     all(args, ctx) {
@@ -385,7 +384,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     some(args, ctx) {
@@ -398,7 +397,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     coalesce(args, ctx) {
@@ -415,7 +414,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     contains(args, ctx) {
@@ -446,7 +445,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     len(args, ctx) {
@@ -466,7 +465,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     keys(args, ctx) {
@@ -484,7 +483,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     values(args, ctx) {
@@ -500,7 +499,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     entries(args, ctx) {
@@ -524,7 +523,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     trim(args, ctx) {
@@ -547,7 +546,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     lower(args, ctx) {
@@ -557,7 +556,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     upper(args, ctx) {
@@ -567,7 +566,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     min(args, ctx) {
@@ -581,7 +580,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     max(args, ctx) {
@@ -595,7 +594,7 @@ export const builtinModifiers = {
 
     /**
      * @param {EvaluatedValue[]} args
-     * @param {ModifierContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {MaybePromise<EvaluatedValue>}
      */
     clamp(args, ctx) {
@@ -609,7 +608,7 @@ export const builtinModifiers = {
 
 /**
  * @param {Expression | IdentifierNode} argument
- * @param {DirectiveContext} ctx
+ * @param {EvaluationContext} ctx
  * @param {string} name
  * @returns {Promise<string>}
  */
@@ -628,7 +627,7 @@ async function directiveStringArg(argument, ctx, name) {
 
 /**
  * @param {BlockLiteralNode} block
- * @param {DirectiveContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {{ target: string; source: string }[]}
  */
 function importSelection(block, ctx) {
@@ -669,7 +668,7 @@ function importSelection(block, ctx) {
 export const builtinDirectives = {
     /**
      * @param {(IdentifierNode | Expression)[]} args
-     * @param {DirectiveContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {Promise<DirectiveResult>}
      */
     async extends(args, ctx) {
@@ -686,7 +685,7 @@ export const builtinDirectives = {
 
     /**
      * @param {(IdentifierNode | Expression)[]} args
-     * @param {DirectiveContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {Promise<DirectiveResult>}
      */
     async import(args, ctx) {
@@ -744,7 +743,7 @@ export const builtinDirectives = {
 
     /**
      * @param {(IdentifierNode | Expression)[]} args
-     * @param {DirectiveContext} ctx
+     * @param {EvaluationContext} ctx
      * @returns {Promise<DirectiveResult>}
      */
     async export(args, ctx) {

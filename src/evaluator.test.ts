@@ -13,11 +13,13 @@ import {
     createTextChunk,
 } from "./nodes.js";
 import type {
-    DirectiveContext,
     DirectiveResult,
     EvaluatedValue,
+    EvaluationContext,
     EvaluatorOpts,
+    Expression,
     FileLoader,
+    IdentifierNode,
     KeyValueNode,
     SourceLocation,
 } from "./types.js";
@@ -80,10 +82,10 @@ async function asyncModifier(args: EvaluatedValue[]): Promise<EvaluatedValue> {
 
 /**
  * @param {unknown[]} _args
- * @param {DirectiveContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {DirectiveResult}
  */
-function addDirective(_args: unknown[], ctx: DirectiveContext): DirectiveResult {
+function addDirective(_args: unknown[], ctx: EvaluationContext): DirectiveResult {
     return createBlockLiteralNode(
         [makeEntry("added", createIntLiteralNode(42, ctx.loc), ctx.loc)],
         ctx.loc,
@@ -92,10 +94,10 @@ function addDirective(_args: unknown[], ctx: DirectiveContext): DirectiveResult 
 
 /**
  * @param {unknown[]} _args
- * @param {DirectiveContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {DirectiveResult}
  */
-function documentDirective(_args: unknown[], ctx: DirectiveContext): DirectiveResult {
+function documentDirective(_args: unknown[], ctx: EvaluationContext): DirectiveResult {
     return createDocumentNode(
         [makeEntry("fromDoc", createIntLiteralNode(7, ctx.loc), ctx.loc)],
         ctx.loc,
@@ -104,11 +106,40 @@ function documentDirective(_args: unknown[], ctx: DirectiveContext): DirectiveRe
 
 /**
  * @param {unknown[]} _args
- * @param {DirectiveContext} ctx
+ * @param {EvaluationContext} ctx
  * @returns {DirectiveResult}
  */
-function valueDirective(_args: unknown[], ctx: DirectiveContext): DirectiveResult {
+function valueDirective(_args: unknown[], ctx: EvaluationContext): DirectiveResult {
     return createIntLiteralNode(9, ctx.loc);
+}
+
+/**
+ * @param {EvaluatedValue[]} _args
+ * @param {EvaluationContext} ctx
+ * @returns {EvaluatedValue}
+ */
+function readStateModifier(_args: EvaluatedValue[], ctx: EvaluationContext): EvaluatedValue {
+    const marker = ctx.state.marker;
+    return makeString(typeof marker === "string" ? marker : "missing", ctx.loc);
+}
+
+/**
+ * @param {(IdentifierNode | Expression)[]} args
+ * @param {EvaluationContext} ctx
+ * @returns {Promise<DirectiveResult>}
+ */
+async function withStateDirective(
+    args: (IdentifierNode | Expression)[],
+    ctx: EvaluationContext,
+): Promise<DirectiveResult> {
+    ctx.state.marker = "shared";
+    const arg = args[0];
+
+    if (arg === undefined || arg.type === "identifier") {
+        return undefined;
+    }
+
+    return ctx.evaluate(arg);
 }
 
 describe("Evaluation", () => {
@@ -497,6 +528,21 @@ describe("Registries and directives", () => {
             }),
             { value: 9 },
         );
+    });
+
+    test("shares decorated state with nested evaluation", async () => {
+        const state: Record<string, unknown> = {};
+
+        assert.deepEqual(
+            await evalSource("value = @withState readState()", {
+                state,
+                modifiers: { readState: readStateModifier },
+                directives: { withState: withStateDirective },
+            }),
+            { value: "shared" },
+        );
+
+        assert.deepEqual(state, { marker: "shared" });
     });
 
     test("treats no directive node as null in value position", async () => {

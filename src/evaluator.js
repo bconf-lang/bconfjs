@@ -2,14 +2,12 @@
 /**
  * @import {
  *   ArrayLiteralNode,
- *   AssignmentOperator,
  *   BlockLiteralNode,
- *   DirectiveContext,
  *   DirectiveFn,
- *   DirectiveNode,
  *   DirectiveResult,
  *   DocumentNode,
  *   EvaluatedValue,
+ *   EvaluationContext,
  *   EvaluatorOpts,
  *   ExportedVariable,
  *   Expression,
@@ -19,11 +17,8 @@
  *   KeyPathNode,
  *   KeyValueNode,
  *   LoadedFile,
- *   ModifierContext,
  *   ModifierFn,
- *   ModifierNode,
  *   ResolvedValue,
- *   ResolverNode,
  *   SourceLocation,
  *   SpreadNode,
  *   Statement,
@@ -148,6 +143,7 @@ class EvaluationRuntime {
     /** @type {Record<string, DirectiveFn>} */ #directives;
     /** @type {FileLoader | undefined} */ #loadFile;
     /** @type {Record<string, string | undefined>} */ #env;
+    /** @type {Record<string, unknown>} */ #state;
     /** @type {WeakMap<BlockLiteralNode, Scope>} */ #blockScopes = new WeakMap();
     /** @type {Map<string, DocumentNode>} */ #documentCache = new Map();
     /** @type {string[]} */ #evaluationStack = [];
@@ -158,11 +154,17 @@ class EvaluationRuntime {
         this.#directives = { ...builtinDirectives, ...opts.directives };
         this.#loadFile = opts.loadFile;
         this.#env = opts.env ?? {};
+        this.#state = opts.state ?? {};
     }
 
     /** @returns {Record<string, string | undefined>} */
     get env() {
         return this.#env;
+    }
+
+    /** @returns {Record<string, unknown>} */
+    get state() {
+        return this.#state;
     }
 
     /**
@@ -493,7 +495,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {DirectiveNode} statement
+     * @param {import("./types.js").DirectiveNode} statement
      * @param {BlockLiteralNode} output
      * @param {Scope} scope
      * @returns {Promise<void>}
@@ -725,7 +727,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {ModifierNode} node
+     * @param {import("./types.js").ModifierNode} node
      * @param {Scope} scope
      * @returns {Promise<EvaluatedValue>}
      */
@@ -754,7 +756,7 @@ export class Evaluator {
             }
         }
 
-        const context = this.#modifierContext(node.loc);
+        const context = this.#evaluationContext(node.loc, scope);
         const result = await modifier(args, context);
 
         if (!isEvaluatedValue(result)) {
@@ -765,7 +767,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {ResolverNode} node
+     * @param {import("./types.js").ResolverNode} node
      * @param {Scope} scope
      * @returns {Promise<EvaluatedValue>}
      */
@@ -792,7 +794,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {DirectiveNode} node
+     * @param {import("./types.js").DirectiveNode} node
      * @param {Scope} scope
      * @returns {Promise<EvaluatedValue>}
      */
@@ -819,7 +821,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {DirectiveNode} node
+     * @param {import("./types.js").DirectiveNode} node
      * @param {Scope} scope
      * @returns {Promise<DirectiveResult>}
      */
@@ -830,34 +832,19 @@ export class Evaluator {
             throw new EvaluationError(`Unknown directive ${node.name}`, node.loc);
         }
 
-        return directive(node.args, this.#directiveContext(node.loc, scope));
-    }
-
-    /**
-     * @param {SourceLocation} loc
-     * @returns {ModifierContext}
-     */
-    #modifierContext(loc) {
-        return {
-            loc,
-            env: this.#runtime.env,
-            fail: (message) => {
-                throw new EvaluationError(message, loc);
-            },
-            resolveKeyPath: (path) => this.#resolveKeyPath(path),
-            hasKeyPath: (path) => this.#hasKeyPath(path),
-        };
+        return directive(node.args, this.#evaluationContext(node.loc, scope));
     }
 
     /**
      * @param {SourceLocation} loc
      * @param {Scope} scope
-     * @returns {DirectiveContext}
+     * @returns {EvaluationContext}
      */
-    #directiveContext(loc, scope) {
+    #evaluationContext(loc, scope) {
         return {
             loc,
             env: this.#runtime.env,
+            state: this.#runtime.state,
             filename: this.#filename,
             fail: (message) => {
                 throw new EvaluationError(message, loc);
@@ -1001,7 +988,7 @@ export class Evaluator {
      * @param {BlockLiteralNode} block
      * @param {KeyComponent[]} segments
      * @param {number} offset
-     * @param {AssignmentOperator} op
+     * @param {import("./types.js").AssignmentOperator} op
      * @param {EvaluatedValue} value
      * @param {Scope} scope
      * @param {SourceLocation} loc
@@ -1043,7 +1030,7 @@ export class Evaluator {
      * @param {EvaluatedValue} container
      * @param {KeyComponent[]} segments
      * @param {number} offset
-     * @param {AssignmentOperator} op
+     * @param {import("./types.js").AssignmentOperator} op
      * @param {EvaluatedValue} value
      * @param {Scope} scope
      * @param {SourceLocation} loc
@@ -1074,7 +1061,7 @@ export class Evaluator {
      * @param {ArrayLiteralNode} array
      * @param {KeyComponent[]} segments
      * @param {number} offset
-     * @param {AssignmentOperator} op
+     * @param {import("./types.js").AssignmentOperator} op
      * @param {EvaluatedValue} value
      * @param {Scope} scope
      * @param {SourceLocation} loc
@@ -1140,7 +1127,7 @@ export class Evaluator {
 
     /**
      * @param {KeyComponent[]} segments
-     * @param {AssignmentOperator} op
+     * @param {import("./types.js").AssignmentOperator} op
      * @param {EvaluatedValue} value
      * @param {Scope} scope
      * @param {SourceLocation} loc
@@ -1345,7 +1332,7 @@ function setBlockEntry(block, name, value, loc) {
 /**
  * @param {BlockLiteralNode} block
  * @param {string} name
- * @param {AssignmentOperator} op
+ * @param {import("./types.js").AssignmentOperator} op
  * @param {EvaluatedValue} value
  * @param {SourceLocation} loc
  */

@@ -8,6 +8,7 @@ import {
     createBadStatement,
     createBlockLiteralNode as block,
     createBooleanLiteralNode as bool,
+    createCommentNode as commentNode,
     createDirectiveNode as directive,
     createDocumentNode,
     createEmbeddedValueChunk as embedded,
@@ -28,7 +29,20 @@ import {
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
 } from "./nodes.js";
-import type { SourceLocation, Statement, Token, TokenType } from "./types.js";
+import type { CommentNode, SourceLocation, Statement, Token, TokenType } from "./types.js";
+
+type Commented = {
+    leadingComments?: CommentNode[];
+    trailingComments?: CommentNode[];
+};
+
+type InnerCommented = {
+    innerComments?: CommentNode[];
+};
+
+type DocumentCommented = {
+    comments?: CommentNode[];
+};
 
 function loc(offset: number, row = 1, col = offset): SourceLocation {
     return { offset, row, col };
@@ -39,6 +53,36 @@ function locate(source: string, offset: number): SourceLocation {
     const lastLine = lines[lines.length - 1] ?? "";
 
     return { offset, row: lines.length, col: lastLine.length };
+}
+
+function comment(value: string, at: SourceLocation, invalid = false): CommentNode {
+    const node = commentNode(value, at);
+
+    if (invalid) {
+        node.invalid = true;
+    }
+
+    return node;
+}
+
+function withLeading<T extends Commented>(node: T, ...comments: CommentNode[]): T {
+    node.leadingComments = comments;
+    return node;
+}
+
+function withTrailing<T extends Commented>(node: T, ...comments: CommentNode[]): T {
+    node.trailingComments = comments;
+    return node;
+}
+
+function withInner<T extends InnerCommented>(node: T, ...comments: CommentNode[]): T {
+    node.innerComments = comments;
+    return node;
+}
+
+function withComments<T extends DocumentCommented>(node: T, ...comments: CommentNode[]): T {
+    node.comments = comments;
+    return node;
 }
 
 function assertDocument(source: string, ...body: Statement[]): void {
@@ -602,7 +646,13 @@ describe("Keys", () => {
             source,
             keyValue(
                 keyPath(
-                    [identifier("value", locate(source, 0)), index(0, locate(source, 5))],
+                    [
+                        identifier("value", locate(source, 0)),
+                        withTrailing(
+                            index(0, locate(source, 5)),
+                            comment("// index", locate(source, 10)),
+                        ),
+                    ],
                     locate(source, 0),
                 ),
                 "=",
@@ -619,7 +669,13 @@ describe("Keys", () => {
             source,
             keyValue(
                 keyPath(
-                    [identifier("value", locate(source, 0)), index(0, locate(source, 5))],
+                    [
+                        identifier("value", locate(source, 0)),
+                        withLeading(
+                            index(0, locate(source, 5)),
+                            comment("// index", locate(source, 6)),
+                        ),
+                    ],
                     locate(source, 0),
                 ),
                 "=",
@@ -1547,9 +1603,12 @@ describe("Strings", () => {
                     string(
                         [
                             embedded(
-                                variable(
-                                    [varKey("$name", false, locate(source, 18))],
-                                    locate(source, 18),
+                                withLeading(
+                                    variable(
+                                        [varKey("$name", false, locate(source, 18))],
+                                        locate(source, 18),
+                                    ),
+                                    comment("// c", locate(source, 12)),
                                 ),
                                 locate(source, 9),
                             ),
@@ -1749,17 +1808,23 @@ describe("Blocks", () => {
                 "=",
                 block(
                     [
-                        keyValue(
-                            keyPath([identifier("a", locate(source, 25))], locate(source, 25)),
-                            "=",
-                            int(1, locate(source, 29)),
-                            locate(source, 25),
+                        withLeading(
+                            keyValue(
+                                keyPath([identifier("a", locate(source, 25))], locate(source, 25)),
+                                "=",
+                                int(1, locate(source, 29)),
+                                locate(source, 25),
+                            ),
+                            comment("// a comment", locate(source, 11)),
                         ),
-                        keyValue(
-                            keyPath([identifier("b", locate(source, 32))], locate(source, 32)),
-                            "=",
-                            int(2, locate(source, 36)),
-                            locate(source, 32),
+                        withTrailing(
+                            keyValue(
+                                keyPath([identifier("b", locate(source, 32))], locate(source, 32)),
+                                "=",
+                                int(2, locate(source, 36)),
+                                locate(source, 32),
+                            ),
+                            comment("// inline comment", locate(source, 38)),
                         ),
                     ],
                     locate(source, 8),
@@ -1903,7 +1968,16 @@ describe("Arrays", () => {
             keyValue(
                 keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
                 "=",
-                array([int(1, locate(source, 11)), int(2, locate(source, 22))], locate(source, 8)),
+                array(
+                    [
+                        int(1, locate(source, 11)),
+                        withLeading(
+                            int(2, locate(source, 22)),
+                            comment("// one", locate(source, 14)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
                 locate(source, 0),
             ),
         );
@@ -1917,7 +1991,16 @@ describe("Arrays", () => {
             keyValue(
                 keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
                 "=",
-                array([int(1, locate(source, 11)), int(2, locate(source, 22))], locate(source, 8)),
+                array(
+                    [
+                        withTrailing(
+                            int(1, locate(source, 11)),
+                            comment("// one", locate(source, 13)),
+                        ),
+                        int(2, locate(source, 22)),
+                    ],
+                    locate(source, 8),
+                ),
                 locate(source, 0),
             ),
         );
@@ -2255,7 +2338,13 @@ describe("Modifiers", () => {
                 "=",
                 modifier(
                     "trim",
-                    [int(1, locate(source, 15)), int(2, locate(source, 26))],
+                    [
+                        int(1, locate(source, 15)),
+                        withLeading(
+                            int(2, locate(source, 26)),
+                            comment("// one", locate(source, 18)),
+                        ),
+                    ],
                     locate(source, 8),
                 ),
                 locate(source, 0),
@@ -2271,7 +2360,16 @@ describe("Modifiers", () => {
             keyValue(
                 keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
                 "=",
-                modifier("trim", [int(1, locate(source, 15))], locate(source, 8)),
+                modifier(
+                    "trim",
+                    [
+                        withTrailing(
+                            int(1, locate(source, 15)),
+                            comment("// one", locate(source, 17)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
                 locate(source, 0),
             ),
         );
@@ -2655,10 +2753,13 @@ describe("Resolvers", () => {
                 "=",
                 resolver(
                     [
-                        branch(
-                            int(1, locate(source, 30)),
-                            locate(source, 22),
-                            bool(true, locate(source, 22)),
+                        withLeading(
+                            branch(
+                                int(1, locate(source, 30)),
+                                locate(source, 22),
+                                bool(true, locate(source, 22)),
+                            ),
+                            comment("// branch", locate(source, 11)),
                         ),
                         branch(int(2, locate(source, 35)), locate(source, 35)),
                     ],
@@ -2679,10 +2780,16 @@ describe("Resolvers", () => {
                 "=",
                 resolver(
                     [
-                        branch(
-                            int(1, locate(source, 32)),
-                            locate(source, 24),
-                            bool(true, locate(source, 24)),
+                        withLeading(
+                            branch(
+                                withTrailing(
+                                    int(1, locate(source, 32)),
+                                    comment("// value", locate(source, 34)),
+                                ),
+                                locate(source, 24),
+                                bool(true, locate(source, 24)),
+                            ),
+                            comment("// branch", locate(source, 13)),
                         ),
                     ],
                     locate(source, 8),
@@ -3583,7 +3690,16 @@ describe("Spreads", () => {
 
 describe("Comments", () => {
     test("consumes a document containing only comments", () => {
-        assertDocument("// first\n// second\n");
+        const source = "// first\n// second\n";
+
+        assert.deepEqual(
+            parse(source),
+            withComments(
+                createDocumentNode([], locate(source, 0)),
+                comment("// first", locate(source, 0)),
+                comment("// second", locate(source, 9)),
+            ),
+        );
     });
 
     test("ignores a full-line comment", () => {
@@ -3591,11 +3707,14 @@ describe("Comments", () => {
 
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("key", locate(source, 11))], locate(source, 11)),
-                "=",
-                int(1, locate(source, 17)),
-                locate(source, 11),
+            withLeading(
+                keyValue(
+                    keyPath([identifier("key", locate(source, 11))], locate(source, 11)),
+                    "=",
+                    int(1, locate(source, 17)),
+                    locate(source, 11),
+                ),
+                comment("// comment", locate(source, 0)),
             ),
         );
     });
@@ -3605,11 +3724,14 @@ describe("Comments", () => {
 
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("key", locate(source, 0))], locate(source, 0)),
-                "=",
-                string([text("value", locate(source, 7))], false, locate(source, 6)),
-                locate(source, 0),
+            withTrailing(
+                keyValue(
+                    keyPath([identifier("key", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string([text("value", locate(source, 7))], false, locate(source, 6)),
+                    locate(source, 0),
+                ),
+                comment("// comment", locate(source, 14)),
             ),
             keyValue(
                 keyPath([identifier("next", locate(source, 25))], locate(source, 25)),
@@ -3633,16 +3755,35 @@ describe("Comments", () => {
         );
     });
 
+    test("does not treat comment markers inside multi-line strings as comments", () => {
+        const source = 'value = """// not a comment"""';
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([text("// not a comment", locate(source, 11))], true, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
     test("ignores consecutive comments", () => {
         const source = "// one\n// two\n// three\nkey = 1\n";
 
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("key", locate(source, 23))], locate(source, 23)),
-                "=",
-                int(1, locate(source, 29)),
-                locate(source, 23),
+            withLeading(
+                keyValue(
+                    keyPath([identifier("key", locate(source, 23))], locate(source, 23)),
+                    "=",
+                    int(1, locate(source, 29)),
+                    locate(source, 23),
+                ),
+                comment("// one", locate(source, 0)),
+                comment("// two", locate(source, 7)),
+                comment("// three", locate(source, 14)),
             ),
         );
     });
@@ -3652,17 +3793,668 @@ describe("Comments", () => {
 
         assertRecoveringDocument(
             source,
-            keyValue(
-                keyPath([identifier("key", locate(source, 16))], locate(source, 16)),
-                "=",
-                int(1, locate(source, 22)),
-                locate(source, 16),
+            withLeading(
+                keyValue(
+                    keyPath([identifier("key", locate(source, 16))], locate(source, 16)),
+                    "=",
+                    int(1, locate(source, 22)),
+                    locate(source, 16),
+                ),
+                comment("// first\x7Fsecond", locate(source, 0), true),
             ),
         );
     });
 
     test("throws for an illegal character in a comment without recovery", () => {
         assert.throws(() => parse("// first\x7Fsecond\nkey = 1\n"), /in comment/);
+    });
+});
+
+describe("Comment attachment", () => {
+    test("attaches a document footer comment to the document", () => {
+        const source = "key = 1\n// footer\n";
+
+        assert.deepEqual(
+            parse(source),
+            withComments(
+                createDocumentNode(
+                    [
+                        keyValue(
+                            keyPath([identifier("key", locate(source, 0))], locate(source, 0)),
+                            "=",
+                            int(1, locate(source, 6)),
+                            locate(source, 0),
+                        ),
+                    ],
+                    locate(source, 0),
+                ),
+                comment("// footer", locate(source, 8)),
+            ),
+        );
+    });
+
+    test("attaches an inline comment at EOF to the preceding statement", () => {
+        const source = "key = 1 // note";
+
+        assertDocument(
+            source,
+            withTrailing(
+                keyValue(
+                    keyPath([identifier("key", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    int(1, locate(source, 6)),
+                    locate(source, 0),
+                ),
+                comment("// note", locate(source, 8)),
+            ),
+        );
+    });
+
+    test("attaches a comment in an empty block to the block", () => {
+        const source = "value = {\n // only\n}";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(block([], locate(source, 8)), comment("// only", locate(source, 11))),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a block footer comment to the block", () => {
+        const source = "value = {\n a = 1\n // footer\n}";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(
+                    block(
+                        [
+                            keyValue(
+                                keyPath([identifier("a", locate(source, 11))], locate(source, 11)),
+                                "=",
+                                int(1, locate(source, 15)),
+                                locate(source, 11),
+                            ),
+                        ],
+                        locate(source, 8),
+                    ),
+                    comment("// footer", locate(source, 18)),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a leading comment to the first array item", () => {
+        const source = "value = [\n // first\n 1,\n]";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        withLeading(
+                            int(1, locate(source, 21)),
+                            comment("// first", locate(source, 11)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a comment in an empty array to the array", () => {
+        const source = "value = [\n // only\n]";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(array([], locate(source, 8)), comment("// only", locate(source, 11))),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a leading comment to the first modifier argument", () => {
+        const source = "value = trim(\n // first\n 1\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "trim",
+                    [
+                        withLeading(
+                            int(1, locate(source, 25)),
+                            comment("// first", locate(source, 15)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a comment in an empty modifier to the modifier", () => {
+        const source = "value = trim(\n // only\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(
+                    modifier("trim", [], locate(source, 8)),
+                    comment("// only", locate(source, 15)),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a comment after a resolver pipe to the next branch", () => {
+        const source = "value = (| // second\n 2\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        withLeading(
+                            branch(int(2, locate(source, 22)), locate(source, 22)),
+                            comment("// second", locate(source, 11)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("flushes a leading comment group after a blank line", () => {
+        const source = "// one\n\nkey = 1\n";
+
+        assert.deepEqual(
+            parse(source),
+            withComments(
+                createDocumentNode(
+                    [
+                        keyValue(
+                            keyPath([identifier("key", locate(source, 8))], locate(source, 8)),
+                            "=",
+                            int(1, locate(source, 14)),
+                            locate(source, 8),
+                        ),
+                    ],
+                    locate(source, 0),
+                ),
+                comment("// one", locate(source, 0)),
+            ),
+        );
+    });
+
+    test("splits comment groups separated by a blank line", () => {
+        const source = "// one\n\n// two\nkey = 1\n";
+
+        assert.deepEqual(
+            parse(source),
+            withComments(
+                createDocumentNode(
+                    [
+                        withLeading(
+                            keyValue(
+                                keyPath(
+                                    [identifier("key", locate(source, 15))],
+                                    locate(source, 15),
+                                ),
+                                "=",
+                                int(1, locate(source, 21)),
+                                locate(source, 15),
+                            ),
+                            comment("// two", locate(source, 8)),
+                        ),
+                    ],
+                    locate(source, 0),
+                ),
+                comment("// one", locate(source, 0)),
+            ),
+        );
+    });
+
+    test("attaches an own-line comment to the next statement", () => {
+        const source = "foo = 1\n// note\nbar = 2\n";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("foo", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(1, locate(source, 6)),
+                locate(source, 0),
+            ),
+            withLeading(
+                keyValue(
+                    keyPath([identifier("bar", locate(source, 16))], locate(source, 16)),
+                    "=",
+                    int(2, locate(source, 22)),
+                    locate(source, 16),
+                ),
+                comment("// note", locate(source, 8)),
+            ),
+        );
+    });
+
+    test("flushes an own-line comment before a blank line", () => {
+        const source = "foo = 1\n// note\n\nbar = 2\n";
+
+        assert.deepEqual(
+            parse(source),
+            withComments(
+                createDocumentNode(
+                    [
+                        keyValue(
+                            keyPath([identifier("foo", locate(source, 0))], locate(source, 0)),
+                            "=",
+                            int(1, locate(source, 6)),
+                            locate(source, 0),
+                        ),
+                        keyValue(
+                            keyPath([identifier("bar", locate(source, 17))], locate(source, 17)),
+                            "=",
+                            int(2, locate(source, 23)),
+                            locate(source, 17),
+                        ),
+                    ],
+                    locate(source, 0),
+                ),
+                comment("// note", locate(source, 8)),
+            ),
+        );
+    });
+
+    test("flushes comments before an array comma to the array", () => {
+        const source = "value = [1\n // note\n , 2]";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(
+                    array(
+                        [int(1, locate(source, 9)), int(2, locate(source, 23))],
+                        locate(source, 8),
+                    ),
+                    comment("// note", locate(source, 12)),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("flushes comments after an array comma when followed by a blank line", () => {
+        const source = "value = [1,\n // note\n\n 2]";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(
+                    array(
+                        [int(1, locate(source, 9)), int(2, locate(source, 23))],
+                        locate(source, 8),
+                    ),
+                    comment("// note", locate(source, 13)),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("flushes comments before a modifier comma to the modifier", () => {
+        const source = "value = trim(1\n // note\n , 2)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(
+                    modifier(
+                        "trim",
+                        [int(1, locate(source, 13)), int(2, locate(source, 27))],
+                        locate(source, 8),
+                    ),
+                    comment("// note", locate(source, 16)),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("flushes comments after a resolver pipe when followed by a blank line", () => {
+        const source = "value = (| // note\n\n 2)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(
+                    resolver(
+                        [branch(int(2, locate(source, 21)), locate(source, 21))],
+                        locate(source, 8),
+                    ),
+                    comment("// note", locate(source, 11)),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("flushes index comments separated by a blank line to the index", () => {
+        const source = "value[\n // note\n\n 0] = 1";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath(
+                    [
+                        identifier("value", locate(source, 0)),
+                        withInner(
+                            index(0, locate(source, 5)),
+                            comment("// note", locate(source, 8)),
+                        ),
+                    ],
+                    locate(source, 0),
+                ),
+                "=",
+                int(1, locate(source, 23)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("flushes embedded comments separated from the value by a blank line", () => {
+        const source = 'value = "${\n // note\n\n $name }"';
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string(
+                    [
+                        withInner(
+                            embedded(
+                                variable(
+                                    [varKey("$name", false, locate(source, 23))],
+                                    locate(source, 23),
+                                ),
+                                locate(source, 9),
+                            ),
+                            comment("// note", locate(source, 13)),
+                        ),
+                    ],
+                    false,
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("flushes embedded comments after a value to the chunk", () => {
+        const source = 'value = "${$name\n // note\n}"';
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string(
+                    [
+                        withInner(
+                            embedded(
+                                variable(
+                                    [varKey("$name", false, locate(source, 11))],
+                                    locate(source, 11),
+                                ),
+                                locate(source, 9),
+                            ),
+                            comment("// note", locate(source, 18)),
+                        ),
+                    ],
+                    false,
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("flushes comments before a resolver arrow to the branch", () => {
+        const source = "value = (true\n // note\n\n => 1)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        withInner(
+                            branch(
+                                int(1, locate(source, 28)),
+                                locate(source, 9),
+                                bool(true, locate(source, 9)),
+                            ),
+                            comment("// note", locate(source, 15)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a trailing comment to an embedded value", () => {
+        const source = 'value = "${$name // note\n}"';
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string(
+                    [
+                        embedded(
+                            withTrailing(
+                                variable(
+                                    [varKey("$name", false, locate(source, 11))],
+                                    locate(source, 11),
+                                ),
+                                comment("// note", locate(source, 17)),
+                            ),
+                            locate(source, 9),
+                        ),
+                    ],
+                    false,
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a comment-only embedded value to a bad expression", () => {
+        const source = 'value = "${ // only\n}"';
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string(
+                    [
+                        embedded(
+                            withLeading(
+                                createBadExpression(locate(source, 20)),
+                                comment("// only", locate(source, 12)),
+                            ),
+                            locate(source, 9),
+                        ),
+                    ],
+                    false,
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches comments around a resolver arrow", () => {
+        const source = "value = (true // cond\n => // value\n 1)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            withLeading(
+                                int(1, locate(source, 36)),
+                                comment("// value", locate(source, 26)),
+                            ),
+                            locate(source, 9),
+                            withTrailing(
+                                bool(true, locate(source, 9)),
+                                comment("// cond", locate(source, 14)),
+                            ),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches an inline comment after a directive to the directive", () => {
+        const source = "@noop // note\n";
+
+        assertDocument(
+            source,
+            withTrailing(
+                directive("@noop", [], locate(source, 0)),
+                comment("// note", locate(source, 6)),
+            ),
+        );
+    });
+
+    test("attaches a comment after a trailing array comma to the array", () => {
+        const source = "value = [1, // tail\n]";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(
+                    array([int(1, locate(source, 9))], locate(source, 8)),
+                    comment("// tail", locate(source, 12)),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a comment after a trailing modifier comma to the modifier", () => {
+        const source = "value = trim(1, // tail\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                withInner(
+                    modifier("trim", [int(1, locate(source, 13))], locate(source, 8)),
+                    comment("// tail", locate(source, 16)),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches a resolver footer comment to the branch", () => {
+        const source = "value = (1\n // footer\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        withInner(
+                            branch(int(1, locate(source, 9)), locate(source, 9)),
+                            comment("// footer", locate(source, 12)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches an inline comment after a semicolon to the preceding statement", () => {
+        const source = "value = { a = 1; // tail\n}";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        withTrailing(
+                            keyValue(
+                                keyPath([identifier("a", locate(source, 10))], locate(source, 10)),
+                                "=",
+                                int(1, locate(source, 14)),
+                                locate(source, 10),
+                            ),
+                            comment("// tail", locate(source, 17)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
     });
 });
 
@@ -3715,6 +4507,345 @@ describe("Error recovery", () => {
                 "=",
                 int(1, locate(source, 8)),
                 locate(source, 2),
+            ),
+        );
+    });
+
+    test("recovers a bad block statement at the next newline", () => {
+        const source = "value = { = 1\n key = 2\n}";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        createBadStatement(locate(source, 10)),
+                        keyValue(
+                            keyPath([identifier("key", locate(source, 15))], locate(source, 15)),
+                            "=",
+                            int(2, locate(source, 21)),
+                            locate(source, 15),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers a bad block statement at the next semicolon", () => {
+        const source = "value = { = 1; key = 2 }";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        createBadStatement(locate(source, 10)),
+                        keyValue(
+                            keyPath([identifier("key", locate(source, 15))], locate(source, 15)),
+                            "=",
+                            int(2, locate(source, 21)),
+                            locate(source, 15),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an array item at the closing bracket", () => {
+        const source = "value = [1, =]";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [int(1, locate(source, 9)), createBadExpression(locate(source, 12))],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers a bad modifier argument at the next comma", () => {
+        const source = "value = trim(1, =, 2)";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "trim",
+                    [
+                        int(1, locate(source, 13)),
+                        createBadExpression(locate(source, 16)),
+                        int(2, locate(source, 19)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers a bad resolver branch at the next pipe", () => {
+        const source = "value = (true => 1 | = | 2)";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            int(1, locate(source, 17)),
+                            locate(source, 9),
+                            bool(true, locate(source, 9)),
+                        ),
+                        branch(createBadExpression(locate(source, 21)), locate(source, 21)),
+                        branch(int(2, locate(source, 25)), locate(source, 25)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers a nested modifier error without losing the array item", () => {
+        const source = "value = [trim(1, =, 2), 3]";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        modifier(
+                            "trim",
+                            [
+                                int(1, locate(source, 14)),
+                                createBadExpression(locate(source, 17)),
+                                int(2, locate(source, 20)),
+                            ],
+                            locate(source, 9),
+                        ),
+                        int(3, locate(source, 24)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches leading comments to a bad statement", () => {
+        const source = "value = { // c\n = 1\n key = 2\n}";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        withLeading(
+                            createBadStatement(locate(source, 16)),
+                            comment("// c", locate(source, 10)),
+                        ),
+                        keyValue(
+                            keyPath([identifier("key", locate(source, 21))], locate(source, 21)),
+                            "=",
+                            int(2, locate(source, 27)),
+                            locate(source, 21),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers a bad index and continues with the assignment", () => {
+        const source = "value[=] = 1";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath(
+                    [
+                        identifier("value", locate(source, 0)),
+                        createBadExpression(locate(source, 6)),
+                    ],
+                    locate(source, 0),
+                ),
+                "=",
+                int(1, locate(source, 11)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers without stopping at delimiters inside nested values", () => {
+        const source = "value = [= [1], 2]";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [createBadExpression(locate(source, 9)), int(2, locate(source, 16))],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("attaches comments to a bad resolver branch", () => {
+        const source = "value = ( // only\n)";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        withLeading(
+                            branch(createBadExpression(locate(source, 18)), locate(source, 18)),
+                            comment("// only", locate(source, 10)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an unterminated array as a bad expression", () => {
+        const source = "value = [1, 2";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                createBadExpression(locate(source, 13)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an unterminated block as a bad expression", () => {
+        const source = "value = { a = 1";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                createBadExpression(locate(source, 15)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an unterminated modifier as a bad expression", () => {
+        const source = "value = trim(1";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                createBadExpression(locate(source, 14)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an unterminated resolver as a bad expression", () => {
+        const source = "value = (1";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                createBadExpression(locate(source, 10)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("collects comments encountered during recovery", () => {
+        const source = "value = [= // note\n, 2]";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        withTrailing(
+                            createBadExpression(locate(source, 9)),
+                            comment("// note", locate(source, 11)),
+                        ),
+                        int(2, locate(source, 21)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers an error inside a directive argument", () => {
+        const source = "value = @d (true => 1 | = | 2)";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                directive(
+                    "@d",
+                    [
+                        resolver(
+                            [
+                                branch(
+                                    int(1, locate(source, 20)),
+                                    locate(source, 12),
+                                    bool(true, locate(source, 12)),
+                                ),
+                                branch(createBadExpression(locate(source, 24)), locate(source, 24)),
+                                branch(int(2, locate(source, 28)), locate(source, 28)),
+                            ],
+                            locate(source, 11),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
             ),
         );
     });

@@ -56,7 +56,7 @@ export const TokenTypes = {
  * @returns {number}
  */
 const cp = (s) => /** @type {number} */ (s.codePointAt(0));
-const Char = Object.freeze({
+export const Char = Object.freeze({
     Tab: cp("\t"),
     LF: cp("\n"),
     CR: cp("\r"),
@@ -81,6 +81,11 @@ const Char = Object.freeze({
     ForwardSlash: cp("/"),
     Backslash: cp("\\"),
 
+    LowercaseB: cp("b"),
+    LowercaseF: cp("f"),
+    LowercaseN: cp("n"),
+    LowercaseR: cp("r"),
+    LowercaseT: cp("t"),
     LowercaseU: cp("u"),
     UppercaseU: cp("U"),
 });

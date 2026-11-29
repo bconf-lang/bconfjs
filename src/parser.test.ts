@@ -1,0 +1,3721 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { Parser, parse } from "./parser.js";
+import { TokenTypes, tokenize } from "./lexer.js";
+import {
+    createArrayLiteralNode as array,
+    createBadExpression,
+    createBadStatement,
+    createBlockLiteralNode as block,
+    createBooleanLiteralNode as bool,
+    createDirectiveNode as directive,
+    createDocumentNode,
+    createEmbeddedValueChunk as embedded,
+    createEscapeSequenceChunk as escape,
+    createFloatLiteralNode as float,
+    createIdentifierNode as identifier,
+    createIndexComponent as index,
+    createIntLiteralNode as int,
+    createKeyPathNode as keyPath,
+    createKeyValueNode as keyValue,
+    createModifierNode as modifier,
+    createNullLiteralNode as nullLiteral,
+    createResolverBranchNode as branch,
+    createResolverNode as resolver,
+    createSpreadNode as spread,
+    createStringLiteralNode as string,
+    createTextChunk as text,
+    createVariableKeyComponent as varKey,
+    createVariablePathNode as variable,
+} from "./nodes.js";
+import type { SourceLocation, Statement, Token, TokenType } from "./types.js";
+
+function loc(offset: number, row = 1, col = offset): SourceLocation {
+    return { offset, row, col };
+}
+
+function locate(source: string, offset: number): SourceLocation {
+    const lines = source.slice(0, offset).split("\n");
+    const lastLine = lines[lines.length - 1] ?? "";
+
+    return { offset, row: lines.length, col: lastLine.length };
+}
+
+function assertDocument(source: string, ...body: Statement[]): void {
+    assert.deepEqual(parse(source), createDocumentNode(body, loc(0)));
+}
+
+function assertRecoveringDocument(source: string, ...body: Statement[]): void {
+    assert.deepEqual(parse(source, { recover: true }), createDocumentNode(body, loc(0)));
+}
+
+function token(type: TokenType, literal: string, offset = 0): Token {
+    return { type, literal, loc: loc(offset) };
+}
+
+describe("Documents", () => {
+    test("parses an empty document", () => {
+        assertDocument("");
+    });
+
+    test("parses a document containing only whitespace and newlines", () => {
+        assertDocument("  \n\t\n");
+    });
+
+    test("parses a root document without curly braces", () => {
+        const source = 'one = 1\ntwo = "two"\n';
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("one", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(1, locate(source, 6)),
+                locate(source, 0),
+            ),
+            keyValue(
+                keyPath([identifier("two", locate(source, 8))], locate(source, 8)),
+                "=",
+                string([text("two", locate(source, 15))], false, locate(source, 14)),
+                locate(source, 8),
+            ),
+        );
+    });
+
+    test("does not treat a leading curly brace as a document wrapper", () => {
+        assert.throws(() => parse("{ one = 1 }"), /Expected a statement/);
+    });
+
+    test("preserves statement order", () => {
+        const source = "first = 1\nsecond = 2\nthird = 3\n";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("first", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(1, locate(source, 8)),
+                locate(source, 0),
+            ),
+            keyValue(
+                keyPath([identifier("second", locate(source, 10))], locate(source, 10)),
+                "=",
+                int(2, locate(source, 19)),
+                locate(source, 10),
+            ),
+            keyValue(
+                keyPath([identifier("third", locate(source, 21))], locate(source, 21)),
+                "=",
+                int(3, locate(source, 29)),
+                locate(source, 21),
+            ),
+        );
+    });
+
+    test("parses semicolon separated statements on one line", () => {
+        assertDocument(
+            "a = 1; b = 2; c = 3",
+            keyValue(keyPath([identifier("a", loc(0))], loc(0)), "=", int(1, loc(4)), loc(0)),
+            keyValue(keyPath([identifier("b", loc(7))], loc(7)), "=", int(2, loc(11)), loc(7)),
+            keyValue(keyPath([identifier("c", loc(14))], loc(14)), "=", int(3, loc(18)), loc(14)),
+        );
+    });
+
+    test("ignores empty statements", () => {
+        const source = ";;;\na = 1\n;;\n";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", locate(source, 4))], locate(source, 4)),
+                "=",
+                int(1, locate(source, 8)),
+                locate(source, 4),
+            ),
+        );
+    });
+
+    test("rejects an unexpected closing brace at the root", () => {
+        assert.throws(() => parse("}"), /Expected a statement/);
+    });
+});
+
+describe("Token streams", () => {
+    test("can parse a pre-tokenized document", () => {
+        const source = 'a = 1\nb = "two"\n';
+
+        assert.deepEqual(new Parser(tokenize(source)).parseDocument(), parse(source));
+    });
+
+    test("can reset the parser with a new token stream", () => {
+        const parser = new Parser(tokenize('first = "one"'));
+
+        parser.parseDocument();
+        parser.reset(tokenize("second = 2"));
+
+        assert.deepEqual(parser.parseDocument(), parse("second = 2"));
+    });
+
+    test("parses a token stream that does not end with an explicit EOF token", () => {
+        assert.deepEqual(
+            new Parser([
+                token(TokenTypes.Identifier, "key", 0),
+                token(TokenTypes.AssignOp, "=", 4),
+                token(TokenTypes.Integer, "1", 6),
+            ]).parseDocument(),
+            createDocumentNode(
+                [
+                    keyValue(
+                        keyPath([identifier("key", loc(0))], loc(0)),
+                        "=",
+                        int(1, loc(6)),
+                        loc(0),
+                    ),
+                ],
+                loc(0),
+            ),
+        );
+    });
+
+    test("does not loop when a directive reaches the end of a token stream without EOF", () => {
+        assert.deepEqual(
+            new Parser([
+                token(TokenTypes.Directive, "@directive", 0),
+                token(TokenTypes.Identifier, "arg", 11),
+            ]).parseDocument(),
+            createDocumentNode(
+                [directive("@directive", [identifier("arg", loc(11))], loc(0))],
+                loc(0),
+            ),
+        );
+    });
+
+    test("reports a missing index integer at the end of a token stream", () => {
+        const parser = new Parser([
+            token(TokenTypes.Identifier, "foo", 0),
+            token(TokenTypes.LeftSquareBracket, "[", 3),
+        ]);
+
+        assert.throws(() => parser.parseDocument(), /Expected an integer array index/);
+    });
+
+    test("reports a missing index closing bracket at the end of a token stream", () => {
+        const parser = new Parser([
+            token(TokenTypes.Identifier, "foo", 0),
+            token(TokenTypes.LeftSquareBracket, "[", 3),
+            token(TokenTypes.Integer, "1", 4),
+        ]);
+
+        assert.throws(() => parser.parseDocument(), /Expected `]`/);
+    });
+
+    test("reports a missing modifier closing parenthesis at the end of a token stream", () => {
+        const parser = new Parser([
+            token(TokenTypes.Identifier, "key", 0),
+            token(TokenTypes.AssignOp, "=", 4),
+            token(TokenTypes.Identifier, "trim", 6),
+            token(TokenTypes.LeftParen, "(", 10),
+            token(TokenTypes.Integer, "1", 11),
+        ]);
+
+        assert.throws(() => parser.parseDocument(), /Expected `\)`/);
+    });
+
+    test("reports a missing spread source at the end of a token stream", () => {
+        const parser = new Parser([token(TokenTypes.Spread, "...", 0)]);
+
+        assert.throws(() => parser.parseDocument(), /Expected a value/);
+    });
+
+    test("reports a missing array spread source", () => {
+        const parser = new Parser([
+            token(TokenTypes.Identifier, "key", 0),
+            token(TokenTypes.AssignOp, "=", 4),
+            token(TokenTypes.LeftSquareBracket, "[", 6),
+            token(TokenTypes.Spread, "...", 7),
+            token(TokenTypes.RightSquareBracket, "]", 10),
+        ]);
+
+        assert.throws(() => parser.parseDocument(), /Expected a value/);
+    });
+
+    test("reports an unterminated string at the end of a token stream", () => {
+        const parser = new Parser([
+            token(TokenTypes.Identifier, "key", 0),
+            token(TokenTypes.AssignOp, "=", 4),
+            token(TokenTypes.DoubleQuote, '"', 6),
+        ]);
+
+        assert.throws(
+            () => parser.parseDocument(),
+            /Unexpected end of input while parsing a string/,
+        );
+    });
+
+    test("reports an unterminated array at the end of a token stream", () => {
+        const parser = new Parser([
+            token(TokenTypes.Identifier, "key", 0),
+            token(TokenTypes.AssignOp, "=", 4),
+            token(TokenTypes.LeftSquareBracket, "[", 6),
+        ]);
+
+        assert.throws(
+            () => parser.parseDocument(),
+            /Unexpected end of input while parsing an array/,
+        );
+    });
+
+    test("reports an unterminated resolver at the end of a token stream", () => {
+        const parser = new Parser([
+            token(TokenTypes.Identifier, "key", 0),
+            token(TokenTypes.AssignOp, "=", 4),
+            token(TokenTypes.LeftParen, "(", 6),
+            token(TokenTypes.Integer, "1", 7),
+        ]);
+
+        assert.throws(() => parser.parseDocument(), /Expected `\)`/);
+    });
+
+    test("reports an unterminated block at the end of a token stream", () => {
+        const parser = new Parser([
+            token(TokenTypes.Identifier, "key", 0),
+            token(TokenTypes.AssignOp, "=", 4),
+            token(TokenTypes.LeftCurlyBrace, "{", 6),
+        ]);
+
+        assert.throws(
+            () => parser.parseDocument(),
+            /Unexpected end of input while parsing a block/,
+        );
+    });
+});
+
+describe("Key-value pairs", () => {
+    test("parses a simple key-value pair", () => {
+        assertDocument(
+            'key = "value"',
+            keyValue(
+                keyPath([identifier("key", loc(0))], loc(0)),
+                "=",
+                string([text("value", loc(7))], false, loc(6)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses conditional assignment", () => {
+        assertDocument(
+            'key ?= "value"',
+            keyValue(
+                keyPath([identifier("key", loc(0))], loc(0)),
+                "?=",
+                string([text("value", loc(8))], false, loc(7)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses append assignment", () => {
+        assertDocument(
+            'key << "value"',
+            keyValue(
+                keyPath([identifier("key", loc(0))], loc(0)),
+                "<<",
+                string([text("value", loc(8))], false, loc(7)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses block shorthand as an assignment to a block", () => {
+        assertDocument(
+            "config { port = 8080 }",
+            keyValue(
+                keyPath([identifier("config", loc(0))], loc(0)),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("port", loc(9))], loc(9)),
+                            "=",
+                            int(8080, loc(16)),
+                            loc(9),
+                        ),
+                    ],
+                    loc(7),
+                ),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses boolean shorthand as an assignment to true", () => {
+        assertDocument(
+            "enabled",
+            keyValue(
+                keyPath([identifier("enabled", loc(0))], loc(0)),
+                "=",
+                bool(true, loc(0)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses nested block shorthand", () => {
+        assertDocument(
+            "server { http { enabled } }",
+            keyValue(
+                keyPath([identifier("server", loc(0))], loc(0)),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("http", loc(9))], loc(9)),
+                            "=",
+                            block(
+                                [
+                                    keyValue(
+                                        keyPath([identifier("enabled", loc(16))], loc(16)),
+                                        "=",
+                                        bool(true, loc(16)),
+                                        loc(16),
+                                    ),
+                                ],
+                                loc(14),
+                            ),
+                            loc(9),
+                        ),
+                    ],
+                    loc(7),
+                ),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses a trailing semicolon after a key-value statement", () => {
+        const source = "value = 1;";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(1, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("throws when a statement has no terminator", () => {
+        assert.throws(() => parse("a = 1 b = 2"), /Expected a newline or semicolon/);
+    });
+
+    test("includes location information in errors", () => {
+        assert.throws(() => parse("a = 1 b = 2"), /at 1:6/);
+    });
+});
+
+describe("Keys", () => {
+    test("allows boolean and null keywords as bare keys", () => {
+        const source = "true = 1\nfalse = 2\nnull = 3\n";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("true", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(1, locate(source, 7)),
+                locate(source, 0),
+            ),
+            keyValue(
+                keyPath([identifier("false", locate(source, 9))], locate(source, 9)),
+                "=",
+                int(2, locate(source, 17)),
+                locate(source, 9),
+            ),
+            keyValue(
+                keyPath([identifier("null", locate(source, 19))], locate(source, 19)),
+                "=",
+                int(3, locate(source, 26)),
+                locate(source, 19),
+            ),
+        );
+    });
+
+    test("allows numeric identifiers as bare keys", () => {
+        assertDocument(
+            "1234 = true",
+            keyValue(
+                keyPath([identifier("1234", loc(0))], loc(0)),
+                "=",
+                bool(true, loc(7)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses quoted keys", () => {
+        assertDocument(
+            '"another key" = true',
+            keyValue(
+                keyPath([string([text("another key", loc(1))], false, loc(0))], loc(0)),
+                "=",
+                bool(true, loc(16)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses quoted keys with embedded values", () => {
+        assertDocument(
+            '"${$prefix}_name" = true',
+            keyValue(
+                keyPath(
+                    [
+                        string(
+                            [
+                                embedded(
+                                    variable([varKey("$prefix", false, loc(3))], loc(3)),
+                                    loc(1),
+                                ),
+                                text("_name", loc(11)),
+                            ],
+                            false,
+                            loc(0),
+                        ),
+                    ],
+                    loc(0),
+                ),
+                "=",
+                bool(true, loc(20)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses dotted key paths", () => {
+        assertDocument(
+            'a.b."c".d = true',
+            keyValue(
+                keyPath(
+                    [
+                        identifier("a", loc(0)),
+                        identifier("b", loc(2)),
+                        string([text("c", loc(5))], false, loc(4)),
+                        identifier("d", loc(8)),
+                    ],
+                    loc(0),
+                ),
+                "=",
+                bool(true, loc(12)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("flattens array indexes into the key path", () => {
+        assertDocument(
+            "foo[0][1] = true",
+            keyValue(
+                keyPath([identifier("foo", loc(0)), index(0, loc(3)), index(1, loc(6))], loc(0)),
+                "=",
+                bool(true, loc(12)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses boolean and numeric keys after a dot", () => {
+        const source = "value.true.123 = 1";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath(
+                    [
+                        identifier("value", locate(source, 0)),
+                        identifier("true", locate(source, 6)),
+                        identifier("123", locate(source, 11)),
+                    ],
+                    locate(source, 0),
+                ),
+                "=",
+                int(1, locate(source, 17)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses dotted key paths with indexes on each segment", () => {
+        assertDocument(
+            "a[0].b[1].c = true",
+            keyValue(
+                keyPath(
+                    [
+                        identifier("a", loc(0)),
+                        index(0, loc(1)),
+                        identifier("b", loc(5)),
+                        index(1, loc(6)),
+                        identifier("c", loc(10)),
+                    ],
+                    loc(0),
+                ),
+                "=",
+                bool(true, loc(14)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses negative and explicitly positive indexes", () => {
+        assertDocument(
+            "foo[-2][+3] = true",
+            keyValue(
+                keyPath([identifier("foo", loc(0)), index(-2, loc(3)), index(3, loc(7))], loc(0)),
+                "=",
+                bool(true, loc(14)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses signed indexes with underscores", () => {
+        assertDocument(
+            "foo[+1_000][-0] = true",
+            keyValue(
+                keyPath(
+                    [identifier("foo", loc(0)), index(1000, loc(3)), index(-0, loc(11))],
+                    loc(0),
+                ),
+                "=",
+                bool(true, loc(18)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses a comment inside an index", () => {
+        const source = "value[\n 0 // index\n] = 1";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath(
+                    [identifier("value", locate(source, 0)), index(0, locate(source, 5))],
+                    locate(source, 0),
+                ),
+                "=",
+                int(1, locate(source, 23)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a comment before an index integer", () => {
+        const source = "value[// index\n 0] = 1";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath(
+                    [identifier("value", locate(source, 0)), index(0, locate(source, 5))],
+                    locate(source, 0),
+                ),
+                "=",
+                int(1, locate(source, 21)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("rejects a non-integer array index", () => {
+        assert.throws(() => parse("value[abc] = 1"), /Expected an integer array index/);
+    });
+
+    test("rejects a float array index", () => {
+        assert.throws(() => parse("value[1.2] = 1"), /Expected `\]` to close the array index/);
+    });
+
+    test("rejects an empty array index", () => {
+        assert.throws(() => parse("value[] = 1"), /Expected an integer array index/);
+    });
+
+    test("rejects an unclosed array index", () => {
+        assert.throws(() => parse("value[0 = 1"), /Expected `\]` to close the array index/);
+    });
+
+    test("rejects an index after a dot in a key path", () => {
+        assert.throws(() => parse("value.[0] = 1"), /Expected a key after `\.`/);
+    });
+
+    test("rejects a parenthesized value after a dot in a key path", () => {
+        assert.throws(
+            () => parse("value.(a) = 1"),
+            /Expected a key after `\.` but found LeftParen/,
+        );
+    });
+
+    test("rejects a multi-line string after a dot in a key path", () => {
+        assert.throws(
+            () => parse('value."""a""" = 1'),
+            /Expected a key after `\.` but found TripleQuote/,
+        );
+    });
+
+    test("rejects a dot after a dot in a key path", () => {
+        assert.throws(() => parse("value..a = 1"), /Expected a key after `\.` but found Dot/);
+    });
+
+    test("rejects a missing key after a dot at the end of input", () => {
+        assert.throws(() => parse("value."), /Expected a key after `\.` but found end of input/);
+    });
+
+    test("rejects a multi-line string as a key", () => {
+        assert.throws(() => parse('"""key""" = 1'), /Expected a statement/);
+    });
+});
+
+describe("Variables", () => {
+    test("parses mutable variable keys", () => {
+        assertDocument(
+            "$foo = true",
+            keyValue(
+                keyPath([varKey("$foo", false, loc(0))], loc(0)),
+                "=",
+                bool(true, loc(7)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses constant variable keys", () => {
+        assertDocument(
+            "$$CONFIG = true",
+            keyValue(
+                keyPath([varKey("$$CONFIG", true, loc(0))], loc(0)),
+                "=",
+                bool(true, loc(11)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses dotted variable keys", () => {
+        assertDocument(
+            "$config.port = 8080",
+            keyValue(
+                keyPath([varKey("$config", false, loc(0)), identifier("port", loc(8))], loc(0)),
+                "=",
+                int(8080, loc(15)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses mutable variables", () => {
+        const source = "value = $foo";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                variable([varKey("$foo", false, locate(source, 8))], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses constants", () => {
+        const source = "value = $$CONFIG";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                variable([varKey("$$CONFIG", true, locate(source, 8))], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses property access", () => {
+        const source = "value = $config.port";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                variable(
+                    [
+                        varKey("$config", false, locate(source, 8)),
+                        identifier("port", locate(source, 16)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses index access", () => {
+        const source = "value = $config.hosts[0]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                variable(
+                    [
+                        varKey("$config", false, locate(source, 8)),
+                        identifier("hosts", locate(source, 16)),
+                        index(0, locate(source, 21)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses chained property and index access", () => {
+        const source = "value = $config.hosts[0].name";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                variable(
+                    [
+                        varKey("$config", false, locate(source, 8)),
+                        identifier("hosts", locate(source, 16)),
+                        index(0, locate(source, 21)),
+                        identifier("name", locate(source, 25)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses quoted property access", () => {
+        const source = 'value = $config."a key"';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                variable(
+                    [
+                        varKey("$config", false, locate(source, 8)),
+                        string([text("a key", locate(source, 17))], false, locate(source, 16)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("rejects an index after a dot in a variable path", () => {
+        assert.throws(() => parse("value = $config.[0]"), /Expected a key after `\.`/);
+    });
+
+    test("rejects a parenthesized value after a dot in a variable path", () => {
+        assert.throws(
+            () => parse("value = $config.(a)"),
+            /Expected a key after `\.` but found LeftParen/,
+        );
+    });
+
+    test("rejects a multi-line string after a dot in a variable path", () => {
+        assert.throws(
+            () => parse('value = $config."""a"""'),
+            /Expected a key after `\.` but found TripleQuote/,
+        );
+    });
+});
+
+describe("Integers", () => {
+    test("parses integers", () => {
+        const source = "value = 42";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(42, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses negative integers", () => {
+        const source = "value = -42";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(-42, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses explicitly positive integers", () => {
+        const source = "value = +42";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(42, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses integers with underscores", () => {
+        const source = "value = 1_000_000";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(1_000_000, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses explicitly positive integers with underscores", () => {
+        const source = "value = +1_000";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(1000, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses negative integers with underscores", () => {
+        const source = "value = -1_000";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                int(-1000, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("rejects a leading-zero number", () => {
+        assert.throws(() => parse("value = 07"), /Expected `\(` immediately after modifier name/);
+    });
+
+    test("rejects consecutive number underscores", () => {
+        assert.throws(
+            () => parse("value = 1__000"),
+            /Expected `\(` immediately after modifier name/,
+        );
+    });
+});
+
+describe("Floats", () => {
+    test("parses decimal floats", () => {
+        const source = "value = 123.4";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(123.4, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses negative decimal floats", () => {
+        const source = "value = -1.5";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(-1.5, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses exponent floats", () => {
+        const source = "value = 1.2E10";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(1.2e10, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses negative exponent floats", () => {
+        const source = "value = -2e-2";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(-2e-2, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses explicitly positive exponent floats", () => {
+        const source = "value = 2e+2";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(2e2, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses floats with underscores in both parts", () => {
+        const source = "value = 5_349.123_456";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(5349.123456, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses explicitly positive floats with underscores", () => {
+        const source = "value = +5_349.123_456";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(5349.123456, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses negative floats with underscores", () => {
+        const source = "value = -5_349.123_456";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(-5349.123456, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("does not combine a decimal point separated by whitespace", () => {
+        assert.throws(() => parse("value = 1 . 5"), /Expected a newline or semicolon/);
+    });
+
+    test("rejects an exponent without a value", () => {
+        assert.throws(() => parse("value = 4e"), /Expected `\(` immediately after modifier name/);
+    });
+
+    test("rejects a trailing decimal point", () => {
+        assert.throws(() => parse("value = 1."), /Expected a newline or semicolon/);
+    });
+
+    test("rejects a leading decimal point", () => {
+        assert.throws(() => parse("value = .5"), /Expected a value/);
+    });
+});
+
+describe("Booleans", () => {
+    test("parses true", () => {
+        const source = "value = true";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                bool(true, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses false", () => {
+        const source = "value = false";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                bool(false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+});
+
+describe("Null", () => {
+    test("parses null", () => {
+        const source = "value = null";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                nullLiteral(locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+});
+
+describe("Strings", () => {
+    test("parses single-line strings", () => {
+        const source = 'value = "hello world"';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([text("hello world", locate(source, 9))], false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses empty strings", () => {
+        const source = 'value = ""';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([], false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses multi-line strings", () => {
+        const source = 'value = """line one\n\tline two"""';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([text("line one\n\tline two", locate(source, 11))], true, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses all simple escape sequences", () => {
+        const source = String.raw`value = "\b\f\n\r\t\"\$\\"`;
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string(
+                    [
+                        escape("\b", locate(source, 9)),
+                        escape("\f", locate(source, 11)),
+                        escape("\n", locate(source, 13)),
+                        escape("\r", locate(source, 15)),
+                        escape("\t", locate(source, 17)),
+                        escape('"', locate(source, 19)),
+                        escape("$", locate(source, 21)),
+                        escape("\\", locate(source, 23)),
+                    ],
+                    false,
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("decodes short unicode escapes", () => {
+        const source = String.raw`value = "\u0041"`;
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([escape("A", locate(source, 9))], false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("decodes hexadecimal escapes with lowercase letters", () => {
+        const source = String.raw`value = "\u00e9"`;
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([escape("é", locate(source, 9))], false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("decodes long unicode escapes", () => {
+        const source = String.raw`value = "\U0001F30D"`;
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([escape("🌍", locate(source, 9))], false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("keeps string text and escapes as separate chunks", () => {
+        const source = String.raw`value = "hello\nworld"`;
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string(
+                    [
+                        text("hello", locate(source, 9)),
+                        escape("\n", locate(source, 14)),
+                        text("world", locate(source, 16)),
+                    ],
+                    false,
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("allows unicode string content", () => {
+        const source = 'value = "日本語 你好 🌍"';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([text("日本語 你好 🌍", locate(source, 9))], false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("treats a bare dollar sign as string content", () => {
+        const source = 'value = "The total is $10.99"';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([text("The total is $10.99", locate(source, 9))], false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("throws for an invalid escape sequence", () => {
+        assert.throws(() => parse(String.raw`value = "\q"`), /Invalid escape sequence/);
+    });
+
+    test("throws for an unterminated string", () => {
+        assert.throws(() => parse('value = "unterminated'), /end of input.*string/);
+    });
+
+    test("rejects an unescaped control character in a string", () => {
+        assert.throws(() => parse('value = "a\x01b"'), /Unexpected .* in string/);
+    });
+
+    test("rejects an incomplete unicode escape", () => {
+        assert.throws(() => parse(String.raw`value = "\u"`), /Invalid escape sequence/);
+    });
+
+    describe("Embedded values", () => {
+        test("parses a variable embedded in a string", () => {
+            const source = 'value = "Hello, ${$name}!"';
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            text("Hello, ", locate(source, 9)),
+                            embedded(
+                                variable(
+                                    [varKey("$name", false, locate(source, 18))],
+                                    locate(source, 18),
+                                ),
+                                locate(source, 16),
+                            ),
+                            text("!", locate(source, 24)),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("parses a modifier embedded in a string", () => {
+            const source = 'value = "${trim(" value ")}"';
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            embedded(
+                                modifier(
+                                    "trim",
+                                    [
+                                        string(
+                                            [text(" value ", locate(source, 17))],
+                                            false,
+                                            locate(source, 16),
+                                        ),
+                                    ],
+                                    locate(source, 11),
+                                ),
+                                locate(source, 9),
+                            ),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("parses a directive embedded in a string", () => {
+            const source = 'value = "${@exec pwd}"';
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            embedded(
+                                directive(
+                                    "@exec",
+                                    [identifier("pwd", locate(source, 17))],
+                                    locate(source, 11),
+                                ),
+                                locate(source, 9),
+                            ),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("parses a resolver embedded in a string", () => {
+            const source = 'value = "${(true => "yes" | "no")}"';
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            embedded(
+                                resolver(
+                                    [
+                                        branch(
+                                            string(
+                                                [text("yes", locate(source, 21))],
+                                                false,
+                                                locate(source, 20),
+                                            ),
+                                            locate(source, 12),
+                                            bool(true, locate(source, 12)),
+                                        ),
+                                        branch(
+                                            string(
+                                                [text("no", locate(source, 29))],
+                                                false,
+                                                locate(source, 28),
+                                            ),
+                                            locate(source, 28),
+                                        ),
+                                    ],
+                                    locate(source, 11),
+                                ),
+                                locate(source, 9),
+                            ),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("parses nested strings inside embedded values", () => {
+            const source = 'value = "${"nested ${"deeply nested"}"}"';
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            embedded(
+                                string(
+                                    [
+                                        text("nested ", locate(source, 12)),
+                                        embedded(
+                                            string(
+                                                [text("deeply nested", locate(source, 22))],
+                                                false,
+                                                locate(source, 21),
+                                            ),
+                                            locate(source, 19),
+                                        ),
+                                    ],
+                                    false,
+                                    locate(source, 11),
+                                ),
+                                locate(source, 9),
+                            ),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("parses multiple embedded values in one string", () => {
+            const source = 'value = "${$a}-${$b}-${$c}"';
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            embedded(
+                                variable(
+                                    [varKey("$a", false, locate(source, 11))],
+                                    locate(source, 11),
+                                ),
+                                locate(source, 9),
+                            ),
+                            text("-", locate(source, 14)),
+                            embedded(
+                                variable(
+                                    [varKey("$b", false, locate(source, 17))],
+                                    locate(source, 17),
+                                ),
+                                locate(source, 15),
+                            ),
+                            text("-", locate(source, 20)),
+                            embedded(
+                                variable(
+                                    [varKey("$c", false, locate(source, 23))],
+                                    locate(source, 23),
+                                ),
+                                locate(source, 21),
+                            ),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("parses embedded values in multi-line strings", () => {
+            const source = 'value = """multi${"-line"}"""';
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            text("multi", locate(source, 11)),
+                            embedded(
+                                string(
+                                    [text("-line", locate(source, 19))],
+                                    false,
+                                    locate(source, 18),
+                                ),
+                                locate(source, 16),
+                            ),
+                        ],
+                        true,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("supports whitespace inside an embedded value", () => {
+            const source = 'value = "${  $name  }"';
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            embedded(
+                                variable(
+                                    [varKey("$name", false, locate(source, 13))],
+                                    locate(source, 13),
+                                ),
+                                locate(source, 9),
+                            ),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("parses a newline after an embedded value", () => {
+            const source = 'value = "${\n $name\n}"';
+
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            embedded(
+                                variable(
+                                    [varKey("$name", false, locate(source, 13))],
+                                    locate(source, 13),
+                                ),
+                                locate(source, 9),
+                            ),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("parses a comment inside an embedded value", () => {
+            const source = 'value = "${ // c\n $name }"';
+
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    string(
+                        [
+                            embedded(
+                                variable(
+                                    [varKey("$name", false, locate(source, 18))],
+                                    locate(source, 18),
+                                ),
+                                locate(source, 9),
+                            ),
+                        ],
+                        false,
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("rejects an empty embedded value", () => {
+            assert.throws(() => parse('value = "${}"'), /Expected a value/);
+        });
+        test("rejects an unclosed embedded value", () => {
+            assert.throws(
+                () => parse('value = "${$x"'),
+                /Expected `\}` to close the embedded value/,
+            );
+        });
+    });
+});
+
+describe("Blocks", () => {
+    test("parses an empty block", () => {
+        const source = "value = {}";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block([], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses newline separated statements", () => {
+        const source = 'value = {\n host = "localhost"\n port = 8080\n}';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("host", locate(source, 11))], locate(source, 11)),
+                            "=",
+                            string(
+                                [text("localhost", locate(source, 19))],
+                                false,
+                                locate(source, 18),
+                            ),
+                            locate(source, 11),
+                        ),
+                        keyValue(
+                            keyPath([identifier("port", locate(source, 31))], locate(source, 31)),
+                            "=",
+                            int(8080, locate(source, 38)),
+                            locate(source, 31),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses semicolon separated statements", () => {
+        const source = 'value = { host = "localhost"; port = 8080 }';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("host", locate(source, 10))], locate(source, 10)),
+                            "=",
+                            string(
+                                [text("localhost", locate(source, 18))],
+                                false,
+                                locate(source, 17),
+                            ),
+                            locate(source, 10),
+                        ),
+                        keyValue(
+                            keyPath([identifier("port", locate(source, 30))], locate(source, 30)),
+                            "=",
+                            int(8080, locate(source, 37)),
+                            locate(source, 30),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses nested blocks", () => {
+        const source = "value = {\n outer {\n  inner = true\n }\n}";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("outer", locate(source, 11))], locate(source, 11)),
+                            "=",
+                            block(
+                                [
+                                    keyValue(
+                                        keyPath(
+                                            [identifier("inner", locate(source, 21))],
+                                            locate(source, 21),
+                                        ),
+                                        "=",
+                                        bool(true, locate(source, 29)),
+                                        locate(source, 21),
+                                    ),
+                                ],
+                                locate(source, 17),
+                            ),
+                            locate(source, 11),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses blocks inside arrays", () => {
+        const source = 'value = [{"a" = 1}, { b = 2 }]';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        block(
+                            [
+                                keyValue(
+                                    keyPath(
+                                        [
+                                            string(
+                                                [text("a", locate(source, 11))],
+                                                false,
+                                                locate(source, 10),
+                                            ),
+                                        ],
+                                        locate(source, 10),
+                                    ),
+                                    "=",
+                                    int(1, locate(source, 16)),
+                                    locate(source, 10),
+                                ),
+                            ],
+                            locate(source, 9),
+                        ),
+                        block(
+                            [
+                                keyValue(
+                                    keyPath(
+                                        [identifier("b", locate(source, 22))],
+                                        locate(source, 22),
+                                    ),
+                                    "=",
+                                    int(2, locate(source, 26)),
+                                    locate(source, 22),
+                                ),
+                            ],
+                            locate(source, 20),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("consumes comments inside blocks", () => {
+        const source = "value = {\n // a comment\n a = 1\n b = 2 // inline comment\n}";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("a", locate(source, 25))], locate(source, 25)),
+                            "=",
+                            int(1, locate(source, 29)),
+                            locate(source, 25),
+                        ),
+                        keyValue(
+                            keyPath([identifier("b", locate(source, 32))], locate(source, 32)),
+                            "=",
+                            int(2, locate(source, 36)),
+                            locate(source, 32),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a trailing semicolon inside an inline block", () => {
+        const source = "value = { a = 1; }";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("a", locate(source, 10))], locate(source, 10)),
+                            "=",
+                            int(1, locate(source, 14)),
+                            locate(source, 10),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("rejects an invalid block statement", () => {
+        assert.throws(() => parse("value = { = 1 }"), /Expected a statement/);
+    });
+
+    test("throws when a block is not closed", () => {
+        assert.throws(() => parse("a {"), /Unexpected end of input while parsing a block/);
+    });
+});
+
+describe("Arrays", () => {
+    test("parses an empty array", () => {
+        const source = "value = []";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array([], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses primitive items", () => {
+        const source = 'value = [1, "two", true, null]';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        int(1, locate(source, 9)),
+                        string([text("two", locate(source, 13))], false, locate(source, 12)),
+                        bool(true, locate(source, 19)),
+                        nullLiteral(locate(source, 25)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses nested arrays", () => {
+        const source = "value = [[1], [2, [3]]]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        array([int(1, locate(source, 10))], locate(source, 9)),
+                        array(
+                            [
+                                int(2, locate(source, 15)),
+                                array([int(3, locate(source, 19))], locate(source, 18)),
+                            ],
+                            locate(source, 14),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses trailing commas", () => {
+        const source = "value = [1, 2, 3,]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        int(1, locate(source, 9)),
+                        int(2, locate(source, 12)),
+                        int(3, locate(source, 15)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses multi-line arrays", () => {
+        const source = "value = [\n 1,\n 2,\n]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array([int(1, locate(source, 11)), int(2, locate(source, 15))], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a comment inside an array", () => {
+        const source = "value = [\n 1, // one\n 2,\n]";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array([int(1, locate(source, 11)), int(2, locate(source, 22))], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a comment after an array item", () => {
+        const source = "value = [\n 1 // one\n, 2\n]";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array([int(1, locate(source, 11)), int(2, locate(source, 22))], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("rejects a missing comma between array items", () => {
+        assert.throws(() => parse("value = [1 2]"), /Expected `,` or `]`/);
+    });
+
+    test("rejects a leading array comma", () => {
+        assert.throws(() => parse("value = [, 1]"), /Expected a value/);
+    });
+
+    test("rejects a doubled array comma", () => {
+        assert.throws(() => parse("value = [1,,2]"), /Expected a value/);
+    });
+
+    test("rejects a semicolon inside an array", () => {
+        assert.throws(() => parse("value = [1; 2]"), /Expected `,` or `]`/);
+    });
+
+    test("throws when an array is not closed", () => {
+        assert.throws(() => parse("a = [1, 2"), /Expected `]`/);
+    });
+});
+
+describe("Modifiers", () => {
+    test("parses a modifier with no arguments", () => {
+        const source = "value = getNumActiveConnections()";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier("getNumActiveConnections", [], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a modifier with one argument", () => {
+        const source = 'value = ref("server.port")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "ref",
+                    [string([text("server.port", locate(source, 13))], false, locate(source, 12))],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a modifier with multiple arguments", () => {
+        const source = 'value = date("2025-10-09", "UTC")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "date",
+                    [
+                        string([text("2025-10-09", locate(source, 14))], false, locate(source, 13)),
+                        string([text("UTC", locate(source, 28))], false, locate(source, 27)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses trailing commas", () => {
+        const source = 'value = date("2025-10-09", "UTC",)';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "date",
+                    [
+                        string([text("2025-10-09", locate(source, 14))], false, locate(source, 13)),
+                        string([text("UTC", locate(source, 28))], false, locate(source, 27)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses nested modifiers", () => {
+        const source = 'value = trim(lower(" VALUE "))';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "trim",
+                    [
+                        modifier(
+                            "lower",
+                            [
+                                string(
+                                    [text(" VALUE ", locate(source, 20))],
+                                    false,
+                                    locate(source, 19),
+                                ),
+                            ],
+                            locate(source, 13),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses spread arguments", () => {
+        const source = 'value = getHost(...$hosts, "example.com")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "getHost",
+                    [
+                        spread(
+                            variable(
+                                [varKey("$hosts", false, locate(source, 19))],
+                                locate(source, 19),
+                            ),
+                            locate(source, 16),
+                        ),
+                        string(
+                            [text("example.com", locate(source, 28))],
+                            false,
+                            locate(source, 27),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses resolvers as arguments", () => {
+        const source = 'value = trim((true => "a" | "b"))';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "trim",
+                    [
+                        resolver(
+                            [
+                                branch(
+                                    string(
+                                        [text("a", locate(source, 23))],
+                                        false,
+                                        locate(source, 22),
+                                    ),
+                                    locate(source, 14),
+                                    bool(true, locate(source, 14)),
+                                ),
+                                branch(
+                                    string(
+                                        [text("b", locate(source, 29))],
+                                        false,
+                                        locate(source, 28),
+                                    ),
+                                    locate(source, 28),
+                                ),
+                            ],
+                            locate(source, 13),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses blocks as arguments", () => {
+        const source = "value = keys({ a = 1; b = 2 })";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "keys",
+                    [
+                        block(
+                            [
+                                keyValue(
+                                    keyPath(
+                                        [identifier("a", locate(source, 15))],
+                                        locate(source, 15),
+                                    ),
+                                    "=",
+                                    int(1, locate(source, 19)),
+                                    locate(source, 15),
+                                ),
+                                keyValue(
+                                    keyPath(
+                                        [identifier("b", locate(source, 22))],
+                                        locate(source, 22),
+                                    ),
+                                    "=",
+                                    int(2, locate(source, 26)),
+                                    locate(source, 22),
+                                ),
+                            ],
+                            locate(source, 13),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses multi-line argument lists", () => {
+        const source = "value = clamp(\n 5,\n 1,\n 10,\n)";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "clamp",
+                    [
+                        int(5, locate(source, 16)),
+                        int(1, locate(source, 20)),
+                        int(10, locate(source, 24)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses directives as arguments", () => {
+        const source = "value = string(@exec pwd)";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "string",
+                    [
+                        directive(
+                            "@exec",
+                            [identifier("pwd", locate(source, 21))],
+                            locate(source, 15),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses modifier arguments that are arrays", () => {
+        const source = 'value = concat(["a", "b"], ["c"])';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "concat",
+                    [
+                        array(
+                            [
+                                string([text("a", locate(source, 17))], false, locate(source, 16)),
+                                string([text("b", locate(source, 22))], false, locate(source, 21)),
+                            ],
+                            locate(source, 15),
+                        ),
+                        array(
+                            [string([text("c", locate(source, 29))], false, locate(source, 28))],
+                            locate(source, 27),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses variables as modifier arguments", () => {
+        const source = "value = string($value)";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "string",
+                    [variable([varKey("$value", false, locate(source, 15))], locate(source, 15))],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a comment inside a modifier", () => {
+        const source = "value = trim(\n 1, // one\n 2,\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "trim",
+                    [int(1, locate(source, 15)), int(2, locate(source, 26))],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a comment after a modifier argument", () => {
+        const source = "value = trim(\n 1 // one\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier("trim", [int(1, locate(source, 15))], locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("rejects an identifier as a modifier argument", () => {
+        assert.throws(
+            () => parse("value = trim(identifier)"),
+            /Expected `\(` immediately after modifier name/,
+        );
+    });
+
+    test("rejects whitespace between a modifier name and its arguments", () => {
+        assert.throws(
+            () => parse("value = trim (1)"),
+            /Expected `\(` immediately after modifier name/,
+        );
+    });
+
+    test("rejects a missing modifier call after an identifier", () => {
+        assert.throws(
+            () => parse("value = trim 1"),
+            /Expected `\(` immediately after modifier name/,
+        );
+    });
+
+    test("rejects a missing comma between modifier arguments", () => {
+        assert.throws(() => parse("value = trim(1 2)"), /Expected `,` or `\)`/);
+    });
+
+    test("rejects a missing modifier argument after a comma", () => {
+        assert.throws(() => parse("value = trim(1,,2)"), /Expected a value/);
+    });
+
+    test("throws when a modifier is not closed", () => {
+        assert.throws(() => parse("a = trim(1"), /Expected `\)`/);
+    });
+
+    test("throws when a bare identifier is used as a value", () => {
+        assert.throws(
+            () => parse("a = identifier"),
+            /Expected `\(` immediately after modifier name/,
+        );
+    });
+});
+
+describe("Resolvers", () => {
+    test("parses a resolver with a single unconditional branch", () => {
+        const source = 'value = ("value")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            string([text("value", locate(source, 10))], false, locate(source, 9)),
+                            locate(source, 9),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses multiple unconditional branches", () => {
+        const source = 'value = ("a" | "b" | "c")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            string([text("a", locate(source, 10))], false, locate(source, 9)),
+                            locate(source, 9),
+                        ),
+                        branch(
+                            string([text("b", locate(source, 16))], false, locate(source, 15)),
+                            locate(source, 15),
+                        ),
+                        branch(
+                            string([text("c", locate(source, 22))], false, locate(source, 21)),
+                            locate(source, 21),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a leading pipe", () => {
+        const source = 'value = (| "a" | "b")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            string([text("a", locate(source, 12))], false, locate(source, 11)),
+                            locate(source, 11),
+                        ),
+                        branch(
+                            string([text("b", locate(source, 18))], false, locate(source, 17)),
+                            locate(source, 17),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses conditional branches", () => {
+        const source = 'value = (eq($env, "prod") => 443 | 8080)';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            int(443, locate(source, 29)),
+                            locate(source, 9),
+                            modifier(
+                                "eq",
+                                [
+                                    variable(
+                                        [varKey("$env", false, locate(source, 12))],
+                                        locate(source, 12),
+                                    ),
+                                    string(
+                                        [text("prod", locate(source, 19))],
+                                        false,
+                                        locate(source, 18),
+                                    ),
+                                ],
+                                locate(source, 9),
+                            ),
+                        ),
+                        branch(int(8080, locate(source, 35)), locate(source, 35)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses boolean literal conditions", () => {
+        const source = 'value = (true => "yes" | "no")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            string([text("yes", locate(source, 18))], false, locate(source, 17)),
+                            locate(source, 9),
+                            bool(true, locate(source, 9)),
+                        ),
+                        branch(
+                            string([text("no", locate(source, 26))], false, locate(source, 25)),
+                            locate(source, 25),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses variable conditions", () => {
+        const source = "value = ($is_prod => 443 | 8080)";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            int(443, locate(source, 21)),
+                            locate(source, 9),
+                            variable(
+                                [varKey("$is_prod", false, locate(source, 9))],
+                                locate(source, 9),
+                            ),
+                        ),
+                        branch(int(8080, locate(source, 27)), locate(source, 27)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses nested resolvers as values", () => {
+        const source = 'value = (true => (false => "a" | "b") | "c")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            resolver(
+                                [
+                                    branch(
+                                        string(
+                                            [text("a", locate(source, 28))],
+                                            false,
+                                            locate(source, 27),
+                                        ),
+                                        locate(source, 18),
+                                        bool(false, locate(source, 18)),
+                                    ),
+                                    branch(
+                                        string(
+                                            [text("b", locate(source, 34))],
+                                            false,
+                                            locate(source, 33),
+                                        ),
+                                        locate(source, 33),
+                                    ),
+                                ],
+                                locate(source, 17),
+                            ),
+                            locate(source, 9),
+                            bool(true, locate(source, 9)),
+                        ),
+                        branch(
+                            string([text("c", locate(source, 41))], false, locate(source, 40)),
+                            locate(source, 40),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses nested resolvers as conditions", () => {
+        const source = 'value = ((true => true | false) => "a" | "b")';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            string([text("a", locate(source, 36))], false, locate(source, 35)),
+                            locate(source, 9),
+                            resolver(
+                                [
+                                    branch(
+                                        bool(true, locate(source, 18)),
+                                        locate(source, 10),
+                                        bool(true, locate(source, 10)),
+                                    ),
+                                    branch(bool(false, locate(source, 25)), locate(source, 25)),
+                                ],
+                                locate(source, 9),
+                            ),
+                        ),
+                        branch(
+                            string([text("b", locate(source, 42))], false, locate(source, 41)),
+                            locate(source, 41),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses multi-line resolvers", () => {
+        const source = 'value = (\n | eq($env, "prod") => 443\n | 8080\n)';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            int(443, locate(source, 33)),
+                            locate(source, 13),
+                            modifier(
+                                "eq",
+                                [
+                                    variable(
+                                        [varKey("$env", false, locate(source, 16))],
+                                        locate(source, 16),
+                                    ),
+                                    string(
+                                        [text("prod", locate(source, 23))],
+                                        false,
+                                        locate(source, 22),
+                                    ),
+                                ],
+                                locate(source, 13),
+                            ),
+                        ),
+                        branch(int(8080, locate(source, 40)), locate(source, 40)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses blocks and arrays as branch values", () => {
+        const source = "value = (true => { a = 1 } | [1, 2])";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            block(
+                                [
+                                    keyValue(
+                                        keyPath(
+                                            [identifier("a", locate(source, 19))],
+                                            locate(source, 19),
+                                        ),
+                                        "=",
+                                        int(1, locate(source, 23)),
+                                        locate(source, 19),
+                                    ),
+                                ],
+                                locate(source, 17),
+                            ),
+                            locate(source, 9),
+                            bool(true, locate(source, 9)),
+                        ),
+                        branch(
+                            array(
+                                [int(1, locate(source, 30)), int(2, locate(source, 33))],
+                                locate(source, 29),
+                            ),
+                            locate(source, 29),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a comment inside a resolver", () => {
+        const source = "value = (\n // branch\n true => 1\n | 2\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            int(1, locate(source, 30)),
+                            locate(source, 22),
+                            bool(true, locate(source, 22)),
+                        ),
+                        branch(int(2, locate(source, 35)), locate(source, 35)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses comments around a resolver branch", () => {
+        const source = "value = (\n | // branch\n true => 1 // value\n)";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                resolver(
+                    [
+                        branch(
+                            int(1, locate(source, 32)),
+                            locate(source, 24),
+                            bool(true, locate(source, 24)),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("rejects an empty resolver", () => {
+        assert.throws(() => parse("value = ()"), /Expected a value/);
+    });
+
+    test("rejects an empty resolver branch", () => {
+        assert.throws(() => parse('value = ("a" |)'), /Expected a value/);
+    });
+
+    test("rejects a conditional resolver branch without a value", () => {
+        assert.throws(() => parse("value = (true =>)"), /Expected a value/);
+    });
+
+    test("rejects a resolver branch without a pipe", () => {
+        assert.throws(() => parse('value = (true "a")'), /Expected `\)`/);
+    });
+
+    test("throws when a resolver is not closed", () => {
+        assert.throws(() => parse("a = (1"), /Expected `\)`/);
+    });
+});
+
+describe("Directives", () => {
+    test("parses a directive with no arguments", () => {
+        assertDocument("@noop\n", directive("@noop", [], loc(0)));
+    });
+
+    test("parses string arguments", () => {
+        assertDocument(
+            '@extends "./base.bconf"\n',
+            directive("@extends", [string([text("./base.bconf", loc(10))], false, loc(9))], loc(0)),
+        );
+    });
+
+    test("parses multiple string arguments", () => {
+        assertDocument(
+            '@allow "192.168.1.1" "192.168.1.2"\n',
+            directive(
+                "@allow",
+                [
+                    string([text("192.168.1.1", loc(8))], false, loc(7)),
+                    string([text("192.168.1.2", loc(22))], false, loc(21)),
+                ],
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses a directive as a value", () => {
+        assertDocument(
+            "result = @emit ok",
+            keyValue(
+                keyPath([identifier("result", loc(0))], loc(0)),
+                "=",
+                directive("@emit", [identifier("ok", loc(15))], loc(9)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("parses a directive inside an array", () => {
+        const source = 'value = [@emit "first", "second"]';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        directive(
+                            "@emit",
+                            [
+                                string(
+                                    [text("first", locate(source, 16))],
+                                    false,
+                                    locate(source, 15),
+                                ),
+                            ],
+                            locate(source, 9),
+                        ),
+                        string([text("second", locate(source, 25))], false, locate(source, 24)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a directive inside a block", () => {
+        const source = "value = {\n @allow localhost\n port = 8080\n}";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        directive(
+                            "@allow",
+                            [identifier("localhost", locate(source, 18))],
+                            locate(source, 11),
+                        ),
+                        keyValue(
+                            keyPath([identifier("port", locate(source, 29))], locate(source, 29)),
+                            "=",
+                            int(8080, locate(source, 36)),
+                            locate(source, 29),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a directive as a modifier argument", () => {
+        const source = "value = string(@exec pwd)";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                modifier(
+                    "string",
+                    [
+                        directive(
+                            "@exec",
+                            [identifier("pwd", locate(source, 21))],
+                            locate(source, 15),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a trailing semicolon after a directive", () => {
+        const source = "@noop; key = 1";
+
+        assertDocument(
+            source,
+            directive("@noop", [], locate(source, 0)),
+            keyValue(
+                keyPath([identifier("key", locate(source, 7))], locate(source, 7)),
+                "=",
+                int(1, locate(source, 13)),
+                locate(source, 7),
+            ),
+        );
+    });
+
+    describe("Arguments", () => {
+        test("parses bare identifier arguments", () => {
+            assertDocument("@deny ssh\n", directive("@deny", [identifier("ssh", loc(6))], loc(0)));
+        });
+        test("parses number, boolean, and null arguments", () => {
+            assertDocument(
+                "@values 123 true false null\n",
+                directive(
+                    "@values",
+                    [
+                        int(123, loc(8)),
+                        bool(true, loc(12)),
+                        bool(false, loc(17)),
+                        nullLiteral(loc(23)),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("parses array and block arguments", () => {
+            assertDocument(
+                "@import [1, 2] { $host }\n",
+                directive(
+                    "@import",
+                    [
+                        array([int(1, loc(9)), int(2, loc(12))], loc(8)),
+                        block(
+                            [
+                                keyValue(
+                                    keyPath([varKey("$host", false, loc(17))], loc(17)),
+                                    "=",
+                                    bool(true, loc(17)),
+                                    loc(17),
+                                ),
+                            ],
+                            loc(15),
+                        ),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("parses variable and modifier arguments", () => {
+            assertDocument(
+                "@allow $ports trim($name)\n",
+                directive(
+                    "@allow",
+                    [
+                        variable([varKey("$ports", false, loc(7))], loc(7)),
+                        modifier(
+                            "trim",
+                            [variable([varKey("$name", false, loc(19))], loc(19))],
+                            loc(14),
+                        ),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("parses a directive argument that is a resolver", () => {
+            assertDocument(
+                '@allow (true => "a" | "b")\n',
+                directive(
+                    "@allow",
+                    [
+                        resolver(
+                            [
+                                branch(
+                                    string([text("a", loc(17))], false, loc(16)),
+                                    loc(8),
+                                    bool(true, loc(8)),
+                                ),
+                                branch(string([text("b", loc(23))], false, loc(22)), loc(22)),
+                            ],
+                            loc(7),
+                        ),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("parses a directive argument that is itself a directive", () => {
+            assertDocument(
+                "@wrapper @inner arg\n",
+                directive(
+                    "@wrapper",
+                    [directive("@inner", [identifier("arg", loc(16))], loc(9))],
+                    loc(0),
+                ),
+            );
+        });
+        test("parses nested directives left to right", () => {
+            assertDocument(
+                "@directive arg1 @nested arg2 arg3\n",
+                directive(
+                    "@directive",
+                    [
+                        identifier("arg1", loc(11)),
+                        directive(
+                            "@nested",
+                            [identifier("arg2", loc(24)), identifier("arg3", loc(29))],
+                            loc(16),
+                        ),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("gives nested directives all of the remaining arguments", () => {
+            assertDocument(
+                "@a 1 @b 2 @c 3 4\n",
+                directive(
+                    "@a",
+                    [
+                        int(1, loc(3)),
+                        directive(
+                            "@b",
+                            [
+                                int(2, loc(8)),
+                                directive("@c", [int(3, loc(13)), int(4, loc(15))], loc(10)),
+                            ],
+                            loc(5),
+                        ),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("treats whitespace separated identifiers after a nested directive as its arguments", () => {
+            assertDocument(
+                "@root a @child b c d\n",
+                directive(
+                    "@root",
+                    [
+                        identifier("a", loc(6)),
+                        directive(
+                            "@child",
+                            [
+                                identifier("b", loc(15)),
+                                identifier("c", loc(17)),
+                                identifier("d", loc(19)),
+                            ],
+                            loc(8),
+                        ),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("stops directive arguments at a newline", () => {
+            const source = "@first one\ntwo = 2\n";
+
+            assertDocument(
+                source,
+                directive("@first", [identifier("one", locate(source, 7))], locate(source, 0)),
+                keyValue(
+                    keyPath([identifier("two", locate(source, 11))], locate(source, 11)),
+                    "=",
+                    int(2, locate(source, 17)),
+                    locate(source, 11),
+                ),
+            );
+        });
+        test("stops directive arguments at a semicolon", () => {
+            assertDocument(
+                "@first one; two = 2",
+                directive("@first", [identifier("one", loc(7))], loc(0)),
+                keyValue(
+                    keyPath([identifier("two", loc(12))], loc(12)),
+                    "=",
+                    int(2, loc(18)),
+                    loc(12),
+                ),
+            );
+        });
+        test("stops directive arguments at a block closing brace", () => {
+            const source = "value = {\n @allow one\n}";
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    block(
+                        [
+                            directive(
+                                "@allow",
+                                [identifier("one", locate(source, 18))],
+                                locate(source, 11),
+                            ),
+                        ],
+                        locate(source, 8),
+                    ),
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("distinguishes an identifier argument from a modifier argument", () => {
+            assertDocument(
+                '@run task trim("name")\n',
+                directive(
+                    "@run",
+                    [
+                        identifier("task", loc(5)),
+                        modifier(
+                            "trim",
+                            [string([text("name", loc(16))], false, loc(15))],
+                            loc(10),
+                        ),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("does not treat a separate parenthesized value as a modifier", () => {
+            assertDocument(
+                '@run task (true => "a" | "b")\n',
+                directive(
+                    "@run",
+                    [
+                        identifier("task", loc(5)),
+                        resolver(
+                            [
+                                branch(
+                                    string([text("a", loc(20))], false, loc(19)),
+                                    loc(11),
+                                    bool(true, loc(11)),
+                                ),
+                                branch(string([text("b", loc(26))], false, loc(25)), loc(25)),
+                            ],
+                            loc(10),
+                        ),
+                    ],
+                    loc(0),
+                ),
+            );
+        });
+        test("supports a block argument followed by more statements", () => {
+            const source = "@export { $host }\nnext = 1\n";
+
+            assertDocument(
+                source,
+                directive(
+                    "@export",
+                    [
+                        block(
+                            [
+                                keyValue(
+                                    keyPath(
+                                        [varKey("$host", false, locate(source, 10))],
+                                        locate(source, 10),
+                                    ),
+                                    "=",
+                                    bool(true, locate(source, 10)),
+                                    locate(source, 10),
+                                ),
+                            ],
+                            locate(source, 8),
+                        ),
+                    ],
+                    locate(source, 0),
+                ),
+                keyValue(
+                    keyPath([identifier("next", locate(source, 18))], locate(source, 18)),
+                    "=",
+                    int(1, locate(source, 25)),
+                    locate(source, 18),
+                ),
+            );
+        });
+        test("parses a trailing semicolon after a directive with a block argument", () => {
+            const source = "@export { $host }; next = 1";
+
+            assertDocument(
+                source,
+                directive(
+                    "@export",
+                    [
+                        block(
+                            [
+                                keyValue(
+                                    keyPath(
+                                        [varKey("$host", false, locate(source, 10))],
+                                        locate(source, 10),
+                                    ),
+                                    "=",
+                                    bool(true, locate(source, 10)),
+                                    locate(source, 10),
+                                ),
+                            ],
+                            locate(source, 8),
+                        ),
+                    ],
+                    locate(source, 0),
+                ),
+                keyValue(
+                    keyPath([identifier("next", locate(source, 19))], locate(source, 19)),
+                    "=",
+                    int(1, locate(source, 26)),
+                    locate(source, 19),
+                ),
+            );
+        });
+        test("keeps an argument after a parenthesized nested directive", () => {
+            const source = "@parent (@inner a b) c d\n";
+
+            assertDocument(
+                source,
+                directive(
+                    "@parent",
+                    [
+                        resolver(
+                            [
+                                branch(
+                                    directive(
+                                        "@inner",
+                                        [
+                                            identifier("a", locate(source, 16)),
+                                            identifier("b", locate(source, 18)),
+                                        ],
+                                        locate(source, 9),
+                                    ),
+                                    locate(source, 9),
+                                ),
+                            ],
+                            locate(source, 8),
+                        ),
+                        identifier("c", locate(source, 21)),
+                        identifier("d", locate(source, 23)),
+                    ],
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("keeps an argument after a multi-line block", () => {
+            const source = "@import {\n a = 1\n} extra\n";
+
+            assertDocument(
+                source,
+                directive(
+                    "@import",
+                    [
+                        block(
+                            [
+                                keyValue(
+                                    keyPath(
+                                        [identifier("a", locate(source, 11))],
+                                        locate(source, 11),
+                                    ),
+                                    "=",
+                                    int(1, locate(source, 15)),
+                                    locate(source, 11),
+                                ),
+                            ],
+                            locate(source, 8),
+                        ),
+                        identifier("extra", locate(source, 19)),
+                    ],
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("keeps an argument after a multi-line array", () => {
+            const source = "@allow [\n 1,\n 2,\n] tail\n";
+
+            assertDocument(
+                source,
+                directive(
+                    "@allow",
+                    [
+                        array(
+                            [int(1, locate(source, 10)), int(2, locate(source, 14))],
+                            locate(source, 7),
+                        ),
+                        identifier("tail", locate(source, 19)),
+                    ],
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("keeps an argument after a multi-line modifier", () => {
+            const source = '@allow trim(\n " x "\n) tail\n';
+
+            assertDocument(
+                source,
+                directive(
+                    "@allow",
+                    [
+                        modifier(
+                            "trim",
+                            [string([text(" x ", locate(source, 15))], false, locate(source, 14))],
+                            locate(source, 7),
+                        ),
+                        identifier("tail", locate(source, 22)),
+                    ],
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("keeps an argument after a multi-line string", () => {
+            const source = '@allow """hi\nthere""" tail\n';
+
+            assertDocument(
+                source,
+                directive(
+                    "@allow",
+                    [
+                        string([text("hi\nthere", locate(source, 10))], true, locate(source, 7)),
+                        identifier("tail", locate(source, 22)),
+                    ],
+                    locate(source, 0),
+                ),
+            );
+        });
+        test("rejects an invalid directive argument", () => {
+            assert.throws(
+                () => parse("@allow = 1"),
+                /Expected a newline or semicolon after statement/,
+            );
+        });
+        test("rejects a comma-separated directive argument list", () => {
+            assert.throws(
+                () => parse("@allow one, two"),
+                /Expected a newline or semicolon after statement/,
+            );
+        });
+        test("rejects an unclosed resolver used as a directive argument", () => {
+            assert.throws(() => parse("@allow (true => 1"), /Expected `\)` to close the resolver/);
+        });
+    });
+});
+
+describe("Spreads", () => {
+    test("parses spread items", () => {
+        const source = "value = [1, ...$rest, 2]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        int(1, locate(source, 9)),
+                        spread(
+                            variable(
+                                [varKey("$rest", false, locate(source, 15))],
+                                locate(source, 15),
+                            ),
+                            locate(source, 12),
+                        ),
+                        int(2, locate(source, 22)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses spread array literals", () => {
+        const source = "value = [...[1, 2], 3]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        spread(
+                            array(
+                                [int(1, locate(source, 13)), int(2, locate(source, 16))],
+                                locate(source, 12),
+                            ),
+                            locate(source, 9),
+                        ),
+                        int(3, locate(source, 20)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a variable spread in an array", () => {
+        const source = "value = [...$ports]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        spread(
+                            variable(
+                                [varKey("$ports", false, locate(source, 12))],
+                                locate(source, 12),
+                            ),
+                            locate(source, 9),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a modifier spread in an array", () => {
+        const source = "value = [...getPorts()]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [spread(modifier("getPorts", [], locate(source, 12)), locate(source, 9))],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a resolver spread in an array", () => {
+        const source = "value = [...(true => [1, 2] | [3])]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        spread(
+                            resolver(
+                                [
+                                    branch(
+                                        array(
+                                            [
+                                                int(1, locate(source, 22)),
+                                                int(2, locate(source, 25)),
+                                            ],
+                                            locate(source, 21),
+                                        ),
+                                        locate(source, 13),
+                                        bool(true, locate(source, 13)),
+                                    ),
+                                    branch(
+                                        array([int(3, locate(source, 31))], locate(source, 30)),
+                                        locate(source, 30),
+                                    ),
+                                ],
+                                locate(source, 12),
+                            ),
+                            locate(source, 9),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses an inline array spread", () => {
+        const source = "value = [...[1, 2]]";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        spread(
+                            array(
+                                [int(1, locate(source, 13)), int(2, locate(source, 16))],
+                                locate(source, 12),
+                            ),
+                            locate(source, 9),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a block spread statement", () => {
+        const source = "value = {\n ...$base\n port = 8080\n}";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        spread(
+                            variable(
+                                [varKey("$base", false, locate(source, 14))],
+                                locate(source, 14),
+                            ),
+                            locate(source, 11),
+                        ),
+                        keyValue(
+                            keyPath([identifier("port", locate(source, 21))], locate(source, 21)),
+                            "=",
+                            int(8080, locate(source, 28)),
+                            locate(source, 21),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses an inline block spread statement", () => {
+        const source = 'value = {\n ...{ host = "localhost"; port = 80 }\n port = 8080\n}';
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        spread(
+                            block(
+                                [
+                                    keyValue(
+                                        keyPath(
+                                            [identifier("host", locate(source, 16))],
+                                            locate(source, 16),
+                                        ),
+                                        "=",
+                                        string(
+                                            [text("localhost", locate(source, 24))],
+                                            false,
+                                            locate(source, 23),
+                                        ),
+                                        locate(source, 16),
+                                    ),
+                                    keyValue(
+                                        keyPath(
+                                            [identifier("port", locate(source, 36))],
+                                            locate(source, 36),
+                                        ),
+                                        "=",
+                                        int(80, locate(source, 43)),
+                                        locate(source, 36),
+                                    ),
+                                ],
+                                locate(source, 14),
+                            ),
+                            locate(source, 11),
+                        ),
+                        keyValue(
+                            keyPath([identifier("port", locate(source, 49))], locate(source, 49)),
+                            "=",
+                            int(8080, locate(source, 56)),
+                            locate(source, 49),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses multiple spreads", () => {
+        const source = "value = {\n ...$a\n ...$b\n ...$c\n}";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        spread(
+                            variable([varKey("$a", false, locate(source, 14))], locate(source, 14)),
+                            locate(source, 11),
+                        ),
+                        spread(
+                            variable([varKey("$b", false, locate(source, 21))], locate(source, 21)),
+                            locate(source, 18),
+                        ),
+                        spread(
+                            variable([varKey("$c", false, locate(source, 28))], locate(source, 28)),
+                            locate(source, 25),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("parses a trailing semicolon after a block spread", () => {
+        const source = "value = { ...$items; }";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                block(
+                    [
+                        spread(
+                            variable(
+                                [varKey("$items", false, locate(source, 13))],
+                                locate(source, 13),
+                            ),
+                            locate(source, 10),
+                        ),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("rejects a spread as a directive argument", () => {
+        assert.throws(
+            () => parse("@allow ...$hosts"),
+            /Expected a newline or semicolon after statement/,
+        );
+    });
+});
+
+describe("Comments", () => {
+    test("consumes a document containing only comments", () => {
+        assertDocument("// first\n// second\n");
+    });
+
+    test("ignores a full-line comment", () => {
+        const source = "// comment\nkey = 1\n";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("key", locate(source, 11))], locate(source, 11)),
+                "=",
+                int(1, locate(source, 17)),
+                locate(source, 11),
+            ),
+        );
+    });
+
+    test("skips inline comments", () => {
+        const source = 'key = "value" // comment\nnext = 1\n';
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("key", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([text("value", locate(source, 7))], false, locate(source, 6)),
+                locate(source, 0),
+            ),
+            keyValue(
+                keyPath([identifier("next", locate(source, 25))], locate(source, 25)),
+                "=",
+                int(1, locate(source, 32)),
+                locate(source, 25),
+            ),
+        );
+    });
+
+    test("does not treat comment markers inside strings as comments", () => {
+        const source = 'value = "// not a comment"';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string([text("// not a comment", locate(source, 9))], false, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("ignores consecutive comments", () => {
+        const source = "// one\n// two\n// three\nkey = 1\n";
+
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("key", locate(source, 23))], locate(source, 23)),
+                "=",
+                int(1, locate(source, 29)),
+                locate(source, 23),
+            ),
+        );
+    });
+
+    test("consumes all comment text tokens until a newline", () => {
+        const source = "// first\x7Fsecond\nkey = 1\n";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("key", locate(source, 16))], locate(source, 16)),
+                "=",
+                int(1, locate(source, 22)),
+                locate(source, 16),
+            ),
+        );
+    });
+
+    test("throws for an illegal character in a comment without recovery", () => {
+        assert.throws(() => parse("// first\x7Fsecond\nkey = 1\n"), /in comment/);
+    });
+});
+
+describe("Error recovery", () => {
+    test("produces a bad expression for an invalid value", () => {
+        assertRecoveringDocument(
+            "value = ",
+            keyValue(
+                keyPath([identifier("value", loc(0))], loc(0)),
+                "=",
+                createBadExpression(loc(8)),
+                loc(0),
+            ),
+        );
+    });
+
+    test("produces a bad statement for an invalid statement start", () => {
+        assertRecoveringDocument("= 1", createBadStatement(loc(0)));
+    });
+
+    test("recovers an array item at the next comma", () => {
+        const source = "value = [1, =, 2]";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                array(
+                    [
+                        int(1, locate(source, 9)),
+                        createBadExpression(locate(source, 12)),
+                        int(2, locate(source, 15)),
+                    ],
+                    locate(source, 8),
+                ),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("recovers from an unexpected closing brace at the document root", () => {
+        const source = "}\nkey = 1\n";
+
+        assertRecoveringDocument(
+            source,
+            createBadStatement(locate(source, 0)),
+            keyValue(
+                keyPath([identifier("key", locate(source, 2))], locate(source, 2)),
+                "=",
+                int(1, locate(source, 8)),
+                locate(source, 2),
+            ),
+        );
+    });
+});

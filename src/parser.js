@@ -1,0 +1,1307 @@
+/**
+ * @import {
+ *   ArrayLiteralNode,
+ *   BadExpression,
+ *   BadStatement,
+ *   BlockLiteralNode,
+ *   DirectiveNode,
+ *   DocumentNode,
+ *   Expression,
+ *   IdentifierNode,
+ *   KeyComponent,
+ *   KeyPathNode,
+ *   KeyValueNode,
+ *   ModifierNode,
+ *   ParserOpts,
+ *   ResolverBranchNode,
+ *   ResolverNode,
+ *   SourceLocation,
+ *   SpreadNode,
+ *   Statement,
+ *   StringChunk,
+ *   StringLiteralNode,
+ *   Token,
+ *   TokenType,
+ *   VariablePathNode
+ * } from "./types.js"
+ */
+
+import { Char, Lexer, TokenTypes } from "./lexer.js";
+import {
+    createArrayLiteralNode,
+    createBadExpression,
+    createBadStatement,
+    createBlockLiteralNode,
+    createBooleanLiteralNode,
+    createDirectiveNode,
+    createDocumentNode,
+    createEmbeddedValueChunk,
+    createEscapeSequenceChunk,
+    createFloatLiteralNode,
+    createIdentifierNode,
+    createIndexComponent,
+    createIntLiteralNode,
+    createKeyPathNode,
+    createKeyValueNode,
+    createModifierNode,
+    createNullLiteralNode,
+    createResolverBranchNode,
+    createResolverNode,
+    createSpreadNode,
+    createStringLiteralNode,
+    createTextChunk,
+    createVariableKeyComponent,
+    createVariablePathNode,
+} from "./nodes.js";
+
+/** @type {ParserOpts} */
+const defaultParserOptions = {};
+
+/** @type {Token} */
+const SYNTHETIC_EOF = {
+    type: TokenTypes.EOF,
+    literal: "",
+    loc: { offset: 0, row: 1, col: 0 },
+};
+
+/** @type {ReadonlySet<TokenType>} */
+const STATEMENT_STOP = new Set([
+    TokenTypes.Newline,
+    TokenTypes.Semicolon,
+    TokenTypes.RightCurlyBrace,
+    TokenTypes.EOF,
+]);
+
+/** @type {ReadonlySet<TokenType>} */
+const ARRAY_STOP = new Set([TokenTypes.Comma, TokenTypes.RightSquareBracket]);
+
+/** @type {ReadonlySet<TokenType>} */
+const MODIFIER_STOP = new Set([TokenTypes.Comma, TokenTypes.RightParen]);
+
+/** @type {ReadonlySet<TokenType>} */
+const RESOLVER_STOP = new Set([TokenTypes.Pipe, TokenTypes.RightParen]);
+
+/** @type {ReadonlySet<TokenType>} */
+const INDEX_STOP = new Set([TokenTypes.RightSquareBracket]);
+
+/** @type {ReadonlySet<TokenType>} */
+const COMMENT_STOP = new Set([TokenTypes.Newline, TokenTypes.EOF]);
+
+/** @type {ReadonlySet<TokenType>} */
+const EMBEDDED_STOP = new Set([TokenTypes.RightCurlyBrace]);
+
+export class Parser {
+    /** @type {Token[]} */ #tokens;
+    /** @type {boolean} */ #recover;
+    /** @type {number} */ #pos = 0;
+
+    /**
+     * @param {Token[]} tokens
+     * @param {ParserOpts} [opts]
+     */
+    constructor(tokens, opts) {
+        this.#tokens = tokens;
+        this.#recover = (structuredClone(opts) ?? defaultParserOptions).recover ?? false;
+    }
+
+    /**
+     * @param {number} [offset]
+     * @returns {Token}
+     */
+    #peek(offset = 0) {
+        return this.#tokens[this.#pos + offset] ?? SYNTHETIC_EOF;
+    }
+
+    /** @returns {Token} */
+    #advance() {
+        const token = this.#peek();
+        if (token.type !== TokenTypes.EOF) {
+            this.#pos++;
+        }
+
+        return token;
+    }
+
+    #consumeComment() {
+        if (this.#peek().type !== TokenTypes.Comment) {
+            return;
+        }
+
+        this.#advance();
+
+        while (true) {
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.Newline || token.type === TokenTypes.EOF) {
+                return;
+            }
+
+            if (token.type === TokenTypes.Text) {
+                this.#advance();
+                continue;
+            }
+
+            this.#error(
+                token,
+                `Unexpected ${describeToken(token)} in comment`,
+                createBadStatement,
+                COMMENT_STOP,
+            );
+        }
+    }
+
+    /**
+     * Consumes tokens until a token in `stopAt` is reached. This is deliberately minimal for now;
+     * once recovery is implemented this is where nested-delimiter-aware synchronization belongs.
+     *
+     * @param {ReadonlySet<TokenType>} stopAt
+     */
+    #synchronize(stopAt) {
+        while (!stopAt.has(this.#peek().type) && this.#peek().type !== TokenTypes.EOF) {
+            this.#advance();
+        }
+    }
+
+    /**
+     * @template {BadExpression | BadStatement} T
+     * @param {Token} token
+     * @param {string} message
+     * @param {(loc: SourceLocation) => T} createNode
+     * @param {ReadonlySet<TokenType>} [stopAt]
+     * @returns {T}
+     */
+    #error(token, message, createNode, stopAt = STATEMENT_STOP) {
+        if (!this.#recover) {
+            throw new Error(`${message} at ${token.loc.row}:${token.loc.col}`);
+        }
+
+        this.#synchronize(stopAt);
+        return createNode(token.loc);
+    }
+
+    /**
+     * @param {TokenType} endType
+     * @returns {Statement[]}
+     */
+    #parseBlockBody(endType) {
+        /** @type {Statement[]} */
+        const statements = [];
+
+        while (true) {
+            const token = this.#peek();
+
+            if (token.type === endType) {
+                break;
+            }
+
+            if (token.type === TokenTypes.EOF) {
+                if (endType === TokenTypes.EOF) {
+                    break;
+                }
+
+                statements.push(
+                    this.#error(
+                        token,
+                        "Unexpected end of input while parsing a block",
+                        createBadStatement,
+                    ),
+                );
+                break;
+            }
+
+            if (token.type === TokenTypes.Newline || token.type === TokenTypes.Semicolon) {
+                this.#advance();
+                continue;
+            }
+
+            if (token.type === TokenTypes.Comment) {
+                this.#consumeComment();
+                continue;
+            }
+
+            statements.push(this.#parseStatement());
+
+            const terminator = this.#peek();
+
+            if (
+                terminator.type === TokenTypes.Newline ||
+                terminator.type === TokenTypes.Semicolon
+            ) {
+                this.#advance();
+                continue;
+            }
+
+            if (terminator.type === TokenTypes.Comment) {
+                this.#consumeComment();
+                continue;
+            }
+
+            if (terminator.type === endType || terminator.type === TokenTypes.EOF) {
+                continue;
+            }
+
+            this.#error(
+                terminator,
+                `Expected a newline or semicolon after statement but found ${describeToken(terminator)}`,
+                createBadStatement,
+            );
+
+            // Recovery may stop on the offending token itself. Consume it so the body loop
+            // always makes progress.
+            if (this.#peek() === terminator) {
+                this.#advance();
+            }
+        }
+
+        return statements;
+    }
+
+    /** @returns {Statement} */
+    #parseStatement() {
+        const token = this.#peek();
+
+        switch (token.type) {
+            case TokenTypes.Spread:
+                return this.#parseSpread(STATEMENT_STOP, createBadStatement);
+            case TokenTypes.Directive:
+                return this.#parseDirective(createBadStatement);
+            case TokenTypes.Identifier:
+            case TokenTypes.Integer:
+            case TokenTypes.Float:
+            case TokenTypes.Boolean:
+            case TokenTypes.Null:
+            case TokenTypes.MutableVar:
+            case TokenTypes.ConstantVar:
+            case TokenTypes.DoubleQuote:
+                return this.#parseKeyValue();
+            default:
+                return this.#error(
+                    token,
+                    `Expected a statement but found ${describeToken(token)}`,
+                    createBadStatement,
+                );
+        }
+    }
+
+    /** @returns {KeyValueNode} */
+    #parseKeyValue() {
+        const loc = this.#peek().loc;
+        const path = this.#parseKeyPath();
+        const token = this.#peek();
+
+        switch (token.type) {
+            case TokenTypes.AssignOp:
+                this.#advance();
+                return createKeyValueNode(path, "=", this.#parseValue(), loc);
+            case TokenTypes.ConditionalAssignmentOp:
+                this.#advance();
+                return createKeyValueNode(path, "?=", this.#parseValue(), loc);
+            case TokenTypes.AppendOp:
+                this.#advance();
+                return createKeyValueNode(path, "<<", this.#parseValue(), loc);
+            case TokenTypes.LeftCurlyBrace:
+                return createKeyValueNode(path, "=", this.#parseBlock(), loc);
+            default:
+                return createKeyValueNode(path, "=", createBooleanLiteralNode(true, loc), loc);
+        }
+    }
+
+    /** @returns {KeyPathNode} */
+    #parseKeyPath() {
+        const loc = this.#peek().loc;
+        /** @type {KeyComponent[]} */
+        const segments = [this.#parseKeyComponent()];
+
+        while (true) {
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.Dot) {
+                this.#advance();
+                segments.push(this.#parseKeyComponent(true));
+                continue;
+            }
+
+            if (token.type === TokenTypes.LeftSquareBracket) {
+                segments.push(this.#parseKeyComponent());
+                continue;
+            }
+
+            break;
+        }
+
+        return createKeyPathNode(segments, loc);
+    }
+
+    /**
+     * @param {boolean} [afterDot]
+     * @returns {KeyComponent}
+     */
+    #parseKeyComponent(afterDot = false) {
+        const token = this.#peek();
+
+        switch (token.type) {
+            case TokenTypes.Identifier:
+            case TokenTypes.Integer:
+            case TokenTypes.Float:
+            case TokenTypes.Boolean:
+            case TokenTypes.Null:
+                this.#advance();
+                return createIdentifierNode(token.literal, token.loc);
+            case TokenTypes.MutableVar:
+            case TokenTypes.ConstantVar:
+                this.#advance();
+                return createVariableKeyComponent(
+                    token.literal,
+                    token.type === TokenTypes.ConstantVar,
+                    token.loc,
+                );
+            case TokenTypes.LeftSquareBracket:
+                if (afterDot) {
+                    return this.#error(token, "Expected a key after `.`", createBadExpression);
+                }
+
+                return this.#parseIndexComponent();
+            case TokenTypes.DoubleQuote:
+                return this.#parseString();
+            default:
+                return this.#error(
+                    token,
+                    afterDot
+                        ? `Expected a key after \`.\` but found ${describeToken(token)}`
+                        : `Expected a key component but found ${describeToken(token)}`,
+                    createBadExpression,
+                );
+        }
+    }
+
+    /** @returns {KeyComponent} */
+    #parseIndexComponent() {
+        const open = this.#peek();
+
+        if (open.type !== TokenTypes.LeftSquareBracket) {
+            return this.#error(open, "Expected `[`", createBadExpression, INDEX_STOP);
+        }
+
+        this.#advance();
+
+        while (true) {
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.Newline) {
+                this.#advance();
+                continue;
+            }
+
+            if (token.type === TokenTypes.Comment) {
+                this.#consumeComment();
+                continue;
+            }
+
+            break;
+        }
+
+        const token = this.#peek();
+        if (token.type !== TokenTypes.Integer) {
+            return this.#error(
+                token,
+                "Expected an integer array index",
+                createBadExpression,
+                INDEX_STOP,
+            );
+        }
+
+        this.#advance();
+        const index = parseNumericLiteral(token.literal);
+
+        while (true) {
+            const next = this.#peek();
+
+            if (next.type === TokenTypes.Newline) {
+                this.#advance();
+                continue;
+            }
+
+            if (next.type === TokenTypes.Comment) {
+                this.#consumeComment();
+                continue;
+            }
+
+            break;
+        }
+
+        const close = this.#peek();
+        if (close.type !== TokenTypes.RightSquareBracket) {
+            return this.#error(
+                close,
+                "Expected `]` to close the array index",
+                createBadExpression,
+                INDEX_STOP,
+            );
+        }
+
+        this.#advance();
+        return createIndexComponent(index, open.loc);
+    }
+
+    /**
+     * @param {ReadonlySet<TokenType>} [stopAt]
+     * @returns {Expression}
+     */
+    #parseValue(stopAt = STATEMENT_STOP) {
+        const token = this.#peek();
+
+        switch (token.type) {
+            case TokenTypes.DoubleQuote:
+            case TokenTypes.TripleQuote:
+                return this.#parseString();
+            case TokenTypes.Integer:
+            case TokenTypes.Float:
+                return this.#parseNumber();
+            case TokenTypes.Boolean:
+                this.#advance();
+                return createBooleanLiteralNode(token.literal === "true", token.loc);
+            case TokenTypes.Null:
+                this.#advance();
+                return createNullLiteralNode(token.loc);
+            case TokenTypes.MutableVar:
+            case TokenTypes.ConstantVar:
+                return this.#parseVariable();
+            case TokenTypes.Identifier:
+                return this.#parseModifier();
+            case TokenTypes.LeftParen:
+                return this.#parseResolver();
+            case TokenTypes.LeftCurlyBrace:
+                return this.#parseBlock();
+            case TokenTypes.LeftSquareBracket:
+                return this.#parseArray();
+            case TokenTypes.Directive:
+                return this.#parseDirective(createBadExpression);
+            default:
+                return this.#error(
+                    token,
+                    `Expected a value but found ${describeToken(token)}`,
+                    createBadExpression,
+                    stopAt,
+                );
+        }
+    }
+
+    /** @returns {Expression} */
+    #parseNumber() {
+        const token = this.#peek();
+
+        if (token.type === TokenTypes.Float) {
+            this.#advance();
+            return createFloatLiteralNode(parseNumericLiteral(token.literal), token.loc);
+        }
+
+        if (token.type !== TokenTypes.Integer) {
+            return this.#error(
+                token,
+                `Expected a number but found ${describeToken(token)}`,
+                createBadExpression,
+            );
+        }
+
+        this.#advance();
+        const dot = this.#peek();
+        const fraction = this.#peek(1);
+
+        if (
+            dot.type === TokenTypes.Dot &&
+            isAdjacent(token, dot) &&
+            (fraction.type === TokenTypes.Integer || fraction.type === TokenTypes.Float) &&
+            isAdjacent(dot, fraction)
+        ) {
+            this.#advance();
+            this.#advance();
+
+            return createFloatLiteralNode(
+                parseNumericLiteral(`${token.literal}.${fraction.literal}`),
+                token.loc,
+            );
+        }
+
+        return createIntLiteralNode(parseNumericLiteral(token.literal), token.loc);
+    }
+
+    /** @returns {StringLiteralNode | BadExpression} */
+    #parseString() {
+        const open = this.#peek();
+
+        if (open.type !== TokenTypes.DoubleQuote && open.type !== TokenTypes.TripleQuote) {
+            return this.#error(open, "Expected a string", createBadExpression);
+        }
+
+        this.#advance();
+        /** @type {StringChunk[]} */
+        const chunks = [];
+        /** @type {ReadonlySet<TokenType>} */
+        const stringStop = new Set([open.type, TokenTypes.EOF]);
+
+        while (true) {
+            const token = this.#peek();
+
+            if (token.type === open.type) {
+                this.#advance();
+                return createStringLiteralNode(
+                    chunks,
+                    open.type === TokenTypes.TripleQuote,
+                    open.loc,
+                );
+            }
+
+            if (token.type === TokenTypes.EOF) {
+                return this.#error(
+                    token,
+                    "Unexpected end of input while parsing a string",
+                    createBadExpression,
+                    stringStop,
+                );
+            }
+
+            switch (token.type) {
+                case TokenTypes.Text:
+                    this.#advance();
+                    chunks.push(createTextChunk(token.literal, token.loc));
+                    break;
+                case TokenTypes.EscapeSequence:
+                    this.#advance();
+                    chunks.push(
+                        createEscapeSequenceChunk(decodeEscapeSequence(token.literal), token.loc),
+                    );
+                    break;
+                case TokenTypes.DollarLeftCurlyBrace: {
+                    this.#advance();
+
+                    while (true) {
+                        const next = this.#peek();
+
+                        if (next.type === TokenTypes.Newline) {
+                            this.#advance();
+                            continue;
+                        }
+
+                        if (next.type === TokenTypes.Comment) {
+                            this.#consumeComment();
+                            continue;
+                        }
+
+                        break;
+                    }
+
+                    const embedded = this.#parseValue(EMBEDDED_STOP);
+
+                    while (true) {
+                        const next = this.#peek();
+
+                        if (next.type === TokenTypes.Newline) {
+                            this.#advance();
+                            continue;
+                        }
+
+                        if (next.type === TokenTypes.Comment) {
+                            this.#consumeComment();
+                            continue;
+                        }
+
+                        break;
+                    }
+
+                    const close = this.#peek();
+                    if (close.type !== TokenTypes.RightCurlyBrace) {
+                        return this.#error(
+                            close,
+                            "Expected `}` to close the embedded value",
+                            createBadExpression,
+                            stringStop,
+                        );
+                    }
+
+                    this.#advance();
+                    chunks.push(createEmbeddedValueChunk(embedded, token.loc));
+                    break;
+                }
+                default:
+                    return this.#error(
+                        token,
+                        `Unexpected ${describeToken(token)} in string`,
+                        createBadExpression,
+                        stringStop,
+                    );
+            }
+        }
+    }
+
+    /** @returns {VariablePathNode | BadExpression} */
+    #parseVariable() {
+        const token = this.#peek();
+
+        if (token.type !== TokenTypes.MutableVar && token.type !== TokenTypes.ConstantVar) {
+            return this.#error(
+                token,
+                `Expected a variable but found ${describeToken(token)}`,
+                createBadExpression,
+            );
+        }
+
+        this.#advance();
+
+        /** @type {KeyComponent[]} */
+        const segments = [
+            createVariableKeyComponent(
+                token.literal,
+                token.type === TokenTypes.ConstantVar,
+                token.loc,
+            ),
+        ];
+
+        while (true) {
+            const next = this.#peek();
+
+            if (next.type === TokenTypes.Dot) {
+                this.#advance();
+                segments.push(this.#parseKeyComponent(true));
+                continue;
+            }
+
+            if (next.type === TokenTypes.LeftSquareBracket) {
+                segments.push(this.#parseKeyComponent());
+                continue;
+            }
+
+            break;
+        }
+
+        return createVariablePathNode(segments, token.loc);
+    }
+
+    /** @returns {ModifierNode | BadExpression} */
+    #parseModifier() {
+        const name = this.#peek();
+
+        if (name.type !== TokenTypes.Identifier) {
+            return this.#error(
+                name,
+                `Expected a modifier name but found ${describeToken(name)}`,
+                createBadExpression,
+                MODIFIER_STOP,
+            );
+        }
+
+        this.#advance();
+
+        const open = this.#peek();
+        if (open.type !== TokenTypes.LeftParen || !isAdjacent(name, open)) {
+            return this.#error(
+                open,
+                "Expected `(` immediately after modifier name",
+                createBadExpression,
+                MODIFIER_STOP,
+            );
+        }
+
+        this.#advance();
+        /** @type {Expression[]} */
+        const args = [];
+
+        while (true) {
+            while (true) {
+                const token = this.#peek();
+
+                if (token.type === TokenTypes.Newline) {
+                    this.#advance();
+                    continue;
+                }
+
+                if (token.type === TokenTypes.Comment) {
+                    this.#consumeComment();
+                    continue;
+                }
+
+                break;
+            }
+
+            if (this.#peek().type === TokenTypes.RightParen) {
+                break;
+            }
+
+            args.push(this.#parseArgument(MODIFIER_STOP));
+
+            while (true) {
+                const token = this.#peek();
+
+                if (token.type === TokenTypes.Newline) {
+                    this.#advance();
+                    continue;
+                }
+
+                if (token.type === TokenTypes.Comment) {
+                    this.#consumeComment();
+                    continue;
+                }
+
+                break;
+            }
+
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.Comma) {
+                this.#advance();
+                continue;
+            }
+
+            if (token.type === TokenTypes.RightParen) {
+                break;
+            }
+
+            if (token.type === TokenTypes.EOF) {
+                return this.#error(
+                    token,
+                    "Expected `)` to close the modifier arguments",
+                    createBadExpression,
+                    MODIFIER_STOP,
+                );
+            }
+
+            return this.#error(
+                token,
+                `Expected \`,\` or \`)\` but found ${describeToken(token)}`,
+                createBadExpression,
+                MODIFIER_STOP,
+            );
+        }
+
+        const close = this.#peek();
+        if (close.type !== TokenTypes.RightParen) {
+            return this.#error(
+                close,
+                "Expected `)` to close the modifier arguments",
+                createBadExpression,
+                MODIFIER_STOP,
+            );
+        }
+
+        this.#advance();
+        return createModifierNode(name.literal, args, name.loc);
+    }
+
+    /**
+     * @param {ReadonlySet<TokenType>} stopAt
+     * @returns {Expression}
+     */
+    #parseArgument(stopAt) {
+        if (this.#peek().type === TokenTypes.Spread) {
+            return this.#parseSpread(stopAt, createBadExpression);
+        }
+
+        return this.#parseValue(stopAt);
+    }
+
+    /** @returns {ResolverNode | BadExpression} */
+    #parseResolver() {
+        const open = this.#peek();
+
+        if (open.type !== TokenTypes.LeftParen) {
+            return this.#error(open, "Expected `(`", createBadExpression, RESOLVER_STOP);
+        }
+
+        this.#advance();
+
+        while (true) {
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.Newline) {
+                this.#advance();
+                continue;
+            }
+
+            if (token.type === TokenTypes.Comment) {
+                this.#consumeComment();
+                continue;
+            }
+
+            break;
+        }
+
+        if (this.#peek().type === TokenTypes.Pipe) {
+            this.#advance();
+
+            while (true) {
+                const token = this.#peek();
+
+                if (token.type === TokenTypes.Newline) {
+                    this.#advance();
+                    continue;
+                }
+
+                if (token.type === TokenTypes.Comment) {
+                    this.#consumeComment();
+                    continue;
+                }
+
+                break;
+            }
+        }
+
+        /** @type {ResolverBranchNode[]} */
+        const branches = [];
+
+        while (true) {
+            branches.push(this.#parseResolverBranch());
+
+            while (true) {
+                const token = this.#peek();
+
+                if (token.type === TokenTypes.Newline) {
+                    this.#advance();
+                    continue;
+                }
+
+                if (token.type === TokenTypes.Comment) {
+                    this.#consumeComment();
+                    continue;
+                }
+
+                break;
+            }
+
+            if (this.#peek().type !== TokenTypes.Pipe) {
+                break;
+            }
+
+            this.#advance();
+
+            while (true) {
+                const token = this.#peek();
+
+                if (token.type === TokenTypes.Newline) {
+                    this.#advance();
+                    continue;
+                }
+
+                if (token.type === TokenTypes.Comment) {
+                    this.#consumeComment();
+                    continue;
+                }
+
+                break;
+            }
+        }
+
+        const close = this.#peek();
+        if (close.type !== TokenTypes.RightParen) {
+            return this.#error(
+                close,
+                "Expected `)` to close the resolver",
+                createBadExpression,
+                RESOLVER_STOP,
+            );
+        }
+
+        this.#advance();
+        return createResolverNode(branches, open.loc);
+    }
+
+    /** @returns {ResolverBranchNode} */
+    #parseResolverBranch() {
+        const loc = this.#peek().loc;
+        const first = this.#parseValue(RESOLVER_STOP);
+
+        while (true) {
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.Newline) {
+                this.#advance();
+                continue;
+            }
+
+            if (token.type === TokenTypes.Comment) {
+                this.#consumeComment();
+                continue;
+            }
+
+            break;
+        }
+
+        if (this.#peek().type !== TokenTypes.Arrow) {
+            return createResolverBranchNode(first, loc);
+        }
+
+        this.#advance();
+
+        while (true) {
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.Newline) {
+                this.#advance();
+                continue;
+            }
+
+            if (token.type === TokenTypes.Comment) {
+                this.#consumeComment();
+                continue;
+            }
+
+            break;
+        }
+
+        return createResolverBranchNode(this.#parseValue(RESOLVER_STOP), loc, first);
+    }
+
+    /** @returns {ArrayLiteralNode | BadExpression} */
+    #parseArray() {
+        const open = this.#peek();
+
+        if (open.type !== TokenTypes.LeftSquareBracket) {
+            return this.#error(open, "Expected `[`", createBadExpression, ARRAY_STOP);
+        }
+
+        this.#advance();
+        /** @type {Expression[]} */
+        const values = [];
+
+        while (true) {
+            while (true) {
+                const token = this.#peek();
+
+                if (token.type === TokenTypes.Newline) {
+                    this.#advance();
+                    continue;
+                }
+
+                if (token.type === TokenTypes.Comment) {
+                    this.#consumeComment();
+                    continue;
+                }
+
+                break;
+            }
+
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.RightSquareBracket) {
+                break;
+            }
+
+            if (token.type === TokenTypes.EOF) {
+                return this.#error(
+                    token,
+                    "Unexpected end of input while parsing an array",
+                    createBadExpression,
+                    ARRAY_STOP,
+                );
+            }
+
+            values.push(this.#parseArgument(ARRAY_STOP));
+
+            while (true) {
+                const next = this.#peek();
+
+                if (next.type === TokenTypes.Newline) {
+                    this.#advance();
+                    continue;
+                }
+
+                if (next.type === TokenTypes.Comment) {
+                    this.#consumeComment();
+                    continue;
+                }
+
+                break;
+            }
+
+            const next = this.#peek();
+
+            if (next.type === TokenTypes.Comma) {
+                this.#advance();
+                continue;
+            }
+
+            if (next.type === TokenTypes.RightSquareBracket) {
+                break;
+            }
+
+            if (next.type === TokenTypes.EOF) {
+                return this.#error(
+                    next,
+                    "Expected `]` to close the array",
+                    createBadExpression,
+                    ARRAY_STOP,
+                );
+            }
+
+            return this.#error(
+                next,
+                `Expected \`,\` or \`]\` but found ${describeToken(next)}`,
+                createBadExpression,
+                ARRAY_STOP,
+            );
+        }
+
+        const close = this.#peek();
+        if (close.type !== TokenTypes.RightSquareBracket) {
+            return this.#error(
+                close,
+                "Expected `]` to close the array",
+                createBadExpression,
+                ARRAY_STOP,
+            );
+        }
+
+        this.#advance();
+        return createArrayLiteralNode(values, open.loc);
+    }
+
+    /** @returns {BlockLiteralNode | BadExpression} */
+    #parseBlock() {
+        const open = this.#peek();
+
+        if (open.type !== TokenTypes.LeftCurlyBrace) {
+            return this.#error(open, "Expected `{`", createBadExpression);
+        }
+
+        this.#advance();
+        const body = this.#parseBlockBody(TokenTypes.RightCurlyBrace);
+        const close = this.#peek();
+
+        if (close.type !== TokenTypes.RightCurlyBrace) {
+            return this.#error(close, "Expected `}` to close the block", createBadExpression);
+        }
+
+        this.#advance();
+        return createBlockLiteralNode(body, open.loc);
+    }
+
+    /**
+     * @template {BadExpression | BadStatement} T
+     * @param {ReadonlySet<TokenType>} stopAt
+     * @param {(loc: SourceLocation) => T} createNode
+     * @returns {SpreadNode | T}
+     */
+    #parseSpread(stopAt, createNode) {
+        const token = this.#peek();
+
+        if (token.type !== TokenTypes.Spread) {
+            return this.#error(
+                token,
+                `Expected \`...\` but found ${describeToken(token)}`,
+                createNode,
+                stopAt,
+            );
+        }
+
+        this.#advance();
+
+        return createSpreadNode(this.#parseValue(stopAt), token.loc);
+    }
+
+    /**
+     * @template {BadExpression | BadStatement} T
+     * @param {(loc: SourceLocation) => T} createNode
+     * @returns {DirectiveNode | T}
+     */
+    #parseDirective(createNode) {
+        const token = this.#peek();
+
+        if (token.type !== TokenTypes.Directive) {
+            return this.#error(
+                token,
+                `Expected a directive but found ${describeToken(token)}`,
+                createNode,
+            );
+        }
+
+        this.#advance();
+
+        /** @type {(IdentifierNode | Expression)[]} */
+        const args = [];
+
+        while (true) {
+            const arg = this.#peek();
+
+            switch (arg.type) {
+                case TokenTypes.Directive:
+                    args.push(this.#parseDirective(createBadExpression));
+                    continue;
+                case TokenTypes.Identifier: {
+                    const next = this.#peek(1);
+
+                    if (next.type === TokenTypes.LeftParen && isAdjacent(arg, next)) {
+                        args.push(this.#parseModifier());
+                    } else {
+                        this.#advance();
+                        args.push(createIdentifierNode(arg.literal, arg.loc));
+                    }
+                    continue;
+                }
+                case TokenTypes.DoubleQuote:
+                case TokenTypes.TripleQuote:
+                case TokenTypes.Integer:
+                case TokenTypes.Float:
+                case TokenTypes.Boolean:
+                case TokenTypes.Null:
+                case TokenTypes.MutableVar:
+                case TokenTypes.ConstantVar:
+                case TokenTypes.LeftParen:
+                case TokenTypes.LeftCurlyBrace:
+                case TokenTypes.LeftSquareBracket:
+                    args.push(this.#parseValue());
+                    continue;
+                default:
+                    return createDirectiveNode(token.literal, args, token.loc);
+            }
+        }
+    }
+
+    /**
+     * @param {Token[]} tokens
+     * @param {ParserOpts} [opts]
+     */
+    reset(tokens, opts) {
+        this.#tokens = tokens;
+        this.#recover = (structuredClone(opts) ?? defaultParserOptions).recover ?? false;
+        this.#pos = 0;
+    }
+
+    /** @returns {DocumentNode} */
+    parseDocument() {
+        const body = this.#parseBlockBody(TokenTypes.EOF);
+
+        return createDocumentNode(body, { offset: 0, row: 1, col: 0 });
+    }
+}
+
+/**
+ * @param {string} input
+ * @param {ParserOpts} [opts]
+ * @returns {DocumentNode}
+ */
+export function parse(input, opts) {
+    const tokens = new Lexer(input).tokenize();
+    return new Parser(tokens, opts).parseDocument();
+}
+
+/**
+ * @param {Token} left
+ * @param {Token} right
+ * @returns {boolean}
+ */
+function isAdjacent(left, right) {
+    return left.loc.offset + left.literal.length === right.loc.offset;
+}
+
+/**
+ * @param {string} raw
+ * @returns {number}
+ */
+function parseNumericLiteral(raw) {
+    return Number(raw.replaceAll("_", ""));
+}
+
+/**
+ * @param {string} raw
+ * @returns {string}
+ */
+function decodeEscapeSequence(raw) {
+    switch (raw.codePointAt(1)) {
+        case Char.DQuote:
+            return '"';
+        case Char.Dollar:
+            return "$";
+        case Char.Backslash:
+            return "\\";
+        case Char.LowercaseB:
+            return "\b";
+        case Char.LowercaseF:
+            return "\f";
+        case Char.LowercaseN:
+            return "\n";
+        case Char.LowercaseR:
+            return "\r";
+        case Char.LowercaseT:
+            return "\t";
+        case Char.LowercaseU: {
+            const codePoint = readHexCodePoint(raw, 2, 4);
+
+            if (codePoint === -1) {
+                break;
+            }
+
+            return String.fromCodePoint(codePoint);
+        }
+        case Char.UppercaseU: {
+            const codePoint = readHexCodePoint(raw, 2, 8);
+
+            if (codePoint === -1) {
+                break;
+            }
+
+            return String.fromCodePoint(codePoint);
+        }
+        default:
+            break;
+    }
+
+    throw new Error(`Invalid escape sequence \`${raw}\``);
+}
+
+/**
+ * @param {string} raw
+ * @param {number} start
+ * @param {number} length
+ * @returns {number}
+ */
+function readHexCodePoint(raw, start, length) {
+    let value = 0;
+    let digits = 0;
+
+    for (let i = 0; i < length; i++) {
+        const codePoint = raw.codePointAt(start + i);
+        if (codePoint === undefined) {
+            break;
+        }
+
+        const digit = hexDigit(codePoint);
+        if (digit === -1) {
+            break;
+        }
+
+        value = value * 16 + digit;
+        digits++;
+    }
+
+    return digits === 0 ? -1 : value;
+}
+
+/**
+ * @param {number} codePoint
+ * @returns {number}
+ */
+function hexDigit(codePoint) {
+    if (codePoint >= 0x30 && codePoint <= 0x39) {
+        return codePoint - 0x30;
+    }
+
+    if (codePoint >= 0x41 && codePoint <= 0x46) {
+        return codePoint - 0x41 + 10;
+    }
+
+    if (codePoint >= 0x61 && codePoint <= 0x66) {
+        return codePoint - 0x61 + 10;
+    }
+
+    return -1;
+}
+
+/**
+ * @param {Token} token
+ * @returns {string}
+ */
+function describeToken(token) {
+    if (token.type === TokenTypes.EOF) {
+        return "end of input";
+    }
+
+    return `${token.type} \`${token.literal}\``;
+}

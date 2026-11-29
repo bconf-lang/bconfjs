@@ -57,3 +57,193 @@ export type LexerOpts = {
      */
     throwOnIllegal?: boolean;
 };
+
+export type ParserOpts = {
+    /**
+     * Whether or not parsing should continue while parsing a bad document. When true, this will
+     * create BadStatement and BadExpression nodes
+     *
+     * @default false
+     */
+    recover?: boolean;
+};
+
+export type DocumentNode = {
+    type: "doc";
+    body: Statement[];
+    loc: SourceLocation;
+};
+
+export type Node = Statement | Expression;
+export type Statement = CommentNode | KeyValueNode | DirectiveNode | SpreadNode | BadStatement;
+export type Expression =
+    | BlockLiteralNode
+    | ArrayLiteralNode
+    | IntLiteralNode
+    | FloatLiteralNode
+    | BooleanLiteralNode
+    | NullLiteralNode
+    | StringLiteralNode
+    | VariablePathNode
+    | ModifierNode
+    | DirectiveNode
+    | SpreadNode
+    | ResolverNode
+    | BadExpression;
+
+export type KeyComponent =
+    | IdentifierNode
+    | VariableKeyComponent
+    | IndexComponent
+    | StringLiteralNode
+    | BadExpression;
+
+export type StringChunk = TextChunk | EmbeddedValueChunk | EscapeSequenceChunk | BadExpression;
+
+export type CommentNode = {
+    type: "comment";
+    text: string;
+    loc: SourceLocation;
+};
+
+export type KeyValueNode = {
+    type: "keyValue";
+    path: KeyPathNode;
+    op: "=" | "?=" | "<<";
+    value: Expression;
+    loc: SourceLocation;
+};
+
+export type DirectiveNode = {
+    type: "directive";
+    name: string;
+    args: (IdentifierNode | Expression)[];
+    loc: SourceLocation;
+};
+
+export type SpreadNode = {
+    type: "spread";
+    source: Expression;
+    loc: SourceLocation;
+};
+
+export type KeyPathNode = {
+    type: "keyPath";
+    segments: KeyComponent[];
+    loc: SourceLocation;
+};
+
+export type BlockLiteralNode = {
+    type: "block";
+    body: Statement[];
+    loc: SourceLocation;
+};
+
+export type ArrayLiteralNode = {
+    type: "array";
+    values: Expression[];
+    loc: SourceLocation;
+};
+
+export type IntLiteralNode = {
+    type: "int";
+    value: number;
+    loc: SourceLocation;
+};
+
+export type FloatLiteralNode = {
+    type: "float";
+    value: number;
+    loc: SourceLocation;
+};
+
+export type BooleanLiteralNode = {
+    type: "boolean";
+    value: boolean;
+    loc: SourceLocation;
+};
+
+export type NullLiteralNode = {
+    type: "null";
+    loc: SourceLocation;
+};
+
+export type StringLiteralNode = {
+    type: "string";
+    chunks: StringChunk[];
+    isMulti: boolean;
+    loc: SourceLocation;
+};
+
+export type TextChunk = {
+    type: "textChunk";
+    text: string;
+    loc: SourceLocation;
+};
+
+export type EmbeddedValueChunk = {
+    type: "embeddedValueChunk";
+    value: Expression;
+    loc: SourceLocation;
+};
+
+export type EscapeSequenceChunk = {
+    type: "escapeSequenceChunk";
+    value: string;
+    loc: SourceLocation;
+};
+
+export type VariablePathNode = {
+    type: "variable";
+    segments: KeyComponent[];
+    loc: SourceLocation;
+};
+
+export type ModifierNode = {
+    type: "modifier";
+    name: string;
+    args: Expression[];
+    loc: SourceLocation;
+};
+
+export type ResolverNode = {
+    type: "resolver";
+    branches: ResolverBranchNode[];
+    loc: SourceLocation;
+};
+
+export type ResolverBranchNode = {
+    type: "resolverBranch";
+    condition?: ResolverBranchNode | Expression;
+    value: ResolverBranchNode | Expression;
+    loc: SourceLocation;
+};
+
+export type IdentifierNode = {
+    type: "identifier";
+    name: string;
+    loc: SourceLocation;
+};
+
+export type VariableKeyComponent = {
+    type: "variableKey";
+    name: string;
+    isConstant: boolean;
+    loc: SourceLocation;
+};
+
+export type IndexComponent = {
+    type: "index";
+    index: number;
+    loc: SourceLocation;
+};
+
+export type BadStatement = {
+    type: "badStatement";
+    loc: SourceLocation;
+};
+
+export type BadExpression = {
+    type: "badExpression";
+    loc: SourceLocation;
+};

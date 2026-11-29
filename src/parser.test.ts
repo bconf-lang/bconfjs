@@ -770,6 +770,22 @@ describe("Keys", () => {
         assert.throws(() => parse('value = $config.""'), /Quoted keys cannot be empty/);
     });
 
+    test("rejects whitespace before a dot in a key path", () => {
+        assert.throws(() => parse("a . b = 1"), /Expected `\.` immediately after key/);
+    });
+
+    test("rejects whitespace after a dot in a key path", () => {
+        assert.throws(() => parse("a. b = 1"), /Expected a key immediately after `\.`/);
+    });
+
+    test("rejects whitespace before an index in a key path", () => {
+        assert.throws(() => parse("a [0] = 1"), /Expected `\[` immediately after key/);
+    });
+
+    test("rejects whitespace between an index and a dot", () => {
+        assert.throws(() => parse("a[0] . b = 1"), /Expected `\.` immediately after key/);
+    });
+
     test("rejects a multi-line string as a key", () => {
         assert.throws(() => parse('"""key""" = 1'), /Expected a statement/);
     });
@@ -919,6 +935,18 @@ describe("Variables", () => {
 
     test("rejects an index after a dot in a variable path", () => {
         assert.throws(() => parse("value = $config.[0]"), /Expected a key after `\.`/);
+    });
+
+    test("rejects whitespace before a dot in a variable path", () => {
+        assert.throws(() => parse("value = $a . b"), /Expected `\.` immediately after key/);
+    });
+
+    test("rejects whitespace after a dot in a variable path", () => {
+        assert.throws(() => parse("value = $a. b"), /Expected a key immediately after `\.`/);
+    });
+
+    test("rejects whitespace before an index in a variable path", () => {
+        assert.throws(() => parse("value = $a [0]"), /Expected `\[` immediately after key/);
     });
 
     test("rejects a parenthesized value after a dot in a variable path", () => {
@@ -1358,6 +1386,20 @@ describe("Strings", () => {
 
     test("rejects an incomplete unicode escape", () => {
         assert.throws(() => parse(String.raw`value = "\u"`), /Invalid escape sequence/);
+    });
+
+    test("rejects unicode escapes with too few digits", () => {
+        assert.throws(() => parse(String.raw`value = "\u00"`), /Invalid escape sequence/);
+        assert.throws(() => parse(String.raw`value = "\U001"`), /Invalid escape sequence/);
+    });
+
+    test("rejects unicode escapes for surrogate code points", () => {
+        assert.throws(() => parse(String.raw`value = "\uD800"`), /Invalid escape sequence/);
+        assert.throws(() => parse(String.raw`value = "\U0000DFFF"`), /Invalid escape sequence/);
+    });
+
+    test("rejects unicode escapes above the scalar range", () => {
+        assert.throws(() => parse(String.raw`value = "\U00110000"`), /Invalid escape sequence/);
     });
 
     describe("Embedded values", () => {
@@ -3447,6 +3489,30 @@ describe("Directives", () => {
                 ),
             );
         });
+        test("rejects missing whitespace before a directive argument", () => {
+            assert.throws(
+                () => parse('@allow"a"'),
+                /Expected whitespace before directive argument/,
+            );
+        });
+        test("rejects missing whitespace between directive arguments", () => {
+            assert.throws(
+                () => parse('@allow "a""b"'),
+                /Expected whitespace before directive argument/,
+            );
+        });
+        test("rejects missing whitespace before a nested directive", () => {
+            assert.throws(
+                () => parse("@allow@nested"),
+                /Expected whitespace before directive argument/,
+            );
+        });
+        test("rejects missing whitespace before a resolver argument", () => {
+            assert.throws(
+                () => parse("@allow(1)"),
+                /Expected whitespace before directive argument/,
+            );
+        });
         test("rejects an invalid directive argument", () => {
             assert.throws(
                 () => parse("@allow = 1"),
@@ -3766,6 +3832,13 @@ describe("Spreads", () => {
         assert.throws(() => parse("value = [...1]"), /Expected a spread source/);
         assert.throws(() => parse("value = [...true]"), /Expected a spread source/);
         assert.throws(() => parse("value = [...null]"), /Expected a spread source/);
+    });
+
+    test("rejects whitespace between the spread operator and source", () => {
+        assert.throws(
+            () => parse("value = [... $items]"),
+            /Expected a spread source immediately after `\.\.\.`/,
+        );
     });
 
     test("rejects a spread as a directive argument", () => {

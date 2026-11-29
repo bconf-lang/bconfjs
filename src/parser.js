@@ -514,14 +514,50 @@ export class Parser {
 
         while (true) {
             const token = this.#peek();
+            const previous = this.#lastToken;
 
             if (token.type === TokenTypes.Dot) {
+                if (previous !== null && !isAdjacent(previous, token)) {
+                    segments.push(
+                        this.#error(
+                            token,
+                            "Expected `.` immediately after key",
+                            createBadExpression,
+                        ),
+                    );
+                    break;
+                }
+
                 this.#advance();
+
+                const next = this.#peek();
+                if (!isAdjacent(token, next)) {
+                    segments.push(
+                        this.#error(
+                            next,
+                            "Expected a key immediately after `.`",
+                            createBadExpression,
+                        ),
+                    );
+                    break;
+                }
+
                 segments.push(this.#parseKeyComponent(true));
                 continue;
             }
 
             if (token.type === TokenTypes.LeftSquareBracket) {
+                if (previous !== null && !isAdjacent(previous, token)) {
+                    segments.push(
+                        this.#error(
+                            token,
+                            "Expected `[` immediately after key",
+                            createBadExpression,
+                        ),
+                    );
+                    break;
+                }
+
                 segments.push(this.#parseKeyComponent());
                 continue;
             }
@@ -860,14 +896,50 @@ export class Parser {
 
         while (true) {
             const next = this.#peek();
+            const previous = this.#lastToken;
 
             if (next.type === TokenTypes.Dot) {
+                if (previous !== null && !isAdjacent(previous, next)) {
+                    segments.push(
+                        this.#error(
+                            next,
+                            "Expected `.` immediately after key",
+                            createBadExpression,
+                        ),
+                    );
+                    break;
+                }
+
                 this.#advance();
+
+                const afterDot = this.#peek();
+                if (!isAdjacent(next, afterDot)) {
+                    segments.push(
+                        this.#error(
+                            afterDot,
+                            "Expected a key immediately after `.`",
+                            createBadExpression,
+                        ),
+                    );
+                    break;
+                }
+
                 segments.push(this.#parseKeyComponent(true));
                 continue;
             }
 
             if (next.type === TokenTypes.LeftSquareBracket) {
+                if (previous !== null && !isAdjacent(previous, next)) {
+                    segments.push(
+                        this.#error(
+                            next,
+                            "Expected `[` immediately after key",
+                            createBadExpression,
+                        ),
+                    );
+                    break;
+                }
+
                 segments.push(this.#parseKeyComponent());
                 continue;
             }
@@ -1269,6 +1341,16 @@ export class Parser {
         this.#advance();
 
         const source = this.#peek();
+
+        if (!isAdjacent(token, source)) {
+            return this.#error(
+                source,
+                "Expected a spread source immediately after `...`",
+                createNode,
+                stopAt,
+            );
+        }
+
         switch (source.type) {
             case TokenTypes.MutableVar:
             case TokenTypes.ConstantVar:
@@ -1311,6 +1393,19 @@ export class Parser {
 
         while (true) {
             const arg = this.#peek();
+
+            if (!isDirectiveArgStart(arg.type)) {
+                return createDirectiveNode(token.literal, args, token.loc);
+            }
+
+            const previous = this.#lastToken;
+            if (previous === null || !hasWhitespaceBetween(previous, arg)) {
+                return this.#error(
+                    arg,
+                    "Expected whitespace before directive argument",
+                    createNode,
+                );
+            }
 
             switch (arg.type) {
                 case TokenTypes.Directive:
@@ -1390,6 +1485,40 @@ function isAdjacent(left, right) {
 }
 
 /**
+ * @param {Token} left
+ * @param {Token} right
+ * @returns {boolean}
+ */
+function hasWhitespaceBetween(left, right) {
+    return right.loc.offset > left.loc.offset + left.literal.length;
+}
+
+/**
+ * @param {TokenType} type
+ * @returns {boolean}
+ */
+function isDirectiveArgStart(type) {
+    switch (type) {
+        case TokenTypes.Directive:
+        case TokenTypes.DoubleQuote:
+        case TokenTypes.TripleQuote:
+        case TokenTypes.Integer:
+        case TokenTypes.Float:
+        case TokenTypes.Boolean:
+        case TokenTypes.Null:
+        case TokenTypes.MutableVar:
+        case TokenTypes.ConstantVar:
+        case TokenTypes.Identifier:
+        case TokenTypes.LeftParen:
+        case TokenTypes.LeftCurlyBrace:
+        case TokenTypes.LeftSquareBracket:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/**
  * @param {string} raw
  * @returns {number}
  */
@@ -1422,7 +1551,7 @@ function decodeEscapeSequence(raw) {
         case Char.LowercaseU: {
             const codePoint = readHexCodePoint(raw, 2, 4);
 
-            if (codePoint === -1) {
+            if (codePoint === -1 || !isUnicodeScalar(codePoint)) {
                 break;
             }
 
@@ -1431,7 +1560,7 @@ function decodeEscapeSequence(raw) {
         case Char.UppercaseU: {
             const codePoint = readHexCodePoint(raw, 2, 8);
 
-            if (codePoint === -1) {
+            if (codePoint === -1 || !isUnicodeScalar(codePoint)) {
                 break;
             }
 
@@ -1469,7 +1598,15 @@ function readHexCodePoint(raw, start, length) {
         digits++;
     }
 
-    return digits === 0 ? -1 : value;
+    return digits === length ? value : -1;
+}
+
+/**
+ * @param {number} codePoint
+ * @returns {boolean}
+ */
+function isUnicodeScalar(codePoint) {
+    return codePoint >= 0 && codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff);
 }
 
 /**

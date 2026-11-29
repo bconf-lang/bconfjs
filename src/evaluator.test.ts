@@ -365,6 +365,20 @@ describe("Evaluation", () => {
         );
     });
 
+    test("conditional assignment is lazy in variable declarations", async () => {
+        assert.deepEqual(
+            await evalSource(
+                `
+                    $x = 1
+                    @export { $x ?= env("MISSING"); $y ?= "fallback" }
+                    value = $y
+                `,
+                { env: {} },
+            ),
+            { value: "fallback" },
+        );
+    });
+
     test("resolvers are lazy and evaluate left to right", async () => {
         assert.deepEqual(
             await evalSource(`

@@ -2,8 +2,10 @@
 /**
  * @import {
  *   ArrayLiteralNode,
+ *   AssignmentOperator,
  *   BlockLiteralNode,
  *   DirectiveFn,
+ *   DirectiveNode,
  *   DirectiveResult,
  *   DocumentNode,
  *   EvaluatedValue,
@@ -18,7 +20,9 @@
  *   KeyValueNode,
  *   LoadedFile,
  *   ModifierFn,
+ *   ModifierNode,
  *   ResolvedValue,
+ *   ResolverNode,
  *   SourceLocation,
  *   SpreadNode,
  *   Statement,
@@ -43,6 +47,16 @@ import { EvaluationError } from "./errors.js";
 import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
 
 export { EvaluationError } from "./errors.js";
+
+/**
+ * @typedef {object} Assignment
+ * @property {KeyComponent[]} segments Path being assigned
+ * @property {number} segmentIndex Index of the current path segment
+ * @property {AssignmentOperator} op Assignment operator
+ * @property {EvaluatedValue} value Evaluated assignment value
+ * @property {Scope} scope Scope used for key name evaluation
+ * @property {SourceLocation} loc Statement location
+ */
 
 class Scope {
     /** @type {Scope | null} */ parent;
@@ -267,14 +281,14 @@ export class Evaluator {
      * @returns {Promise<ResolvedValue>}
      */
     async evaluate(document) {
-        return toResolvedValue(await this.#run(document));
+        return toResolvedValue(await this.#evaluateDocument(document));
     }
 
     /**
      * @param {DocumentNode} document
      * @returns {Promise<BlockLiteralNode>}
      */
-    async #run(document) {
+    async #evaluateDocument(document) {
         const id = this.#filename;
 
         if (id !== undefined) {
@@ -302,7 +316,7 @@ export class Evaluator {
     async evaluateFile(specifier) {
         const { file, document } = await this.#runtime.loadAndParse(specifier, this.#filename);
         const evaluator = new Evaluator({ filename: file.id }, this.#runtime);
-        const root = await evaluator.#run(document);
+        const root = await evaluator.#evaluateDocument(document);
         return { root, exports: evaluator.exports };
     }
 
@@ -337,37 +351,33 @@ export class Evaluator {
      * @returns {Promise<void>}
      */
     async #evaluateKeyValue(statement, output, scope) {
-        const first = statement.path.segments[0];
+        const segments = statement.path.segments;
+        const first = segments[0];
         if (first === undefined) {
             throw new EvaluationError("Empty key path", statement.loc);
         }
 
-        if (await this.#isAssignmentSatisfied(statement, output, scope)) {
+        if (await this.#shouldSkipAssignment(statement, output, scope)) {
             return;
         }
 
         const value = await this.#evaluateExpression(statement.value, scope);
+        /** @type {Assignment} */
+        const assignment = {
+            segments,
+            segmentIndex: 0,
+            op: statement.op,
+            value,
+            scope,
+            loc: statement.loc,
+        };
 
         if (first.type === "variableKey") {
-            await this.#assignVariable(
-                statement.path.segments,
-                statement.op,
-                value,
-                scope,
-                statement.loc,
-            );
+            await this.#assignVariable(assignment);
             return;
         }
 
-        await this.#assignInBlock(
-            output,
-            statement.path.segments,
-            0,
-            statement.op,
-            value,
-            scope,
-            statement.loc,
-        );
+        await this.#assignInBlock(output, assignment);
     }
 
     /**
@@ -379,7 +389,7 @@ export class Evaluator {
      * @param {Scope} scope
      * @returns {Promise<boolean>}
      */
-    async #isAssignmentSatisfied(statement, output, scope) {
+    async #shouldSkipAssignment(statement, output, scope) {
         if (statement.op !== "?=") {
             return false;
         }
@@ -390,58 +400,16 @@ export class Evaluator {
             return false;
         }
 
-        /** @type {EvaluatedValue} */
-        let current;
-        let offset;
-
         if (first.type === "variableKey") {
             const entry = scope.get(first.name);
             if (entry === undefined) {
                 return false;
             }
 
-            current = entry.value;
-            offset = 1;
-        } else {
-            current = output;
-            offset = 0;
+            return (await this.#findPathValue(entry.value, segments.slice(1), scope)) !== undefined;
         }
 
-        for (; offset < segments.length; offset++) {
-            const segment = segments[offset];
-            if (segment === undefined) {
-                return false;
-            }
-
-            if (segment.type === "index") {
-                if (current.type !== "array") {
-                    return false;
-                }
-
-                const index = normalizeReadIndex(segment.index, current.values.length);
-                const item = /** @type {EvaluatedValue | undefined} */ (current.values[index]);
-                if (item === undefined) {
-                    return false;
-                }
-
-                current = item;
-                continue;
-            }
-
-            if (current.type !== "block") {
-                return false;
-            }
-
-            const name = await this.#evaluateKeyName(segment, scope);
-            const entry = findBlockEntry(current, name);
-            if (entry === undefined) {
-                return false;
-            }
-
-            current = /** @type {EvaluatedValue} */ (entry.value);
-        }
-
-        return true;
+        return (await this.#findPathValue(output, segments, scope)) !== undefined;
     }
 
     /**
@@ -457,7 +425,7 @@ export class Evaluator {
             throw new EvaluationError("Block spread source must be a block", statement.source.loc);
         }
 
-        await this.#mergeBlockValue(value, output, scope, statement.loc);
+        await this.#mergeBlockValue(value, output, scope);
     }
 
     /**
@@ -468,10 +436,9 @@ export class Evaluator {
      * @param {BlockLiteralNode} source
      * @param {BlockLiteralNode} output
      * @param {Scope} scope
-     * @param {SourceLocation} loc
      * @returns {Promise<void>}
      */
-    async #mergeBlockValue(source, output, scope, loc) {
+    async #mergeBlockValue(source, output, scope) {
         for (const statement of source.body) {
             if (statement.type !== "keyValue") {
                 continue;
@@ -482,20 +449,22 @@ export class Evaluator {
                 continue;
             }
 
-            await this.#assignInBlock(
-                output,
-                structuredClone(statement.path.segments),
-                0,
-                "=",
-                this.#cloneValue(/** @type {EvaluatedValue} */ (statement.value)),
+            /** @type {Assignment} */
+            const assignment = {
+                segments: structuredClone(statement.path.segments),
+                segmentIndex: 0,
+                op: "=",
+                value: this.#cloneValue(/** @type {EvaluatedValue} */ (statement.value)),
                 scope,
-                statement.loc ?? loc,
-            );
+                loc: statement.loc,
+            };
+
+            await this.#assignInBlock(output, assignment);
         }
     }
 
     /**
-     * @param {import("./types.js").DirectiveNode} statement
+     * @param {DirectiveNode} statement
      * @param {BlockLiteralNode} output
      * @param {Scope} scope
      * @returns {Promise<void>}
@@ -514,7 +483,7 @@ export class Evaluator {
 
         if (result.type === "block") {
             if (this.#runtime.getBlockScope(result) !== undefined) {
-                await this.#mergeBlockValue(result, output, scope, statement.loc);
+                await this.#mergeBlockValue(result, output, scope);
                 return;
             }
 
@@ -604,6 +573,21 @@ export class Evaluator {
     }
 
     /**
+     * @param {Expression} source
+     * @param {Scope} scope
+     * @param {string} message
+     * @returns {Promise<EvaluatedValue[]>}
+     */
+    async #spreadValues(source, scope, message) {
+        const value = await this.#evaluateExpression(source, scope);
+        if (value.type !== "array") {
+            throw new EvaluationError(message, source.loc);
+        }
+
+        return /** @type {EvaluatedValue[]} */ (value.values).map((item) => this.#cloneValue(item));
+    }
+
+    /**
      * @param {ArrayLiteralNode} node
      * @param {Scope} scope
      * @returns {Promise<ArrayLiteralNode>}
@@ -614,17 +598,12 @@ export class Evaluator {
 
         for (const item of node.values) {
             if (item.type === "spread") {
-                const source = await this.#evaluateExpression(item.source, scope);
-                if (source.type !== "array") {
-                    throw new EvaluationError(
-                        "Array spread source must be an array",
-                        item.source.loc,
-                    );
-                }
                 values.push(
-                    .../** @type {EvaluatedValue[]} */ (source.values).map((value) =>
-                        this.#cloneValue(value),
-                    ),
+                    ...(await this.#spreadValues(
+                        item.source,
+                        scope,
+                        "Array spread source must be an array",
+                    )),
                 );
                 continue;
             }
@@ -671,12 +650,7 @@ export class Evaluator {
         /** @type {EvaluatedValue} */
         let value = current.value;
 
-        for (let i = 1; i < node.segments.length; i++) {
-            const segment = node.segments[i];
-            if (segment === undefined) {
-                break;
-            }
-
+        for (const segment of node.segments.slice(1)) {
             value = await this.#readSegment(value, segment, scope);
         }
 
@@ -695,8 +669,7 @@ export class Evaluator {
                 throw new EvaluationError("Cannot index a non-array value", segment.loc);
             }
 
-            const index = normalizeReadIndex(segment.index, value.values.length);
-            const item = /** @type {EvaluatedValue | undefined} */ (value.values[index]);
+            const item = readArrayItem(value, segment.index);
             if (item === undefined) {
                 throw new EvaluationError("Array index is out of bounds", segment.loc);
             }
@@ -727,7 +700,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {import("./types.js").ModifierNode} node
+     * @param {ModifierNode} node
      * @param {Scope} scope
      * @returns {Promise<EvaluatedValue>}
      */
@@ -742,14 +715,12 @@ export class Evaluator {
 
         for (const arg of node.args) {
             if (arg.type === "spread") {
-                const value = await this.#evaluateExpression(arg.source, scope);
-                if (value.type !== "array") {
-                    throw new EvaluationError("Spread argument must be an array", arg.loc);
-                }
                 args.push(
-                    .../** @type {EvaluatedValue[]} */ (value.values).map((item) =>
-                        this.#cloneValue(item),
-                    ),
+                    ...(await this.#spreadValues(
+                        arg.source,
+                        scope,
+                        "Spread argument must be an array",
+                    )),
                 );
             } else {
                 args.push(await this.#evaluateExpression(arg, scope));
@@ -767,7 +738,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {import("./types.js").ResolverNode} node
+     * @param {ResolverNode} node
      * @param {Scope} scope
      * @returns {Promise<EvaluatedValue>}
      */
@@ -794,7 +765,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {import("./types.js").DirectiveNode} node
+     * @param {DirectiveNode} node
      * @param {Scope} scope
      * @returns {Promise<EvaluatedValue>}
      */
@@ -821,7 +792,7 @@ export class Evaluator {
     }
 
     /**
-     * @param {import("./types.js").DirectiveNode} node
+     * @param {DirectiveNode} node
      * @param {Scope} scope
      * @returns {Promise<DirectiveResult>}
      */
@@ -841,6 +812,12 @@ export class Evaluator {
      * @returns {EvaluationContext}
      */
     #evaluationContext(loc, scope) {
+        /**
+         * @param {Expression} node
+         * @returns {Promise<EvaluatedValue>}
+         */
+        const evaluateNode = (node) => this.#evaluateExpression(node, scope);
+
         return {
             loc,
             env: this.#runtime.env,
@@ -849,14 +826,14 @@ export class Evaluator {
             fail: (message) => {
                 throw new EvaluationError(message, loc);
             },
-            evaluate: (node) => this.#evaluateExpression(node, scope),
-            resolve: (node) => this.#evaluateExpression(node, scope),
+            evaluate: evaluateNode,
+            resolve: evaluateNode,
             resolveKeyPath: (path) => this.#resolveKeyPath(path),
             hasKeyPath: (path) => this.#hasKeyPath(path),
             loadFile: (specifier) =>
                 this.#runtime.loadAndParse(specifier, this.#filename).then(({ file }) => file),
             evaluateFile: (specifier) => this.evaluateFile(specifier),
-            runVariableDeclarations: (block) => this.#runVariableDeclarations(block, scope),
+            runVariableDeclarations: (block) => this.#evaluateVariableDeclarations(block, scope),
             getVariable: (name) => scope.get(name),
             exportVariable: (name) => this.#exportVariable(name, scope),
             getExportedVariables: () => this.exports,
@@ -868,29 +845,17 @@ export class Evaluator {
      * @param {Scope} scope
      * @returns {Promise<void>}
      */
-    async #runVariableDeclarations(block, scope) {
+    async #evaluateVariableDeclarations(block, scope) {
         for (const statement of block.body) {
             if (statement.type !== "keyValue" || isVariableShorthand(statement)) {
                 continue;
             }
 
-            const first = statement.path.segments[0];
-            if (first?.type !== "variableKey") {
+            if (statement.path.segments[0]?.type !== "variableKey") {
                 continue;
             }
 
-            if (await this.#isAssignmentSatisfied(statement, this.#root, scope)) {
-                continue;
-            }
-
-            const value = await this.#evaluateExpression(statement.value, scope);
-            await this.#assignVariable(
-                statement.path.segments,
-                statement.op,
-                value,
-                scope,
-                statement.loc,
-            );
+            await this.#evaluateKeyValue(statement, this.#root, scope);
         }
     }
 
@@ -921,7 +886,7 @@ export class Evaluator {
      */
     async #resolveKeyPath(path) {
         const keyPath = typeof path === "string" ? parseKeyPath(path) : path;
-        const value = await this.#getPathValue(keyPath);
+        const value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
         if (value === undefined) {
             throw new EvaluationError("Key path does not exist", keyPath.loc);
         }
@@ -934,42 +899,35 @@ export class Evaluator {
      */
     async #hasKeyPath(path) {
         const keyPath = typeof path === "string" ? parseKeyPath(path) : path;
-        return (await this.#getPathValue(keyPath)) !== undefined;
+        return (await this.#findPathValue(this.#root, keyPath.segments, this.#scope)) !== undefined;
     }
 
     /**
-     * @param {KeyPathNode} path
+     * @param {EvaluatedValue} start
+     * @param {KeyComponent[]} segments
+     * @param {Scope} scope
      * @returns {Promise<EvaluatedValue | undefined>}
      */
-    async #getPathValue(path) {
+    async #findPathValue(start, segments, scope) {
         /** @type {EvaluatedValue} */
-        let current = this.#root;
-        const scope = this.#scope;
+        let current = start;
 
-        for (let i = 0; i < path.segments.length; i++) {
-            const segment = path.segments[i];
-            if (segment === undefined) {
-                return undefined;
-            }
-
-            if (segment.type === "variableKey") {
-                return undefined;
-            }
-
+        for (const segment of segments) {
             if (segment.type === "index") {
                 if (current.type !== "array") {
                     return undefined;
                 }
-                const index = normalizeReadIndex(segment.index, current.values.length);
-                const item = /** @type {EvaluatedValue | undefined} */ (current.values[index]);
+
+                const item = readArrayItem(current, segment.index);
                 if (item === undefined) {
                     return undefined;
                 }
+
                 current = item;
                 continue;
             }
 
-            if (current.type !== "block") {
+            if (current.type !== "block" || segment.type === "variableKey") {
                 return undefined;
             }
 
@@ -978,6 +936,7 @@ export class Evaluator {
             if (entry === undefined) {
                 return undefined;
             }
+
             current = /** @type {EvaluatedValue} */ (entry.value);
         }
 
@@ -986,67 +945,55 @@ export class Evaluator {
 
     /**
      * @param {BlockLiteralNode} block
-     * @param {KeyComponent[]} segments
-     * @param {number} offset
-     * @param {import("./types.js").AssignmentOperator} op
-     * @param {EvaluatedValue} value
-     * @param {Scope} scope
-     * @param {SourceLocation} loc
+     * @param {Assignment} assignment
      * @returns {Promise<void>}
      */
-    async #assignInBlock(block, segments, offset, op, value, scope, loc) {
-        const segment = segments[offset];
+    async #assignInBlock(block, assignment) {
+        const { segments, segmentIndex, op, value, scope, loc } = assignment;
+        const segment = segments[segmentIndex];
         if (segment === undefined || segment.type === "index") {
             throw new EvaluationError("Invalid key path", loc);
         }
 
         const name = await this.#evaluateKeyName(segment, scope);
-        const last = offset === segments.length - 1;
+        const last = segmentIndex === segments.length - 1;
 
         if (last) {
             applyBlockAssignment(block, name, op, value, loc);
             return;
         }
 
-        const childSegment = segments[offset + 1];
+        const childSegment = segments[segmentIndex + 1];
         if (childSegment === undefined) {
             throw new EvaluationError("Invalid key path", loc);
         }
 
         const existing = findBlockEntry(block, name)?.value;
-        let child;
-
-        if (childSegment.type === "index") {
-            child = existing?.type === "array" ? existing : createArrayLiteralNode([], segment.loc);
-        } else {
-            child = existing?.type === "block" ? existing : createBlockLiteralNode([], segment.loc);
-        }
-
-        await this.#assignInValue(child, segments, offset + 1, op, value, scope, loc);
+        const child = getOrCreateContainer(existing, childSegment, segment.loc);
+        await this.#assignInValue(child, {
+            ...assignment,
+            segmentIndex: segmentIndex + 1,
+        });
         setBlockEntry(block, name, child, segment.loc);
     }
 
     /**
      * @param {EvaluatedValue} container
-     * @param {KeyComponent[]} segments
-     * @param {number} offset
-     * @param {import("./types.js").AssignmentOperator} op
-     * @param {EvaluatedValue} value
-     * @param {Scope} scope
-     * @param {SourceLocation} loc
+     * @param {Assignment} assignment
      * @returns {Promise<void>}
      */
-    async #assignInValue(container, segments, offset, op, value, scope, loc) {
-        const segment = segments[offset];
+    async #assignInValue(container, assignment) {
+        const segment = assignment.segments[assignment.segmentIndex];
         if (segment === undefined) {
-            throw new EvaluationError("Invalid key path", loc);
+            throw new EvaluationError("Invalid key path", assignment.loc);
         }
 
         if (segment.type === "index") {
             if (container.type !== "array") {
                 throw new EvaluationError("Expected an array", segment.loc);
             }
-            await this.#assignInArray(container, segments, offset, op, value, scope, loc);
+
+            await this.#assignInArray(container, assignment);
             return;
         }
 
@@ -1054,42 +1001,35 @@ export class Evaluator {
             throw new EvaluationError("Expected a block", segment.loc);
         }
 
-        await this.#assignInBlock(container, segments, offset, op, value, scope, loc);
+        await this.#assignInBlock(container, assignment);
     }
 
     /**
      * @param {ArrayLiteralNode} array
-     * @param {KeyComponent[]} segments
-     * @param {number} offset
-     * @param {import("./types.js").AssignmentOperator} op
-     * @param {EvaluatedValue} value
-     * @param {Scope} scope
-     * @param {SourceLocation} loc
+     * @param {Assignment} assignment
      * @returns {Promise<void>}
      */
-    async #assignInArray(array, segments, offset, op, value, scope, loc) {
-        const segment = segments[offset];
+    async #assignInArray(array, assignment) {
+        const { segments, segmentIndex, op, value, loc } = assignment;
+        const segment = segments[segmentIndex];
         if (segment?.type !== "index") {
             throw new EvaluationError("Expected an array index", loc);
         }
 
-        let index = segment.index;
+        let index = normalizeReadIndex(segment.index, array.values.length);
         if (index < 0) {
-            index = array.values.length + index;
-            if (index < 0) {
-                const padding = -index;
-                array.values.unshift(
-                    ...Array.from({ length: padding }, () => createNullLiteralNode(loc)),
-                );
-                index = 0;
-            }
+            const padding = -index;
+            array.values.unshift(
+                ...Array.from({ length: padding }, () => createNullLiteralNode(loc)),
+            );
+            index = 0;
         }
 
         while (array.values.length < index) {
             array.values.push(createNullLiteralNode(loc));
         }
 
-        const last = offset === segments.length - 1;
+        const last = segmentIndex === segments.length - 1;
 
         if (last) {
             const existing = array.values[index];
@@ -1107,33 +1047,26 @@ export class Evaluator {
             return;
         }
 
-        const childSegment = segments[offset + 1];
+        const childSegment = segments[segmentIndex + 1];
         if (childSegment === undefined) {
             throw new EvaluationError("Invalid key path", loc);
         }
 
         const existing = array.values[index];
-        let child;
-
-        if (childSegment.type === "index") {
-            child = existing?.type === "array" ? existing : createArrayLiteralNode([], loc);
-        } else {
-            child = existing?.type === "block" ? existing : createBlockLiteralNode([], loc);
-        }
-
-        await this.#assignInValue(child, segments, offset + 1, op, value, scope, loc);
+        const child = getOrCreateContainer(existing, childSegment, loc);
+        await this.#assignInValue(child, {
+            ...assignment,
+            segmentIndex: segmentIndex + 1,
+        });
         array.values[index] = child;
     }
 
     /**
-     * @param {KeyComponent[]} segments
-     * @param {import("./types.js").AssignmentOperator} op
-     * @param {EvaluatedValue} value
-     * @param {Scope} scope
-     * @param {SourceLocation} loc
+     * @param {Assignment} assignment
      * @returns {Promise<void>}
      */
-    async #assignVariable(segments, op, value, scope, loc) {
+    async #assignVariable(assignment) {
+        const { segments, op, value, scope, loc } = assignment;
         const first = segments[0];
         if (first?.type !== "variableKey") {
             throw new EvaluationError("Invalid variable path", loc);
@@ -1168,7 +1101,7 @@ export class Evaluator {
         }
 
         const copy = this.#cloneValue(existing.value);
-        await this.#assignInValue(copy, segments, 1, op, value, scope, loc);
+        await this.#assignInValue(copy, { ...assignment, segmentIndex: 1 });
         scope.set(first.name, copy, false);
     }
 
@@ -1214,7 +1147,6 @@ export class Evaluator {
 
         switch (value.type) {
             case "string":
-                return structuredClone(value);
             case "int":
             case "float":
             case "boolean":
@@ -1332,7 +1264,7 @@ function setBlockEntry(block, name, value, loc) {
 /**
  * @param {BlockLiteralNode} block
  * @param {string} name
- * @param {import("./types.js").AssignmentOperator} op
+ * @param {AssignmentOperator} op
  * @param {EvaluatedValue} value
  * @param {SourceLocation} loc
  */
@@ -1361,20 +1293,49 @@ function normalizeReadIndex(index, length) {
 }
 
 /**
+ * @param {ArrayLiteralNode} array
+ * @param {number} index
+ * @returns {EvaluatedValue | undefined}
+ */
+function readArrayItem(array, index) {
+    const normalized = normalizeReadIndex(index, array.values.length);
+    if (normalized < 0 || normalized >= array.values.length) {
+        return undefined;
+    }
+
+    return /** @type {EvaluatedValue | undefined} */ (array.values[normalized]);
+}
+
+/**
+ * @param {Expression | undefined} existing
+ * @param {KeyComponent} nextSegment
+ * @param {SourceLocation} loc
+ * @returns {BlockLiteralNode | ArrayLiteralNode}
+ */
+function getOrCreateContainer(existing, nextSegment, loc) {
+    if (nextSegment.type === "index") {
+        return existing?.type === "array" ? existing : createArrayLiteralNode([], loc);
+    }
+
+    return existing?.type === "block" ? existing : createBlockLiteralNode([], loc);
+}
+
+/**
  * @param {string} source
  * @returns {KeyPathNode}
  */
 function parseKeyPath(source) {
+    const message = `Invalid key path ${JSON.stringify(source)}`;
     let document;
     try {
         document = parse(`${source} = null`);
     } catch {
-        throw new EvaluationError(`Invalid key path ${JSON.stringify(source)}`);
+        throw new EvaluationError(message);
     }
 
     const statement = document.body[0];
     if (document.body.length !== 1 || statement?.type !== "keyValue") {
-        throw new EvaluationError(`Invalid key path ${JSON.stringify(source)}`);
+        throw new EvaluationError(message);
     }
 
     return statement.path;

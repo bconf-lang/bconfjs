@@ -7,13 +7,11 @@
  * } from "./types.js"
  */
 
+import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
+
 const EOF = -1;
 const UNICODE_SHORT_ESCAPE_LENGTH = 4;
 const UNICODE_LONG_ESCAPE_LENGTH = 8;
-const VALID_INT_REGEX = /[+-]?(?:0|[1-9]\d*(?:_\d+)*)/;
-const VALID_NUMBER_REGEX = new RegExp(
-    `^${VALID_INT_REGEX.source}(?:\\.\\d+(?:_\\d+)*)?(?:[eE]${VALID_INT_REGEX.source})?$`,
-);
 
 /** @satisfies {Record<TokenType, TokenType>} */
 export const TokenTypes = {
@@ -393,7 +391,7 @@ export class Lexer {
             if (VALID_NUMBER_REGEX.test(ident)) {
                 /** @type {TokenType} */
                 let numTokenType = TokenTypes.Integer;
-                if (/[eE]/.test(ident)) {
+                if (isFloatNumberSource(ident)) {
                     numTokenType = TokenTypes.Float;
                 }
 

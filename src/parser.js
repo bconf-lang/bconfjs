@@ -32,6 +32,7 @@
  */
 
 import { Char, Lexer, TokenTypes } from "./lexer.js";
+import { parseNumericLiteral } from "./utils.js";
 import {
     createArrayLiteralNode,
     createBadExpression,
@@ -1516,14 +1517,6 @@ function isDirectiveArgStart(type) {
         default:
             return false;
     }
-}
-
-/**
- * @param {string} raw
- * @returns {number}
- */
-function parseNumericLiteral(raw) {
-    return Number(raw.replaceAll("_", ""));
 }
 
 /**

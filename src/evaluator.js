@@ -491,8 +491,18 @@ export class Evaluator {
             return;
         }
 
+        if (
+            result.type === "keyValue" ||
+            result.type === "directive" ||
+            result.type === "spread" ||
+            result.type === "badStatement"
+        ) {
+            await this.#evaluateStatements([result], output, scope);
+            return;
+        }
+
         throw new EvaluationError(
-            "A statement directive must return a block, document, or no node",
+            "A statement directive must return a statement, block, document, or no node",
             statement.loc,
         );
     }
@@ -778,6 +788,10 @@ export class Evaluator {
 
         if (result.type === "doc") {
             return this.#evaluateBlockValue(createBlockLiteralNode(result.body, result.loc), scope);
+        }
+
+        if (result.type === "block" && this.#runtime.getBlockScope(result) !== undefined) {
+            return this.#cloneBlockForOutput(result);
         }
 
         if (
@@ -1137,9 +1151,10 @@ export class Evaluator {
     /**
      * @param {EvaluatedValue} value
      * @param {Map<object, EvaluatedValue>} [seen]
+     * @param {boolean} [preserveBlockScopes]
      * @returns {EvaluatedValue}
      */
-    #cloneValue(value, seen = new Map()) {
+    #cloneValue(value, seen = new Map(), preserveBlockScopes = true) {
         const existing = seen.get(value);
         if (existing !== undefined) {
             return existing;
@@ -1156,7 +1171,7 @@ export class Evaluator {
                 const copy = createArrayLiteralNode([], value.loc);
                 seen.set(value, copy);
                 copy.values = /** @type {EvaluatedValue[]} */ (value.values).map((item) =>
-                    this.#cloneValue(item, seen),
+                    this.#cloneValue(item, seen, preserveBlockScopes),
                 );
                 return copy;
             }
@@ -1164,10 +1179,10 @@ export class Evaluator {
                 const copy = createBlockLiteralNode([], value.loc);
                 seen.set(value, copy);
                 copy.body = value.body.map((statement) =>
-                    this.#cloneKeyValueStatement(statement, seen),
+                    this.#cloneKeyValueStatement(statement, seen, preserveBlockScopes),
                 );
                 const blockScope = this.#runtime.getBlockScope(value);
-                if (blockScope !== undefined) {
+                if (preserveBlockScopes && blockScope !== undefined) {
                     this.#runtime.setBlockScope(copy, this.#cloneScope(blockScope, seen));
                 }
                 return copy;
@@ -1178,11 +1193,20 @@ export class Evaluator {
     }
 
     /**
+     * @param {BlockLiteralNode} block
+     * @returns {BlockLiteralNode}
+     */
+    #cloneBlockForOutput(block) {
+        return /** @type {BlockLiteralNode} */ (this.#cloneValue(block, new Map(), false));
+    }
+
+    /**
      * @param {Statement} statement
      * @param {Map<object, EvaluatedValue>} seen
+     * @param {boolean} preserveBlockScopes
      * @returns {Statement}
      */
-    #cloneKeyValueStatement(statement, seen) {
+    #cloneKeyValueStatement(statement, seen, preserveBlockScopes) {
         if (statement.type !== "keyValue") {
             return structuredClone(statement);
         }
@@ -1190,7 +1214,11 @@ export class Evaluator {
         return createKeyValueNode(
             createKeyPathNode(structuredClone(statement.path.segments), statement.path.loc),
             statement.op,
-            this.#cloneValue(/** @type {EvaluatedValue} */ (statement.value), seen),
+            this.#cloneValue(
+                /** @type {EvaluatedValue} */ (statement.value),
+                seen,
+                preserveBlockScopes,
+            ),
             statement.loc,
         );
     }

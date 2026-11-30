@@ -90,8 +90,19 @@ export function primitiveToString(value) {
         case "string":
             return stringValue(value);
         case "int":
-        case "float":
             return String(value.value);
+        case "float": {
+            if (Object.is(value.value, -0)) {
+                return "-0.0";
+            }
+
+            const text = String(value.value);
+            if (text.includes(".") || /[eE]/.test(text)) {
+                return text;
+            }
+
+            return `${text}.0`;
+        }
         case "boolean":
             return value.value ? "true" : "false";
         case "null":

@@ -627,21 +627,20 @@ async function directiveStringArg(argument, ctx, name) {
 
 /**
  * @param {BlockLiteralNode} block
- * @param {EvaluationContext} ctx
  * @returns {{ target: string; source: string }[]}
  */
-function importSelection(block, ctx) {
+function importSelection(block) {
     /** @type {{ target: string; source: string }[]} */
     const selection = [];
 
     for (const statement of block.body) {
         if (statement.type !== "keyValue") {
-            return ctx.fail("@import selection only supports variable assignments");
+            continue;
         }
 
         const target = statement.path.segments[0];
         if (target?.type !== "variableKey" || statement.path.segments.length !== 1) {
-            return ctx.fail("@import selection keys must be variables");
+            continue;
         }
 
         if (isVariableShorthand(statement)) {
@@ -650,12 +649,12 @@ function importSelection(block, ctx) {
         }
 
         if (statement.value.type !== "variable") {
-            return ctx.fail("@import selection values must be exported variables");
+            continue;
         }
 
         const source = statement.value.segments[0];
         if (source?.type !== "variableKey" || statement.value.segments.length !== 1) {
-            return ctx.fail("@import selection values must be exported variables");
+            continue;
         }
 
         selection.push({ target: target.name, source: source.name });
@@ -710,7 +709,7 @@ export const builtinDirectives = {
                 selected.push({ target: name, source: value });
             }
         } else {
-            for (const entry of importSelection(selection, ctx)) {
+            for (const entry of importSelection(selection)) {
                 const exported = exports.get(entry.source);
                 if (exported === undefined) {
                     return ctx.fail(`Variable ${entry.source} is not exported by ${path}`);

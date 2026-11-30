@@ -8,6 +8,8 @@
  *   DirectiveNode,
  *   DirectiveResult,
  *   DocumentNode,
+ *   ErrorCodeValue,
+ *   ErrorParams,
  *   EvaluatedValue,
  *   EvaluationContext,
  *   EvaluatorOpts,
@@ -21,6 +23,7 @@
  *   LoadedFile,
  *   ModifierFn,
  *   ModifierNode,
+ *   RelatedInformation,
  *   ResolvedValue,
  *   ResolverNode,
  *   SourceLocation,
@@ -43,7 +46,7 @@ import {
     createTextChunk,
 } from "./nodes.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
-import { EvaluationError } from "./errors.js";
+import { BconfError, ErrorCode, EvaluationError, describeValue, isErrorCode } from "./errors.js";
 import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
 
 export { EvaluationError } from "./errors.js";
@@ -128,8 +131,14 @@ function toResolvedValue(value) {
 
             return result;
         }
-        default:
-            throw new EvaluationError("Unsupported value");
+        default: {
+            const unknownValue = /** @type {{ type?: string; loc?: SourceLocation }} */ (value);
+            throw new EvaluationError(
+                ErrorCode.EVAL_UNSUPPORTED_VALUE,
+                { type: unknownValue.type },
+                { loc: unknownValue.loc },
+            );
+        }
     }
 }
 
@@ -216,22 +225,46 @@ class EvaluationRuntime {
     /**
      * @param {string} specifier
      * @param {string | undefined} from
+     * @param {SourceLocation} [loc]
      * @returns {Promise<{ file: LoadedFile; document: DocumentNode }>}
      */
-    async loadAndParse(specifier, from) {
+    async loadAndParse(specifier, from, loc) {
         if (this.#loadFile === undefined) {
-            throw new EvaluationError("No file loader is configured");
+            throw new EvaluationError(
+                ErrorCode.EVAL_NO_FILE_LOADER,
+                { specifier },
+                { loc, filename: from },
+            );
         }
 
-        const file = await this.#loadFile(specifier, from);
+        let file;
+        try {
+            file = await this.#loadFile(specifier, from);
+        } catch (error) {
+            throw new EvaluationError(
+                ErrorCode.EVAL_FILE_LOAD_FAILED,
+                {
+                    specifier,
+                    from,
+                    message: error instanceof Error ? error.message : String(error),
+                },
+                { loc, filename: from, cause: error },
+            );
+        }
+
         let document = this.#documentCache.get(file.id);
 
         if (document === undefined) {
-            document = parse(file.source);
+            document = parse(file.source, { filename: file.id }).document;
             this.#documentCache.set(file.id, document);
         }
 
         return { file, document };
+    }
+
+    /** @returns {string[]} */
+    get evaluationStack() {
+        return this.#evaluationStack;
     }
 
     /**
@@ -266,7 +299,7 @@ export class Evaluator {
     constructor(opts = {}, runtime) {
         this.#runtime = runtime ?? new EvaluationRuntime(opts);
         this.#filename = opts.filename;
-        this.#root = createBlockLiteralNode([], { offset: 0, row: 1, col: 0 });
+        this.#root = createBlockLiteralNode([], { offset: 0, row: 1, col: 1 });
         this.#scope = new Scope();
         this.#runtime.setBlockScope(this.#root, this.#scope);
     }
@@ -293,7 +326,11 @@ export class Evaluator {
 
         if (id !== undefined) {
             if (this.#runtime.isEvaluating(id)) {
-                throw new EvaluationError(`Circular file evaluation: ${id}`);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_CIRCULAR_FILE,
+                    { chain: [...this.#runtime.evaluationStack, id].join(" -> ") },
+                    { filename: id },
+                );
             }
 
             this.#runtime.enterFile(id);
@@ -302,6 +339,8 @@ export class Evaluator {
         try {
             await this.#evaluateStatements(document.body, this.#root, this.#scope);
             return this.#root;
+        } catch (error) {
+            throw this.#attributeError(error);
         } finally {
             if (id !== undefined) {
                 this.#runtime.leaveFile();
@@ -310,11 +349,53 @@ export class Evaluator {
     }
 
     /**
+     * Adds the current file to errors that only carry a location, and normalizes non-bconf throws
+     * coming from user-provided modifiers/directives/loaders.
+     *
+     * @param {unknown} error
+     * @returns {BconfError}
+     */
+    #attributeError(error) {
+        if (error instanceof BconfError) {
+            return error.withFilename(this.#filename);
+        }
+
+        return new EvaluationError(
+            ErrorCode.EVAL_INTERNAL,
+            { message: error instanceof Error ? error.message : String(error) },
+            { filename: this.#filename, cause: error },
+        );
+    }
+
+    /**
+     * Wraps unexpected throws from user-provided modifiers/directives. Errors that are already
+     * bconf errors (for example `ctx.fail`) pass through.
+     *
+     * @param {ErrorCodeValue} code
+     * @param {string} name
+     * @param {SourceLocation} loc
+     * @param {unknown} error
+     * @returns {BconfError}
+     */
+    #wrapThrown(code, name, loc, error) {
+        if (error instanceof BconfError) {
+            return error;
+        }
+
+        return new EvaluationError(
+            code,
+            { name, message: error instanceof Error ? error.message : String(error) },
+            { loc, filename: this.#filename, cause: error },
+        );
+    }
+
+    /**
      * @param {string} specifier
+     * @param {SourceLocation} [loc]
      * @returns {Promise<FileEvaluation>}
      */
-    async evaluateFile(specifier) {
-        const { file, document } = await this.#runtime.loadAndParse(specifier, this.#filename);
+    async evaluateFile(specifier, loc) {
+        const { file, document } = await this.#runtime.loadAndParse(specifier, this.#filename, loc);
         const evaluator = new Evaluator({ filename: file.id }, this.#runtime);
         const root = await evaluator.#evaluateDocument(document);
         return { root, exports: evaluator.exports };
@@ -339,7 +420,11 @@ export class Evaluator {
                     await this.#evaluateSpreadStatement(statement, output, scope);
                     break;
                 case "badStatement":
-                    throw new EvaluationError("Cannot evaluate invalid syntax", statement.loc);
+                    throw new EvaluationError(
+                        ErrorCode.EVAL_INVALID_SYNTAX,
+                        {},
+                        { loc: statement.loc, filename: this.#filename },
+                    );
             }
         }
     }
@@ -354,7 +439,11 @@ export class Evaluator {
         const segments = statement.path.segments;
         const first = segments[0];
         if (first === undefined) {
-            throw new EvaluationError("Empty key path", statement.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_EMPTY_KEY_PATH,
+                {},
+                { loc: statement.loc, filename: this.#filename },
+            );
         }
 
         if (await this.#shouldSkipAssignment(statement, output, scope)) {
@@ -422,7 +511,11 @@ export class Evaluator {
         const value = await this.#evaluateExpression(statement.source, scope);
 
         if (value.type !== "block") {
-            throw new EvaluationError("Block spread source must be a block", statement.source.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_SPREAD_SOURCE_TYPE,
+                { expected: "a block", actual: describeValue(value) },
+                { loc: statement.source.loc, filename: this.#filename },
+            );
         }
 
         await this.#mergeBlockValue(value, output, scope);
@@ -502,8 +595,9 @@ export class Evaluator {
         }
 
         throw new EvaluationError(
-            "A statement directive must return a statement, block, document, or no node",
-            statement.loc,
+            ErrorCode.EVAL_DIRECTIVE_INVALID_STATEMENT_RESULT,
+            { name: statement.name },
+            { loc: statement.loc, filename: this.#filename },
         );
     }
 
@@ -534,11 +628,25 @@ export class Evaluator {
             case "directive":
                 return this.#evaluateDirectiveValue(node, scope);
             case "spread":
-                throw new EvaluationError("Unexpected spread in value position", node.loc);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_UNEXPECTED_SPREAD,
+                    {},
+                    { loc: node.loc, filename: this.#filename },
+                );
             case "badExpression":
-                throw new EvaluationError("Cannot evaluate invalid syntax", node.loc);
-            default:
-                throw new EvaluationError("Unsupported expression");
+                throw new EvaluationError(
+                    ErrorCode.EVAL_INVALID_SYNTAX,
+                    {},
+                    { loc: node.loc, filename: this.#filename },
+                );
+            default: {
+                const unknownNode = /** @type {{ type?: string; loc?: SourceLocation }} */ (node);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_UNSUPPORTED_EXPRESSION,
+                    { type: unknownNode.type },
+                    { loc: unknownNode.loc, filename: this.#filename },
+                );
+            }
         }
     }
 
@@ -567,15 +675,20 @@ export class Evaluator {
                     const text = primitiveToString(value);
                     if (text === undefined) {
                         throw new EvaluationError(
-                            "Embedded values must resolve to a primitive value",
-                            chunk.loc,
+                            ErrorCode.EVAL_EMBEDDED_VALUE_TYPE,
+                            { actual: describeValue(value) },
+                            { loc: chunk.loc, filename: this.#filename },
                         );
                     }
                     result += text;
                     break;
                 }
                 case "badExpression":
-                    throw new EvaluationError("Cannot evaluate invalid syntax", chunk.loc);
+                    throw new EvaluationError(
+                        ErrorCode.EVAL_INVALID_SYNTAX,
+                        {},
+                        { loc: chunk.loc, filename: this.#filename },
+                    );
             }
         }
 
@@ -585,13 +698,16 @@ export class Evaluator {
     /**
      * @param {Expression} source
      * @param {Scope} scope
-     * @param {string} message
      * @returns {Promise<EvaluatedValue[]>}
      */
-    async #spreadValues(source, scope, message) {
+    async #spreadValues(source, scope) {
         const value = await this.#evaluateExpression(source, scope);
         if (value.type !== "array") {
-            throw new EvaluationError(message, source.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_SPREAD_SOURCE_TYPE,
+                { expected: "an array", actual: describeValue(value) },
+                { loc: source.loc, filename: this.#filename },
+            );
         }
 
         return /** @type {EvaluatedValue[]} */ (value.values).map((item) => this.#cloneValue(item));
@@ -608,13 +724,7 @@ export class Evaluator {
 
         for (const item of node.values) {
             if (item.type === "spread") {
-                values.push(
-                    ...(await this.#spreadValues(
-                        item.source,
-                        scope,
-                        "Array spread source must be an array",
-                    )),
-                );
+                values.push(...(await this.#spreadValues(item.source, scope)));
                 continue;
             }
 
@@ -649,12 +759,20 @@ export class Evaluator {
     async #evaluateVariable(node, scope) {
         const first = node.segments[0];
         if (first?.type !== "variableKey") {
-            throw new EvaluationError("Invalid variable path", node.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_INVALID_VARIABLE_PATH,
+                {},
+                { loc: node.loc, filename: this.#filename },
+            );
         }
 
         const current = scope.get(first.name);
         if (current === undefined) {
-            throw new EvaluationError(`Undefined variable ${first.name}`, first.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_UNDEFINED_VARIABLE,
+                { name: first.name },
+                { loc: first.loc, filename: this.#filename },
+            );
         }
 
         /** @type {EvaluatedValue} */
@@ -676,26 +794,44 @@ export class Evaluator {
     async #readSegment(value, segment, scope) {
         if (segment.type === "index") {
             if (value.type !== "array") {
-                throw new EvaluationError("Cannot index a non-array value", segment.loc);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_INDEX_NON_ARRAY,
+                    { actual: describeValue(value), index: segment.index },
+                    { loc: segment.loc, filename: this.#filename },
+                );
             }
 
             const item = readArrayItem(value, segment.index);
             if (item === undefined) {
-                throw new EvaluationError("Array index is out of bounds", segment.loc);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_INDEX_OUT_OF_BOUNDS,
+                    { index: segment.index, length: value.values.length },
+                    { loc: segment.loc, filename: this.#filename },
+                );
             }
 
             return item;
         }
 
+        const propertyName = "name" in segment ? segment.name : "property";
+
         if (value.type !== "block") {
-            throw new EvaluationError("Cannot access a property on a non-block value", segment.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_PROPERTY_NON_BLOCK,
+                { actual: describeValue(value), name: propertyName },
+                { loc: segment.loc, filename: this.#filename },
+            );
         }
 
         if (segment.type === "variableKey") {
             const blockScope = this.#runtime.getBlockScope(value);
             const entry = blockScope?.get(segment.name);
             if (entry === undefined) {
-                throw new EvaluationError(`Undefined block variable ${segment.name}`, segment.loc);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_UNDEFINED_BLOCK_VARIABLE,
+                    { name: segment.name },
+                    { loc: segment.loc, filename: this.#filename },
+                );
             }
             return entry.value;
         }
@@ -703,7 +839,11 @@ export class Evaluator {
         const name = await this.#evaluateKeyName(segment, scope);
         const entry = findBlockEntry(value, name);
         if (entry === undefined) {
-            throw new EvaluationError(`Undefined key ${name}`, segment.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_UNDEFINED_KEY,
+                { name },
+                { loc: segment.loc, filename: this.#filename },
+            );
         }
 
         return /** @type {EvaluatedValue} */ (entry.value);
@@ -717,7 +857,11 @@ export class Evaluator {
     async #evaluateModifier(node, scope) {
         const modifier = this.#runtime.getModifier(node.name);
         if (modifier === undefined) {
-            throw new EvaluationError(`Unknown modifier ${node.name}`, node.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_UNKNOWN_MODIFIER,
+                { name: node.name },
+                { loc: node.loc, filename: this.#filename },
+            );
         }
 
         /** @type {EvaluatedValue[]} */
@@ -725,23 +869,26 @@ export class Evaluator {
 
         for (const arg of node.args) {
             if (arg.type === "spread") {
-                args.push(
-                    ...(await this.#spreadValues(
-                        arg.source,
-                        scope,
-                        "Spread argument must be an array",
-                    )),
-                );
+                args.push(...(await this.#spreadValues(arg.source, scope)));
             } else {
                 args.push(await this.#evaluateExpression(arg, scope));
             }
         }
 
         const context = this.#evaluationContext(node.loc, scope);
-        const result = await modifier(args, context);
+        let result;
+        try {
+            result = await modifier(args, context);
+        } catch (error) {
+            throw this.#wrapThrown(ErrorCode.EVAL_MODIFIER_THREW, node.name, node.loc, error);
+        }
 
         if (!isEvaluatedValue(result)) {
-            throw new EvaluationError("Modifier returned an invalid value", node.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_MODIFIER_INVALID_RESULT,
+                { name: node.name, actual: describeValue(result) },
+                { loc: node.loc, filename: this.#filename },
+            );
         }
 
         return result;
@@ -760,7 +907,14 @@ export class Evaluator {
                     scope,
                 );
                 if (condition.type !== "boolean") {
-                    throw new EvaluationError("Resolver condition must be a boolean", branch.loc);
+                    throw new EvaluationError(
+                        ErrorCode.EVAL_RESOLVER_CONDITION_TYPE,
+                        { actual: describeValue(condition) },
+                        {
+                            loc: /** @type {Expression} */ (branch.condition).loc,
+                            filename: this.#filename,
+                        },
+                    );
                 }
 
                 if (!condition.value) {
@@ -771,7 +925,11 @@ export class Evaluator {
             return this.#evaluateExpression(/** @type {Expression} */ (branch.value), scope);
         }
 
-        throw new EvaluationError("Resolver did not match any branch", node.loc);
+        throw new EvaluationError(
+            ErrorCode.EVAL_RESOLVER_NO_MATCH,
+            {},
+            { loc: node.loc, filename: this.#filename },
+        );
     }
 
     /**
@@ -799,7 +957,11 @@ export class Evaluator {
             result.type === "spread" ||
             result.type === "badStatement"
         ) {
-            throw new EvaluationError("Directive returned an invalid value node", node.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_DIRECTIVE_INVALID_VALUE_RESULT,
+                { name: node.name },
+                { loc: node.loc, filename: this.#filename },
+            );
         }
 
         return this.#evaluateExpression(result, scope);
@@ -814,10 +976,18 @@ export class Evaluator {
         const name = node.name.startsWith("@") ? node.name.slice(1) : node.name;
         const directive = this.#runtime.getDirective(name);
         if (directive === undefined) {
-            throw new EvaluationError(`Unknown directive ${node.name}`, node.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_UNKNOWN_DIRECTIVE,
+                { name: node.name },
+                { loc: node.loc, filename: this.#filename },
+            );
         }
 
-        return directive(node.args, this.#evaluationContext(node.loc, scope));
+        try {
+            return await directive(node.args, this.#evaluationContext(node.loc, scope));
+        } catch (error) {
+            throw this.#wrapThrown(ErrorCode.EVAL_DIRECTIVE_THREW, node.name, node.loc, error);
+        }
     }
 
     /**
@@ -837,19 +1007,42 @@ export class Evaluator {
             env: this.#runtime.env,
             state: this.#runtime.state,
             filename: this.#filename,
-            fail: (message) => {
-                throw new EvaluationError(message, loc);
+            /**
+             * @param {string | EvaluationError} input
+             * @param {ErrorParams} [params]
+             * @param {{ hint?: string; related?: RelatedInformation[]; cause?: unknown }} [opts]
+             * @returns {never}
+             */
+            fail: (input, params, opts) => {
+                if (input instanceof EvaluationError) {
+                    throw input.withFilename(this.#filename);
+                }
+
+                if (!isErrorCode(input)) {
+                    throw new EvaluationError(
+                        ErrorCode.EVAL_CUSTOM,
+                        { message: input },
+                        { loc, filename: this.#filename },
+                    );
+                }
+
+                throw new EvaluationError(input, params, {
+                    loc,
+                    filename: this.#filename,
+                    ...opts,
+                });
             },
             evaluate: evaluateNode,
             resolve: evaluateNode,
-            resolveKeyPath: (path) => this.#resolveKeyPath(path),
-            hasKeyPath: (path) => this.#hasKeyPath(path),
+            resolveKeyPath: (path) => this.#resolveKeyPath(path, loc),
+            hasKeyPath: (path) => this.#hasKeyPath(path, loc),
             loadFile: (specifier) =>
-                this.#runtime.loadAndParse(specifier, this.#filename).then(({ file }) => file),
-            evaluateFile: (specifier) => this.evaluateFile(specifier),
+                this.#runtime.loadAndParse(specifier, this.#filename, loc).then(({ file }) => file),
+            evaluateFile: (specifier) => this.evaluateFile(specifier, loc),
             runVariableDeclarations: (block) => this.#evaluateVariableDeclarations(block, scope),
             getVariable: (name) => scope.get(name),
-            exportVariable: (name) => this.#exportVariable(name, scope),
+            exportVariable: (name, exportLoc) =>
+                this.#exportVariable(name, scope, exportLoc ?? loc),
             getExportedVariables: () => this.exports,
         };
     }
@@ -876,16 +1069,25 @@ export class Evaluator {
     /**
      * @param {string} name
      * @param {Scope} scope
+     * @param {SourceLocation} [loc]
      * @returns {void}
      */
-    #exportVariable(name, scope) {
+    #exportVariable(name, scope, loc) {
         if (this.exports.has(name)) {
-            throw new EvaluationError(`Variable ${name} is already exported`);
+            throw new EvaluationError(
+                ErrorCode.EVAL_EXPORT_ALREADY_EXPORTED,
+                { name },
+                { loc, filename: this.#filename },
+            );
         }
 
         const entry = scope.get(name);
         if (entry === undefined) {
-            throw new EvaluationError(`Cannot export undefined variable ${name}`);
+            throw new EvaluationError(
+                ErrorCode.EVAL_EXPORT_UNDEFINED_VARIABLE,
+                { name },
+                { loc, filename: this.#filename },
+            );
         }
 
         this.exports.set(name, {
@@ -896,23 +1098,32 @@ export class Evaluator {
 
     /**
      * @param {string | KeyPathNode} path
+     * @param {SourceLocation} [loc]
      * @returns {Promise<EvaluatedValue>}
      */
-    async #resolveKeyPath(path) {
-        const keyPath = typeof path === "string" ? parseKeyPath(path) : path;
+    async #resolveKeyPath(path, loc) {
+        const keyPath = typeof path === "string" ? parseKeyPath(path, loc) : path;
         const value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
         if (value === undefined) {
-            throw new EvaluationError("Key path does not exist", keyPath.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_KEY_PATH_NOT_FOUND,
+                { path: describeKeyPath(path) },
+                {
+                    loc: typeof path === "string" ? (loc ?? keyPath.loc) : keyPath.loc,
+                    filename: this.#filename,
+                },
+            );
         }
         return this.#cloneValue(value);
     }
 
     /**
      * @param {string | KeyPathNode} path
+     * @param {SourceLocation} [loc]
      * @returns {Promise<boolean>}
      */
-    async #hasKeyPath(path) {
-        const keyPath = typeof path === "string" ? parseKeyPath(path) : path;
+    async #hasKeyPath(path, loc) {
+        const keyPath = typeof path === "string" ? parseKeyPath(path, loc) : path;
         return (await this.#findPathValue(this.#root, keyPath.segments, this.#scope)) !== undefined;
     }
 
@@ -966,7 +1177,11 @@ export class Evaluator {
         const { segments, segmentIndex, op, value, scope, loc } = assignment;
         const segment = segments[segmentIndex];
         if (segment === undefined || segment.type === "index") {
-            throw new EvaluationError("Invalid key path", loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_INVALID_KEY_PATH,
+                { detail: "expected a key segment" },
+                { loc, filename: this.#filename },
+            );
         }
 
         const name = await this.#evaluateKeyName(segment, scope);
@@ -979,7 +1194,11 @@ export class Evaluator {
 
         const childSegment = segments[segmentIndex + 1];
         if (childSegment === undefined) {
-            throw new EvaluationError("Invalid key path", loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_INVALID_KEY_PATH,
+                { detail: "missing child segment" },
+                { loc, filename: this.#filename },
+            );
         }
 
         const existing = findBlockEntry(block, name)?.value;
@@ -999,12 +1218,20 @@ export class Evaluator {
     async #assignInValue(container, assignment) {
         const segment = assignment.segments[assignment.segmentIndex];
         if (segment === undefined) {
-            throw new EvaluationError("Invalid key path", assignment.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_INVALID_KEY_PATH,
+                { detail: "missing segment" },
+                { loc: assignment.loc, filename: this.#filename },
+            );
         }
 
         if (segment.type === "index") {
             if (container.type !== "array") {
-                throw new EvaluationError("Expected an array", segment.loc);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_EXPECTED_ARRAY,
+                    { actual: describeValue(container) },
+                    { loc: segment.loc, filename: this.#filename },
+                );
             }
 
             await this.#assignInArray(container, assignment);
@@ -1012,7 +1239,11 @@ export class Evaluator {
         }
 
         if (container.type !== "block") {
-            throw new EvaluationError("Expected a block", segment.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_EXPECTED_BLOCK,
+                { actual: describeValue(container) },
+                { loc: segment.loc, filename: this.#filename },
+            );
         }
 
         await this.#assignInBlock(container, assignment);
@@ -1027,7 +1258,11 @@ export class Evaluator {
         const { segments, segmentIndex, op, value, loc } = assignment;
         const segment = segments[segmentIndex];
         if (segment?.type !== "index") {
-            throw new EvaluationError("Expected an array index", loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_EXPECTED_ARRAY_INDEX,
+                {},
+                { loc, filename: this.#filename },
+            );
         }
 
         let index = normalizeReadIndex(segment.index, array.values.length);
@@ -1063,7 +1298,11 @@ export class Evaluator {
 
         const childSegment = segments[segmentIndex + 1];
         if (childSegment === undefined) {
-            throw new EvaluationError("Invalid key path", loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_INVALID_KEY_PATH,
+                { detail: "missing child segment" },
+                { loc, filename: this.#filename },
+            );
         }
 
         const existing = array.values[index];
@@ -1083,14 +1322,22 @@ export class Evaluator {
         const { segments, op, value, scope, loc } = assignment;
         const first = segments[0];
         if (first?.type !== "variableKey") {
-            throw new EvaluationError("Invalid variable path", loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_INVALID_VARIABLE_PATH,
+                {},
+                { loc, filename: this.#filename },
+            );
         }
 
         const existing = scope.get(first.name);
 
         if (segments.length === 1) {
             if (existing?.isConstant) {
-                throw new EvaluationError(`Cannot reassign constant ${first.name}`, loc);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_REASSIGN_CONSTANT,
+                    { name: first.name },
+                    { loc: first.loc, filename: this.#filename },
+                );
             }
 
             if (op === "<<") {
@@ -1107,11 +1354,19 @@ export class Evaluator {
         }
 
         if (existing === undefined) {
-            throw new EvaluationError(`Undefined variable ${first.name}`, loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_UNDEFINED_VARIABLE,
+                { name: first.name },
+                { loc: first.loc, filename: this.#filename },
+            );
         }
 
         if (existing.isConstant) {
-            throw new EvaluationError(`Cannot modify constant ${first.name}`, loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_MODIFY_CONSTANT,
+                { name: first.name },
+                { loc: first.loc, filename: this.#filename },
+            );
         }
 
         const copy = this.#cloneValue(existing.value);
@@ -1134,18 +1389,27 @@ export class Evaluator {
             const name = stringValue(value);
             if (name.length === 0) {
                 throw new EvaluationError(
-                    "Quoted key cannot resolve to an empty string",
-                    segment.loc,
+                    ErrorCode.EVAL_QUOTED_KEY_EMPTY,
+                    {},
+                    { loc: segment.loc, filename: this.#filename },
                 );
             }
             return name;
         }
 
         if (segment.type === "variableKey") {
-            throw new EvaluationError("Variable keys are not output keys", segment.loc);
+            throw new EvaluationError(
+                ErrorCode.EVAL_VARIABLE_KEY_NOT_OUTPUT,
+                {},
+                { loc: segment.loc, filename: this.#filename },
+            );
         }
 
-        throw new EvaluationError("Invalid key component", segment.loc);
+        throw new EvaluationError(
+            ErrorCode.EVAL_INVALID_KEY_COMPONENT,
+            { type: segment.type },
+            { loc: segment.loc, filename: this.#filename },
+        );
     }
 
     /**
@@ -1187,8 +1451,14 @@ export class Evaluator {
                 }
                 return copy;
             }
-            default:
-                throw new EvaluationError("Unsupported value");
+            default: {
+                const unknownValue = /** @type {{ type?: string; loc?: SourceLocation }} */ (value);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_UNSUPPORTED_VALUE,
+                    { type: unknownValue.type },
+                    { loc: unknownValue.loc, filename: this.#filename },
+                );
+            }
         }
     }
 
@@ -1350,23 +1620,58 @@ function getOrCreateContainer(existing, nextSegment, loc) {
 
 /**
  * @param {string} source
+ * @param {SourceLocation} [loc]
  * @returns {KeyPathNode}
  */
-function parseKeyPath(source) {
-    const message = `Invalid key path ${JSON.stringify(source)}`;
+function parseKeyPath(source, loc) {
     let document;
     try {
-        document = parse(`${source} = null`);
-    } catch {
-        throw new EvaluationError(message);
+        document = parse(`${source} = null`).document;
+    } catch (error) {
+        throw new EvaluationError(
+            ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID,
+            {
+                path: source,
+                detail: error instanceof Error ? error.message : String(error),
+            },
+            { loc, cause: error },
+        );
     }
 
     const statement = document.body[0];
     if (document.body.length !== 1 || statement?.type !== "keyValue") {
-        throw new EvaluationError(message);
+        throw new EvaluationError(
+            ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID,
+            { path: source },
+            { loc },
+        );
     }
 
     return statement.path;
+}
+
+/**
+ * @param {string | KeyPathNode} path
+ * @returns {string}
+ */
+function describeKeyPath(path) {
+    if (typeof path === "string") {
+        return path;
+    }
+
+    return path.segments
+        .map((segment) => {
+            if (segment.type === "index") {
+                return `[${segment.index}]`;
+            }
+
+            if (segment.type === "string" || segment.type === "badExpression") {
+                return "?";
+            }
+
+            return segment.name;
+        })
+        .join(".");
 }
 
 /**

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { ErrorCode, LexError } from "./errors.js";
 import { Lexer, TokenTypes, tokenize } from "./lexer.js";
 import type { LexerOpts, Token, TokenType } from "./types.js";
 
@@ -2128,7 +2129,7 @@ describe("Edge cases", () => {
 
 describe("Lexer options", () => {
     test("throws when throwOnIllegal is true and an illegal token is encountered", () => {
-        assert.throws(() => tokenize("\x00", { throwOnIllegal: true }), /Illegal token/);
+        assert.throws(() => tokenize("\x00", { throwOnIllegal: true }), /Unexpected character/);
     });
 
     test("collects illegal tokens by default when throwOnIllegal is false", () => {
@@ -2145,7 +2146,7 @@ describe("Lexer options", () => {
         const lexer = new Lexer("ident \x00", { throwOnIllegal: true });
 
         assertTokens([lexer.nextToken()], [t(TokenTypes.Identifier, "ident", 0)]);
-        assert.throws(() => lexer.nextToken(), /Illegal token/);
+        assert.throws(() => lexer.nextToken(), /Unexpected character/);
     });
 
     test("collects illegal tokens when throwOnIllegal is false even when using nextToken", () => {
@@ -2190,7 +2191,7 @@ describe("Reset", () => {
         lexer.tokenize();
         lexer.reset("\x00");
 
-        assert.throws(() => lexer.tokenize(), /Illegal token/);
+        assert.throws(() => lexer.tokenize(), /Unexpected character/);
     });
 
     test("still returns partial tokens after reset when throwOnIllegal is true", () => {
@@ -2200,7 +2201,7 @@ describe("Reset", () => {
         lexer.reset("ident \x00");
 
         assertTokens([lexer.nextToken()], [t(TokenTypes.Identifier, "ident", 0)]);
-        assert.throws(() => lexer.nextToken(), /Illegal token/);
+        assert.throws(() => lexer.nextToken(), /Unexpected character/);
     });
 
     test("can be reset multiple times", () => {
@@ -2224,5 +2225,70 @@ describe("Reset", () => {
         lexer.reset("");
 
         assertTokens(lexer.tokenize(), [t(TokenTypes.EOF, "", 0)]);
+    });
+});
+
+describe("Lexer diagnostics", () => {
+    test("uses 1-based columns", () => {
+        const tokens = tokenize("a = 1");
+
+        assert.equal(tokens[0]?.loc.col, 1);
+        assert.equal(tokens[1]?.loc.col, 3);
+        assert.equal(tokens[2]?.loc.col, 5);
+    });
+
+    test("throws a LexError with structured location and filename", () => {
+        const lexer = new Lexer("\x00", { throwOnIllegal: true, filename: "main.bconf" });
+
+        assert.throws(
+            () => lexer.nextToken(),
+            (error) => {
+                assert.ok(error instanceof LexError);
+                assert.equal(error.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
+                assert.deepEqual(error.loc, { offset: 0, row: 1, col: 1 });
+                assert.equal(error.literal, "\x00");
+                assert.equal(error.filename, "main.bconf");
+                return true;
+            },
+        );
+    });
+
+    test("collects diagnostics without throwing", () => {
+        const lexer = new Lexer("ident \x01", { filename: "main.bconf" });
+
+        lexer.tokenize();
+
+        assert.equal(lexer.diagnostics.length, 1);
+        assert.equal(lexer.diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
+        assert.equal(lexer.diagnostics[0]?.filename, "main.bconf");
+        assert.deepEqual(lexer.diagnostics[0]?.loc, { offset: 6, row: 1, col: 7 });
+    });
+
+    test("distinguishes string and comment contexts", () => {
+        const stringLexer = new Lexer('"a\x01b"');
+        const commentLexer = new Lexer("// a\x7Fb");
+
+        stringLexer.tokenize();
+        commentLexer.tokenize();
+
+        assert.equal(
+            stringLexer.diagnostics[0]?.code,
+            ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_STRING,
+        );
+        assert.equal(
+            commentLexer.diagnostics[0]?.code,
+            ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT,
+        );
+    });
+
+    test("uses specific codes for invalid sigils", () => {
+        const variableLexer = new Lexer("$");
+        const directiveLexer = new Lexer("@");
+
+        variableLexer.tokenize();
+        directiveLexer.tokenize();
+
+        assert.equal(variableLexer.diagnostics[0]?.code, ErrorCode.LEX_INVALID_VARIABLE_TOKEN);
+        assert.equal(directiveLexer.diagnostics[0]?.code, ErrorCode.LEX_INVALID_DIRECTIVE_TOKEN);
     });
 });

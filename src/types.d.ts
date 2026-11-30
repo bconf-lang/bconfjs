@@ -1,3 +1,5 @@
+import type { ErrorCode, EvaluationError } from "./errors.js";
+
 export type TokenType =
     | "Illegal"
     | "EOF"
@@ -42,10 +44,65 @@ export type Token = {
     loc: SourceLocation;
 };
 
+export type ErrorParams = {
+    found?: Token | undefined;
+    expected?: string | undefined;
+    expectedTypes?: string[] | undefined;
+    literal?: string | undefined;
+    immediate?: boolean | undefined;
+    context?: string | undefined;
+    detail?: string | undefined;
+    hint?: string | undefined;
+    message?: string | undefined;
+    type?: string | undefined;
+    actual?: string | number | undefined;
+    index?: number | undefined;
+    length?: number | undefined;
+    name?: string | undefined;
+    path?: string | undefined;
+    fn?: string | undefined;
+    position?: number | undefined;
+    value?: string | undefined;
+    target?: string | undefined;
+    from?: string | undefined;
+    specifier?: string | undefined;
+    chain?: string | undefined;
+};
+
 export type SourceLocation = {
+    /** 0-based UTF-16 code unit offset into the source. */
     offset: number;
+    /** 1-based line number. */
     row: number;
+    /** 1-based column number, counted in code points. */
     col: number;
+};
+
+export type RelatedInformation = {
+    reason: string;
+    loc?: SourceLocation | undefined;
+    filename?: string | undefined;
+};
+
+export type Diagnostic = {
+    severity: "error" | "warning";
+    code: ErrorCodeValue;
+    /** Location-free description of the problem. */
+    reason: string;
+    loc?: SourceLocation | undefined;
+    filename?: string | undefined;
+    /** Optional number of source characters to underline. */
+    length?: number | undefined;
+    hint?: string | undefined;
+    related?: RelatedInformation[] | undefined;
+};
+
+export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+export type ParseResult = {
+    document: DocumentNode;
+    diagnostics: Diagnostic[];
+    diagsTruncated: boolean;
 };
 
 export type LexerOpts = {
@@ -56,6 +113,9 @@ export type LexerOpts = {
      * @default false
      */
     throwOnIllegal?: boolean;
+
+    /** Optional filename attached to diagnostics produced by the lexer. */
+    filename?: string | undefined;
 };
 
 export type ParserOpts = {
@@ -66,6 +126,17 @@ export type ParserOpts = {
      * @default false
      */
     recover?: boolean;
+
+    /** Optional filename attached to diagnostics produced by the parser. */
+    filename?: string | undefined;
+
+    /**
+     * Maximum number of recovery diagnostics to record. Parsing continues after the limit, but
+     * further diagnostics are suppressed.
+     *
+     * @default 100
+     */
+    maxDiagnostics?: number | undefined;
 };
 
 export type DocumentNode = {
@@ -341,6 +412,12 @@ export type EvaluationContext = {
     state: EvaluationState;
     filename: string | undefined;
     fail(message: string): never;
+    fail(error: EvaluationError): never;
+    fail(
+        code: ErrorCodeValue,
+        params?: ErrorParams,
+        opts?: { hint?: string; related?: RelatedInformation[]; cause?: unknown },
+    ): never;
     evaluate(node: Expression): Promise<EvaluatedValue>;
     resolve(node: Expression): Promise<EvaluatedValue>;
     resolveKeyPath(path: KeyPathNode | string): Promise<EvaluatedValue>;
@@ -349,7 +426,7 @@ export type EvaluationContext = {
     evaluateFile(specifier: string): Promise<FileEvaluation>;
     runVariableDeclarations(block: BlockLiteralNode): Promise<void>;
     getVariable(name: string): ExportedVariable | undefined;
-    exportVariable(name: string): void;
+    exportVariable(name: string, loc?: SourceLocation): void;
     getExportedVariables(): ReadonlyMap<string, ExportedVariable>;
 };
 

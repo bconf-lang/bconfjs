@@ -1,5 +1,7 @@
 /**
  * @import {
+ *   Diagnostic,
+ *   ErrorCodeValue,
  *   LexerOpts,
  *   SourceLocation,
  *   Token,
@@ -7,6 +9,7 @@
  * } from "./types.js"
  */
 
+import { ErrorCode, LexError } from "./errors.js";
 import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
 
 const EOF = -1;
@@ -97,6 +100,7 @@ const Keyword = Object.freeze({
 /** @type {LexerOpts} */
 const defaultLexerOpts = {
     throwOnIllegal: false,
+    filename: undefined,
 };
 
 /** @implements {Lexer} */
@@ -105,8 +109,9 @@ export class Lexer {
     /** @type {LexerOpts} */ #opts;
     /** @type {number} */ #offset = 0;
     /** @type {number} */ #row = 1;
-    /** @type {number} */ #col = 0;
+    /** @type {number} */ #col = 1;
     /** @type {ContextStack} */ #contextStack = new ContextStack();
+    /** @type {Diagnostic[]} */ #diagnostics = [];
 
     /**
      * @param {string} input
@@ -114,7 +119,12 @@ export class Lexer {
      */
     constructor(input, opts) {
         this.#input = input;
-        this.#opts = structuredClone(opts) ?? defaultLexerOpts;
+        this.#opts = { ...defaultLexerOpts, ...structuredClone(opts) };
+    }
+
+    /** @returns {Diagnostic[]} */
+    get diagnostics() {
+        return this.#diagnostics;
     }
 
     /**
@@ -148,7 +158,7 @@ export class Lexer {
 
         if (codepoint === Char.LF) {
             this.#row++;
-            this.#col = 0;
+            this.#col = 1;
         } else {
             this.#col++;
         }
@@ -159,14 +169,22 @@ export class Lexer {
     /**
      * @param {string} literal
      * @param {SourceLocation} loc
+     * @param {ErrorCodeValue} [code]
      * @returns {Token}
-     * @throws {Error}
+     * @throws {LexError}
      */
-    #createIllegalToken(literal, loc) {
+    #createIllegalToken(literal, loc, code = ErrorCode.LEX_UNEXPECTED_CHARACTER) {
+        const error = new LexError(
+            code,
+            { literal },
+            { loc, filename: this.#opts.filename, length: literal.length },
+        );
+
         if (this.#opts.throwOnIllegal) {
-            throw new Error("Illegal token");
+            throw error;
         }
 
+        this.#diagnostics.push(error.toDiagnostic());
         return this.#createToken(TokenTypes.Illegal, literal, loc);
     }
 
@@ -285,7 +303,11 @@ export class Lexer {
 
                 this.#advance();
                 const lit = this.#input.slice(loc.offset, this.#offset);
-                return this.#createIllegalToken(lit, loc);
+                return this.#createIllegalToken(
+                    lit,
+                    loc,
+                    ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_STRING,
+                );
             }
 
             this.#advance();
@@ -336,7 +358,11 @@ export class Lexer {
 
                 this.#advance();
                 const lit = this.#input.slice(loc.offset, this.#offset);
-                return this.#createIllegalToken(lit, loc);
+                return this.#createIllegalToken(
+                    lit,
+                    loc,
+                    ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT,
+                );
             }
 
             this.#advance();
@@ -503,40 +529,30 @@ export class Lexer {
                     this.#advance();
                     if (isIdentifierChar(this.#peek())) {
                         const ident = this.#readIdentifier();
-                        const lit = `$$${ident}`;
-                        if (ident !== "") {
-                            return this.#createToken(TokenTypes.ConstantVar, lit, loc);
-                        }
-
-                        return this.#createIllegalToken(lit, loc);
+                        return this.#createToken(TokenTypes.ConstantVar, `$$${ident}`, loc);
                     }
 
-                    return this.#createIllegalToken("$$", loc);
+                    return this.#createIllegalToken(
+                        "$$",
+                        loc,
+                        ErrorCode.LEX_INVALID_VARIABLE_TOKEN,
+                    );
                 }
 
                 if (isIdentifierChar(this.#peek())) {
                     const ident = this.#readIdentifier();
-                    const lit = `$${ident}`;
-                    if (ident !== "") {
-                        return this.#createToken(TokenTypes.MutableVar, lit, loc);
-                    }
-
-                    return this.#createIllegalToken(lit, loc);
+                    return this.#createToken(TokenTypes.MutableVar, `$${ident}`, loc);
                 }
 
-                return this.#createIllegalToken("$", loc);
+                return this.#createIllegalToken("$", loc, ErrorCode.LEX_INVALID_VARIABLE_TOKEN);
 
             case Char.At:
                 if (isIdentifierChar(this.#peek())) {
                     const ident = this.#readIdentifier();
-                    const lit = `@${ident}`;
-                    if (ident !== "") {
-                        return this.#createToken(TokenTypes.Directive, lit, loc);
-                    }
-
-                    return this.#createIllegalToken(lit, loc);
+                    return this.#createToken(TokenTypes.Directive, `@${ident}`, loc);
                 }
-                return this.#createIllegalToken("@", loc);
+
+                return this.#createIllegalToken("@", loc, ErrorCode.LEX_INVALID_DIRECTIVE_TOKEN);
 
             case Char.Dot:
                 if (this.#peek() === Char.Dot && this.#peek(1) === Char.Dot) {
@@ -564,11 +580,12 @@ export class Lexer {
 
     clear() {
         this.#input = "";
-        this.#opts = {};
+        this.#opts = { ...defaultLexerOpts };
         this.#offset = 0;
         this.#row = 1;
-        this.#col = 0;
+        this.#col = 1;
         this.#contextStack.clear();
+        this.#diagnostics.length = 0;
     }
 
     /**
@@ -578,12 +595,13 @@ export class Lexer {
     reset(input, opts) {
         this.#input = input;
         if (opts !== undefined) {
-            this.#opts = structuredClone(opts) ?? defaultLexerOpts;
+            this.#opts = { ...defaultLexerOpts, ...structuredClone(opts) };
         }
         this.#offset = 0;
         this.#row = 1;
-        this.#col = 0;
+        this.#col = 1;
         this.#contextStack.clear();
+        this.#diagnostics.length = 0;
     }
 
     /** @returns {Token[]} */

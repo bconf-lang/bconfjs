@@ -19,7 +19,7 @@ import {
 import type { EvaluatedValue, EvaluatorOpts, KeyValueNode, SourceLocation } from "./types.js";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    return evaluate(parse(source), opts);
+    return evaluate(parse(source).document, opts);
 }
 
 /**
@@ -320,7 +320,7 @@ describe("Variables", () => {
                     block { $inner = 1; value = $inner }
                     leak = $inner
                 `,
-            /Undefined variable \$inner/,
+            /Undefined variable/,
         );
     });
 
@@ -614,7 +614,7 @@ describe("Modifiers", () => {
                 { a: [1, 2], b: { fromModifier: 6 } },
             );
 
-            await rejectSource("value = invalid()", /Modifier returned an invalid value/, {
+            await rejectSource("value = invalid()", /returned an invalid value/, {
                 modifiers: {
                     invalid: (_args, ctx) =>
                         createIdentifierNode("invalid", ctx.loc) as unknown as EvaluatedValue,
@@ -623,7 +623,7 @@ describe("Modifiers", () => {
         });
 
         test("throws for unknown modifiers", async () => {
-            await assert.rejects(evalSource("value = nope()"), /Unknown modifier nope/);
+            await assert.rejects(evalSource("value = nope()"), /Unknown modifier/);
         });
     });
 });
@@ -751,7 +751,7 @@ describe("Directives", () => {
         });
 
         test("throws for unknown directives", async () => {
-            await assert.rejects(evalSource("@nope"), /Unknown directive @nope/);
+            await assert.rejects(evalSource("@nope"), /Unknown directive/);
         });
 
         test("treats directive results according to their context", async () => {
@@ -844,7 +844,7 @@ describe("Directives", () => {
                 { value: null },
             );
 
-            await rejectSource("@array", /statement directive must return a statement/, {
+            await rejectSource("@array", /must return a statement/, {
                 directives: {
                     array: (_args, ctx) =>
                         createArrayLiteralNode(
@@ -853,7 +853,7 @@ describe("Directives", () => {
                         ),
                 },
             });
-            await rejectSource("@null", /statement directive must return a statement/, {
+            await rejectSource("@null", /must return a statement/, {
                 directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc) },
             });
             await rejectSource("value = @keyValue", /invalid value node/, {
@@ -958,7 +958,7 @@ describe("Directives", () => {
                         }
                         leak = $fromDirective
                     `,
-                /Undefined variable \$fromDirective/,
+                /Undefined variable/,
                 {
                     directives: {
                         variable: (_args, ctx) =>
@@ -1174,7 +1174,7 @@ describe("Spreads", () => {
                             leaked = $secret
                         }
                     `),
-                /Undefined variable \$secret/,
+                /Undefined variable/,
             );
         });
     });
@@ -1217,7 +1217,7 @@ describe("Spreads", () => {
                         $arr = [1]
                         block { ...$arr }
                     `,
-                /Block spread source must be a block/,
+                /Spread source must be a block/,
             );
 
             await rejectSource(
@@ -1225,7 +1225,7 @@ describe("Spreads", () => {
                         $cfg = { a = 1 }
                         arr = [...$cfg]
                     `,
-                /Array spread source must be an array/,
+                /Spread source must be an array/,
             );
 
             await rejectSource(
@@ -1233,7 +1233,7 @@ describe("Spreads", () => {
                         $label = "x"
                         arr = [...$label]
                     `,
-                /Array spread source must be an array/,
+                /Spread source must be an array/,
             );
 
             await rejectSource(
@@ -1241,7 +1241,7 @@ describe("Spreads", () => {
                         $label = "x"
                         block { ...$label }
                     `,
-                /Block spread source must be a block/,
+                /Spread source must be a block/,
             );
 
             await rejectSource(
@@ -1249,7 +1249,7 @@ describe("Spreads", () => {
                         $cfg = {}
                         value = all(...$cfg)
                     `,
-                /Spread argument must be an array/,
+                /Spread source must be an array/,
             );
         });
     });
@@ -1287,8 +1287,8 @@ describe("Comments", () => {
 describe("Error handling", () => {
     test("rejects bad syntax nodes", async () => {
         await assert.rejects(
-            evaluate(parse("value = ", { recover: true })),
-            /Cannot evaluate invalid syntax/,
+            evaluate(parse("value = ", { recover: true }).document),
+            /Cannot evaluate.*invalid syntax/,
         );
     });
 });

@@ -7,7 +7,7 @@
  * } from "./types.js"
  */
 
-import { EvaluationError } from "./errors.js";
+import { ErrorCode, EvaluationError } from "./errors.js";
 
 export const VALID_INT_REGEX = /[+-]?(?:0|[1-9]\d*(?:_\d+)*)/;
 export const VALID_NUMBER_REGEX = new RegExp(
@@ -46,7 +46,11 @@ export function stringValue(value) {
                 result += chunk.value;
                 break;
             default:
-                throw new EvaluationError("Unresolved string chunk", chunk.loc);
+                throw new EvaluationError(
+                    ErrorCode.EVAL_UNSUPPORTED_STRING_CHUNK,
+                    { type: chunk.type },
+                    { loc: chunk.loc },
+                );
         }
     }
 
@@ -66,7 +70,11 @@ export function keyComponentName(component) {
         return stringValue(component);
     }
 
-    throw new EvaluationError("Invalid key component", component.loc);
+    throw new EvaluationError(
+        ErrorCode.EVAL_INVALID_KEY_COMPONENT,
+        { type: component.type },
+        { loc: component.loc },
+    );
 }
 
 /**

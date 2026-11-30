@@ -1,12 +1,47 @@
 {
     "name": "bconfjs",
     "version": "0.0.1",
-    "description": "",
-    "keywords": [],
-    "license": "ISC",
-    "author": "",
+    "description": "bconf configuration language implementation for JavaScript",
+    "keywords": [
+        "bconf",
+        "config",
+        "configuration",
+        "parser"
+    ],
+    "homepage": "https://github.com/bconf-lang/bconfjs#readme",
+    "bugs": {
+        "url": "https://github.com/bconf-lang/bconfjs/issues"
+    },
+    "license": "MIT",
+    "author": "Brody Neumann",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bconf-lang/bconfjs.git"
+    },
+    "files": [
+        "src",
+        "!src/**/*.test.*"
+    ],
     "type": "module",
-    "main": "src/index.js",
+    "sideEffects": false,
+    "main": "./src/index.js",
+    "types": "./src/types/index.d.ts",
+    "imports": {
+        "#default-loader": {
+            "browser": "./src/loaders/default.browser.js",
+            "default": "./src/loaders/default.node.js"
+        }
+    },
+    "exports": {
+        ".": {
+            "types": "./src/types/index.d.ts",
+            "default": "./src/index.js"
+        },
+        "./internal": {
+            "types": "./src/types/internal.d.ts",
+            "default": "./src/internal.js"
+        }
+    },
     "scripts": {
         "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json",
         "test": "node --test \"src/**/*.test.{js,ts}\"",
@@ -26,6 +61,9 @@
             "version": "12.23.0",
             "onFail": "download"
         }
+    },
+    "engines": {
+        "node": ">=22.18"
     },
     "packageManager": "pnpm@12.23.0"
 }

@@ -5,12 +5,9 @@
  *   BadStatement,
  *   BlockLiteralNode,
  *   CommentNode,
- *   Diagnostic,
  *   DirectiveNode,
  *   DocumentNode,
  *   EmbeddedValueChunk,
- *   ErrorCodeValue,
- *   ErrorParams,
  *   Expression,
  *   IdentifierNode,
  *   IndexComponent,
@@ -20,20 +17,27 @@
  *   KeyValueNode,
  *   ModifierNode,
  *   Node,
- *   ParseResult,
- *   ParserOpts,
- *   RelatedInformation,
  *   ResolverBranchNode,
  *   ResolverNode,
- *   SourceLocation,
  *   SpreadNode,
  *   Statement,
  *   StringChunk,
  *   StringLiteralNode,
- *   Token,
- *   TokenType,
  *   VariablePathNode
- * } from "./types.js"
+ * } from "./types/ast.js"
+ * @import {
+ *   Diagnostic,
+ *   ErrorParams,
+ *   ParseResult,
+ *   RelatedInformation,
+ *   SourceLocation
+ * } from "./types/diagnostics.js"
+ * @import {ErrorCodeValue} from "./types/errors.js"
+ * @import {ParserOpts} from "./types/options.js"
+ * @import {
+ *   Token,
+ *   TokenType
+ * } from "./types/tokens.js"
  */
 
 import { ErrorCode, ParseError } from "./errors.js";
@@ -143,7 +147,7 @@ export class Parser {
 
     /** @returns {Diagnostic[]} */
     get diagnostics() {
-        return this.#diagnostics;
+        return [...this.#diagnostics];
     }
 
     /** @returns {boolean} */
@@ -1721,10 +1725,20 @@ export class Parser {
  * @returns {ParseResult}
  */
 export function parse(input, opts) {
-    const tokens = new Lexer(input, opts).tokenize();
+    const lexer = new Lexer(input, { ...opts, throwOnIllegal: opts?.recover !== true });
+    const tokens = lexer.tokenize();
     const parser = new Parser(tokens, opts);
     const document = parser.parseDocument();
-    const diagnostics = [...parser.diagnostics];
+
+    // Illegal characters are reported by the lexer with a specific code. The parser also reports
+    // them as generic unexpected characters, so drop those duplicates.
+    const lexicalOffsets = new Set(lexer.diagnostics.map((diagnostic) => diagnostic.loc?.offset));
+    const parserDiagnostics = parser.diagnostics.filter(
+        (diagnostic) =>
+            diagnostic.code !== ErrorCode.PARSE_UNEXPECTED_CHARACTER ||
+            !lexicalOffsets.has(diagnostic.loc?.offset),
+    );
+    const diagnostics = [...lexer.diagnostics, ...parserDiagnostics];
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
 
     return { document, diagnostics, diagsTruncated: parser.diagsTruncated };

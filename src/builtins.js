@@ -1,19 +1,21 @@
 /**
  * @import {
  *   BlockLiteralNode,
+ *   Expression,
+ *   FloatLiteralNode,
+ *   IdentifierNode,
+ *   IntLiteralNode,
+ *   StringLiteralNode
+ * } from "./types/ast.js"
+ * @import {
  *   DirectiveFn,
  *   DirectiveResult,
  *   EvaluatedValue,
  *   EvaluationContext,
  *   ExportedVariable,
- *   Expression,
- *   FloatLiteralNode,
- *   IdentifierNode,
- *   IntLiteralNode,
  *   MaybePromise,
- *   ModifierFn,
- *   StringLiteralNode
- * } from "./types.js"
+ *   ModifierFn
+ * } from "./types/evaluation.js"
  */
 
 import {

@@ -3,7 +3,8 @@ import { describe, test } from "node:test";
 import { ErrorCode } from "./errors.js";
 import { parse } from "./parser.js";
 import { EvaluationError, evaluate } from "./evaluator.js";
-import type { EvaluatorOpts, FileLoader } from "./types.js";
+import type { EvaluatorOpts } from "./types/options.js";
+import type { FileLoader } from "./types/evaluation.js";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     return evaluate(parse(source).document, opts);
@@ -811,8 +812,18 @@ describe("Built-in directives", () => {
     });
 
     describe("File loading", () => {
-        test("throws when no file loader is configured", async () => {
-            await assert.rejects(evalSource('@extends "./base.bconf"'), /No file loader/);
+        test("throws when file access is disabled", async () => {
+            await assert.rejects(
+                evalSource('@extends "./base.bconf"', { loadFile: null }),
+                /No file loader/,
+            );
+        });
+
+        test("uses the default loader when no loader is provided", async () => {
+            await assert.rejects(
+                evalSource('@extends "./base.bconf"', { filename: "/does-not-exist/main.bconf" }),
+                /Failed to load/,
+            );
         });
 
         test("detects a file that imports the root document", async () => {

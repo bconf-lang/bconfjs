@@ -30,7 +30,9 @@ import {
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
 } from "./nodes.js";
-import type { CommentNode, SourceLocation, Statement, Token, TokenType } from "./types.js";
+import type { CommentNode, Statement } from "./types/ast.js";
+import type { SourceLocation } from "./types/diagnostics.js";
+import type { Token, TokenType } from "./types/tokens.js";
 
 type Commented = {
     leadingComments?: CommentNode[];
@@ -5127,7 +5129,7 @@ describe("Parser diagnostics", () => {
         const result = parseSource("// first\x7Fsecond\nkey = 1\n", { recover: true });
 
         assert.equal(result.diagnostics.length, 1);
-        assert.equal(result.diagnostics[0]?.code, ErrorCode.PARSE_UNEXPECTED_CHARACTER);
+        assert.equal(result.diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT);
     });
 
     test("caps diagnostics and marks the result truncated", () => {
@@ -5142,7 +5144,7 @@ describe("Parser diagnostics", () => {
         const result = parseSource('value = "a\x01b"', { recover: true });
 
         assert.equal(result.diagnostics.length, 1);
-        assert.equal(result.diagnostics[0]?.code, ErrorCode.PARSE_UNEXPECTED_CHARACTER);
+        assert.equal(result.diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_STRING);
         assert.match(result.diagnostics[0]?.reason ?? "", /in a string/);
     });
 

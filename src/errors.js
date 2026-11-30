@@ -2,11 +2,11 @@
  * @import {
  *   Diagnostic,
  *   ErrorParams,
- *   EvaluatedValue,
  *   RelatedInformation,
- *   SourceLocation,
- *   Token
- * } from "./types.js"
+ *   SourceLocation
+ * } from "./types/diagnostics.js"
+ * @import {EvaluatedValue} from "./types/evaluation.js"
+ * @import {Token} from "./types/tokens.js"
  */
 
 /**

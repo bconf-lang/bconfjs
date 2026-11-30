@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ErrorCode, LexError } from "./errors.js";
 import { Lexer, TokenTypes, tokenize } from "./lexer.js";
-import type { LexerOpts, Token, TokenType } from "./types.js";
+import type { LexerOpts } from "./types/options.js";
+import type { Token, TokenType } from "./types/tokens.js";
 
 type ExpectedToken = {
     type: TokenType;

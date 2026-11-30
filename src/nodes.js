@@ -22,7 +22,6 @@
  *   NullLiteralNode,
  *   ResolverBranchNode,
  *   ResolverNode,
- *   SourceLocation,
  *   SpreadNode,
  *   Statement,
  *   StringChunk,
@@ -30,7 +29,8 @@
  *   TextChunk,
  *   VariableKeyComponent,
  *   VariablePathNode
- * } from "./types.js"
+ * } from "./types/ast.js"
+ * @import {SourceLocation} from "./types/diagnostics.js"
  */
 
 /**

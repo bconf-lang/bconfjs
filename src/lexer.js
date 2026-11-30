@@ -1,12 +1,14 @@
 /**
  * @import {
  *   Diagnostic,
- *   ErrorCodeValue,
- *   LexerOpts,
- *   SourceLocation,
+ *   SourceLocation
+ * } from "./types/diagnostics.js"
+ * @import {ErrorCodeValue} from "./types/errors.js"
+ * @import {LexerOpts} from "./types/options.js"
+ * @import {
  *   Token,
  *   TokenType
- * } from "./types.js"
+ * } from "./types/tokens.js"
  */
 
 import { ErrorCode, LexError } from "./errors.js";
@@ -103,7 +105,6 @@ const defaultLexerOpts = {
     filename: undefined,
 };
 
-/** @implements {Lexer} */
 export class Lexer {
     /** @type {string} */ #input;
     /** @type {LexerOpts} */ #opts;
@@ -124,7 +125,7 @@ export class Lexer {
 
     /** @returns {Diagnostic[]} */
     get diagnostics() {
-        return this.#diagnostics;
+        return [...this.#diagnostics];
     }
 
     /**
@@ -576,16 +577,6 @@ export class Lexer {
             default:
                 return this.#readToken();
         }
-    }
-
-    clear() {
-        this.#input = "";
-        this.#opts = { ...defaultLexerOpts };
-        this.#offset = 0;
-        this.#row = 1;
-        this.#col = 1;
-        this.#contextStack.clear();
-        this.#diagnostics.length = 0;
     }
 
     /**

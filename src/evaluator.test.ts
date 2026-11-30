@@ -16,7 +16,10 @@ import {
     createTextChunk,
     createVariableKeyComponent,
 } from "./nodes.js";
-import type { EvaluatedValue, EvaluatorOpts, KeyValueNode, SourceLocation } from "./types.js";
+import type { EvaluatedValue } from "./types/evaluation.js";
+import type { EvaluatorOpts } from "./types/options.js";
+import type { KeyValueNode } from "./types/ast.js";
+import type { SourceLocation } from "./types/diagnostics.js";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     return evaluate(parse(source).document, opts);

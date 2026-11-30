@@ -1,10 +1,10 @@
 /**
  * @import {
- *   EvaluatedValue,
  *   KeyComponent,
  *   KeyValueNode,
  *   StringLiteralNode
- * } from "./types.js"
+ * } from "./types/ast.js"
+ * @import {EvaluatedValue} from "./types/evaluation.js"
  */
 
 import { ErrorCode, EvaluationError } from "./errors.js";

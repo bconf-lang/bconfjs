@@ -4,34 +4,38 @@
  *   ArrayLiteralNode,
  *   AssignmentOperator,
  *   BlockLiteralNode,
- *   DirectiveFn,
  *   DirectiveNode,
- *   DirectiveResult,
  *   DocumentNode,
- *   ErrorCodeValue,
- *   ErrorParams,
- *   EvaluatedValue,
- *   EvaluationContext,
- *   EvaluatorOpts,
- *   ExportedVariable,
  *   Expression,
- *   FileEvaluation,
- *   FileLoader,
  *   KeyComponent,
  *   KeyPathNode,
  *   KeyValueNode,
- *   LoadedFile,
- *   ModifierFn,
  *   ModifierNode,
- *   RelatedInformation,
- *   ResolvedValue,
  *   ResolverNode,
- *   SourceLocation,
  *   SpreadNode,
  *   Statement,
  *   StringLiteralNode,
  *   VariablePathNode
- * } from "./types.js"
+ * } from "./types/ast.js"
+ * @import {
+ *   ErrorParams,
+ *   RelatedInformation,
+ *   SourceLocation
+ * } from "./types/diagnostics.js"
+ * @import {ErrorCodeValue} from "./types/errors.js"
+ * @import {
+ *   DirectiveFn,
+ *   DirectiveResult,
+ *   EvaluatedValue,
+ *   EvaluationContext,
+ *   ExportedVariable,
+ *   FileEvaluation,
+ *   FileLoader,
+ *   LoadedFile,
+ *   ModifierFn,
+ *   ResolvedValue
+ * } from "./types/evaluation.js"
+ * @import {EvaluatorOpts} from "./types/options.js"
  */
 
 import { parse } from "./parser.js";
@@ -46,6 +50,7 @@ import {
     createTextChunk,
 } from "./nodes.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
+import { defaultFileLoader } from "#default-loader";
 import { BconfError, ErrorCode, EvaluationError, describeValue, isErrorCode } from "./errors.js";
 import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
 
@@ -91,6 +96,11 @@ class Scope {
     set(name, value, isConstant) {
         this.variables.set(name, { value, isConstant });
     }
+}
+
+/** @returns {BlockLiteralNode} */
+function createRootBlock() {
+    return createBlockLiteralNode([], { offset: 0, row: 1, col: 1 });
 }
 
 /**
@@ -164,7 +174,7 @@ function isEvaluatedValue(value) {
 class EvaluationRuntime {
     /** @type {Record<string, ModifierFn>} */ #modifiers;
     /** @type {Record<string, DirectiveFn>} */ #directives;
-    /** @type {FileLoader | undefined} */ #loadFile;
+    /** @type {FileLoader | null} */ #loadFile;
     /** @type {Record<string, string | undefined>} */ #env;
     /** @type {Record<string, unknown>} */ #state;
     /** @type {WeakMap<BlockLiteralNode, Scope>} */ #blockScopes = new WeakMap();
@@ -175,7 +185,7 @@ class EvaluationRuntime {
     constructor(opts = {}) {
         this.#modifiers = { ...builtinModifiers, ...opts.modifiers };
         this.#directives = { ...builtinDirectives, ...opts.directives };
-        this.#loadFile = opts.loadFile;
+        this.#loadFile = opts.loadFile === undefined ? defaultFileLoader : opts.loadFile;
         this.#env = opts.env ?? {};
         this.#state = opts.state ?? {};
     }
@@ -229,7 +239,7 @@ class EvaluationRuntime {
      * @returns {Promise<{ file: LoadedFile; document: DocumentNode }>}
      */
     async loadAndParse(specifier, from, loc) {
-        if (this.#loadFile === undefined) {
+        if (this.#loadFile === null) {
             throw new EvaluationError(
                 ErrorCode.EVAL_NO_FILE_LOADER,
                 { specifier },
@@ -288,33 +298,53 @@ class EvaluationRuntime {
 export class Evaluator {
     /** @type {EvaluationRuntime} */ #runtime;
     /** @type {string | undefined} */ #filename;
-    /** @type {BlockLiteralNode} */ #root;
-    /** @type {Scope} */ #scope;
-    /** @type {Map<string, ExportedVariable>} */ exports = new Map();
+    /** @type {BlockLiteralNode} */ #root = createRootBlock();
+    /** @type {Scope} */ #scope = new Scope();
+    /** @type {Map<string, ExportedVariable>} */ #exports = new Map();
 
     /**
      * @param {EvaluatorOpts} [opts]
-     * @param {EvaluationRuntime} [runtime]
+     * @param {EvaluationRuntime} [runtime] Runtime shared with the importing evaluator
      */
-    constructor(opts = {}, runtime) {
-        this.#runtime = runtime ?? new EvaluationRuntime(opts);
+    constructor(opts = {}, runtime = new EvaluationRuntime(opts)) {
+        this.#runtime = runtime;
         this.#filename = opts.filename;
-        this.#root = createBlockLiteralNode([], { offset: 0, row: 1, col: 1 });
-        this.#scope = new Scope();
         this.#runtime.setBlockScope(this.#root, this.#scope);
     }
 
-    /** @returns {Record<string, string | undefined>} */
-    get env() {
-        return this.#runtime.env;
+    /** @returns {ReadonlyMap<string, ExportedVariable>} */
+    get exports() {
+        return this.#exports;
+    }
+
+    /** Discards the root block, scope and exports so the next evaluation starts clean. */
+    #reset() {
+        this.#root = createRootBlock();
+        this.#scope = new Scope();
+        this.#exports = new Map();
+        this.#runtime.setBlockScope(this.#root, this.#scope);
     }
 
     /**
+     * Evaluates a document parsed from source. Each call starts from an empty scope.
+     *
      * @param {DocumentNode} document
      * @returns {Promise<ResolvedValue>}
      */
     async evaluate(document) {
+        this.#reset();
         return toResolvedValue(await this.#evaluateDocument(document));
+    }
+
+    /**
+     * Loads, parses and evaluates a file through the configured file loader.
+     *
+     * @param {string} specifier
+     * @returns {Promise<ResolvedValue>}
+     */
+    async load(specifier) {
+        const { root } = await this.evaluateFile(specifier);
+        return toResolvedValue(root);
     }
 
     /**
@@ -1073,7 +1103,7 @@ export class Evaluator {
      * @returns {void}
      */
     #exportVariable(name, scope, loc) {
-        if (this.exports.has(name)) {
+        if (this.#exports.has(name)) {
             throw new EvaluationError(
                 ErrorCode.EVAL_EXPORT_ALREADY_EXPORTED,
                 { name },
@@ -1090,7 +1120,7 @@ export class Evaluator {
             );
         }
 
-        this.exports.set(name, {
+        this.#exports.set(name, {
             value: this.#cloneValue(entry.value),
             isConstant: entry.isConstant,
         });
@@ -1681,4 +1711,13 @@ function describeKeyPath(path) {
  */
 export async function evaluate(document, opts) {
     return new Evaluator(opts).evaluate(document);
+}
+
+/**
+ * @param {string} specifier
+ * @param {EvaluatorOpts} [opts]
+ * @returns {Promise<ResolvedValue>}
+ */
+export async function load(specifier, opts) {
+    return new Evaluator(opts).load(specifier);
 }

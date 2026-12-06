@@ -11,7 +11,7 @@ import {
 import { describeToken, describeValue, quoteLiteral } from "./utils.js";
 import { ErrorCode, ErrorMessages, type ErrorCodeValue } from "./constants.js";
 import type { Token, TokenType } from "../lexer/index.d.ts";
-import type { Diagnostic } from "./diagnostics.d.ts";
+import type { Diagnostic } from "./types.d.ts";
 
 function loc(
     offset: number,

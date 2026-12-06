@@ -44,7 +44,7 @@ import type {
     ErrorParams,
     RelatedInformation,
     SourceLocation,
-} from "../diagnostics/diagnostics.d.ts";
+} from "../diagnostics/index.d.ts";
 import type { ErrorCodeValue } from "../diagnostics/constants.js";
 import type { EvaluationError } from "../diagnostics/errors.js";
 

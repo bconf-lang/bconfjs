@@ -22,7 +22,7 @@
  *   ErrorParams,
  *   RelatedInformation,
  *   SourceLocation
- * } from "../diagnostics/diagnostics.js"
+ * } from "../diagnostics/index.d.ts"
  * @import {ErrorCodeValue} from "../diagnostics/index.js"
  * @import {
  *   DirectiveFn,

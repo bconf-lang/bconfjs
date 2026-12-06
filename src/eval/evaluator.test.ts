@@ -18,7 +18,7 @@ import {
 } from "../ast/builders.js";
 import type { EvaluatedValue, EvaluatorOpts } from "./index.d.ts";
 import type { KeyValueNode } from "../ast/index.d.ts";
-import type { SourceLocation } from "../diagnostics/diagnostics.js";
+import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     const document = parse(source).document;

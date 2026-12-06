@@ -31,7 +31,7 @@
  *   ParseResult,
  *   RelatedInformation,
  *   SourceLocation
- * } from "../diagnostics/diagnostics.d.ts"
+ * } from "../diagnostics/index.d.ts"
  * @import {
  *   Token,
  *   TokenType

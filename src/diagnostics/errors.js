@@ -1,12 +1,12 @@
 /**
- * @import {Token} from "../types/tokens.js"
+ * @import {Token} from "../lexer/index.d.ts"
  * @import {ErrorCodeValue} from "./constants.js"
  * @import {
  *   Diagnostic,
  *   ErrorParams,
  *   RelatedInformation,
  *   SourceLocation
- * } from "./diagnostics.js"
+ * } from "./types.d.ts"
  */
 import { ErrorMessages } from "./constants.js";
 

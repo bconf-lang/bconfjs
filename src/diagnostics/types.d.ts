@@ -1,6 +1,6 @@
 import type { DocumentNode } from "../ast/index.d.ts";
 import type { ErrorCodeValue } from "./constants.js";
-import type { Token } from "../types/tokens.js";
+import type { Token } from "../lexer/index.d.ts";
 
 export type ErrorParams = {
     found?: Token | undefined;

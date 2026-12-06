@@ -31,7 +31,7 @@ import {
     createVariablePathNode as variable,
 } from "../ast/builders.js";
 import type { CommentNode, Statement } from "../ast/index.d.ts";
-import type { SourceLocation } from "../diagnostics/diagnostics.js";
+import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 type Commented = {
     leadingComments?: CommentNode[];

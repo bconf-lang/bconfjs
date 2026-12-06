@@ -1,4 +1,4 @@
-import type { SourceLocation } from "../diagnostics/diagnostics.js";
+import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 export type TokenType =
     | "Illegal"

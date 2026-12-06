@@ -57,14 +57,21 @@ const config = await bconf.load("config.bconf", {
 });
 ```
 
-### Internal API
+### Subpath API
 
-`bconfjs/internal` exposes the lexer, parser, evaluator, AST node factories, built-in modifiers and
-directives, and the default file loaders. Use it for custom tooling, such as editor integrations
-that need diagnostics and error recovery:
+Each stage of the pipeline is exposed as its own entrypoint:
+
+- `bconfjs/ast`: AST node types and builder functions.
+- `bconfjs/diagnostics`: error classes, error codes, and diagnostic types.
+- `bconfjs/eval`: evaluator, built-in modifiers and directives, and the default file loader.
+- `bconfjs/lexer`: lexer, token types, and the `tokenize` helper.
+- `bconfjs/parser`: parser, parser options, and parse results.
+
+Use these for custom tooling, such as editor integrations that need diagnostics and error
+recovery:
 
 ```js
-import { parse } from "bconfjs/internal";
+import { parse } from "bconfjs/parser";
 
 const { document, diagnostics } = parse(source, { recover: true });
 ```

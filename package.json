@@ -37,10 +37,6 @@
             "types": "./src/index.d.ts",
             "default": "./src/index.js"
         },
-        "./internal": {
-            "types": "./src/types/internal.d.ts",
-            "default": "./src/internal.js"
-        },
         "./ast": {
             "types": "./src/ast/index.d.ts",
             "default": "./src/ast/index.js"

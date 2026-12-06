@@ -5,6 +5,9 @@
  */
 import { Evaluator } from "./evaluator.js";
 
+export { builtinDirectives, builtinModifiers } from "./builtins.js";
+export { defaultFileLoader } from "#default-loader";
+
 /**
  * @param {DocumentNode} document
  * @param {EvaluatorOpts} [opts]

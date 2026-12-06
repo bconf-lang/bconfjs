@@ -4,7 +4,7 @@
  *   KeyValueNode,
  *   StringLiteralNode
  * } from "./ast/index.d.ts"
- * @import {EvaluatedValue} from "./types/evaluation.js"
+ * @import {EvaluatedValue} from "./eval/types.d.ts"
  */
 
 import { ErrorCode, EvaluationError } from "./diagnostics/index.js";

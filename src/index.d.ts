@@ -1,5 +1,6 @@
-import type { DocumentNode } from "../ast/index.d.ts";
-import type { EvaluatorOpts, ResolvedValue } from "../eval/index.js";
+import type { DocumentNode } from "./ast/index.d.ts";
+import type { EvaluatorOpts, ResolvedValue } from "./eval/index.js";
+import type { ParseOptions } from "./types.d.ts";
 
 export {
     BconfError,
@@ -13,7 +14,7 @@ export {
     ErrorParams,
     RelatedInformation,
     SourceLocation,
-} from "../diagnostics/index.js";
+} from "./diagnostics/index.js";
 export type {
     DirectiveFn,
     DirectiveResult,
@@ -23,13 +24,9 @@ export type {
     LoadedFile,
     ModifierFn,
     ResolvedValue,
-} from "../eval/index.js";
-export type { EvaluatorOpts } from "../eval/index.js";
-
-export interface ParseOptions {
-    /** Filename attached to any error location. */
-    filename?: string | undefined;
-}
+} from "./eval/index.js";
+export type { EvaluatorOpts } from "./eval/index.js";
+export type { ParseOptions } from "./types.d.ts";
 
 export interface Bconf {
     /**

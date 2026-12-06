@@ -25,7 +25,7 @@
     "type": "module",
     "sideEffects": false,
     "main": "./src/index.js",
-    "types": "./src/types/index.d.ts",
+    "types": "./src/index.d.ts",
     "imports": {
         "#default-loader": {
             "browser": "./src/eval/loaders/default.browser.js",
@@ -34,7 +34,7 @@
     },
     "exports": {
         ".": {
-            "types": "./src/types/index.d.ts",
+            "types": "./src/index.d.ts",
             "default": "./src/index.js"
         },
         "./internal": {

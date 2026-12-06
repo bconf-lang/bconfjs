@@ -1,4 +1,4 @@
-/** @import {ErrorParams} from "./types.d.ts" */
+/** @import {ErrorCodeMap, ErrorParams} from "./types.d.ts" */
 import { quoteLiteral, describeToken } from "./utils.js";
 
 /**
@@ -10,7 +10,7 @@ import { quoteLiteral, describeToken } from "./utils.js";
  * - `parse.*` — rejected while turning tokens into an AST
  * - `eval.*` — rejected while evaluating an AST
  *
- * @satisfies {Record<string, string>}
+ * @satisfies {ErrorCodeMap}
  */
 export const ErrorCode = Object.freeze({
     // Lexer

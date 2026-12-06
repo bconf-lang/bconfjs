@@ -1,6 +1,6 @@
 import type { DocumentNode } from "./ast/index.d.ts";
-import type { EvaluatorOpts, ResolvedValue } from "./eval/index.js";
-import type { ParseOptions } from "./types.d.ts";
+import type { EvaluatorOpts, ResolvedValue } from "./eval/index.d.ts";
+import type { ParserOpts } from "./parser/index.d.ts";
 
 export {
     BconfError,
@@ -24,16 +24,16 @@ export type {
     LoadedFile,
     ModifierFn,
     ResolvedValue,
-} from "./eval/index.js";
-export type { EvaluatorOpts } from "./eval/index.js";
-export type { ParseOptions } from "./types.d.ts";
+    EvaluatorOpts,
+} from "./eval/index.d.ts";
+export type { ParserOpts } from "./parser/index.d.ts";
 
 export interface Bconf {
     /**
      * Parses source text into a document. Throws a `LexError` or `ParseError` on the first syntax
      * error.
      */
-    parse(source: string, opts?: ParseOptions): DocumentNode;
+    parse(source: string, opts?: ParserOpts): DocumentNode;
 
     /**
      * Evaluates a parsed document. `@import` uses `opts.loadFile`, or the default loader for the

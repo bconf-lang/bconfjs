@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import bconf, {
-    ErrorCode as RootErrorCode,
-    ParseError,
-    type EvaluatorOpts,
-    type ParseOptions,
-    type ResolvedValue,
-} from "bconfjs";
+import bconf, { ErrorCode as RootErrorCode, ParseError, type ResolvedValue } from "bconfjs";
 import ast, {
     createDocumentNode,
     createIdentifierNode,
@@ -114,10 +108,8 @@ describe("subpath exports", () => {
     });
 
     test("root exports remain available alongside subpaths", async () => {
-        const parseOpts: ParseOptions = { filename: "test.bconf" };
-        const opts: EvaluatorOpts = { filename: "test.bconf" };
-        const document = bconf.parse("a = 1", parseOpts);
-        const value: ResolvedValue = await bconf.evaluate(document, opts);
+        const document = bconf.parse("a = 1", { filename: "test.bconf" });
+        const value: ResolvedValue = await bconf.evaluate(document, { filename: "test.bconf" });
 
         assert.deepEqual(value, { a: 1 });
         assert.equal(RootErrorCode.EVAL_INTERNAL, "eval.internal");

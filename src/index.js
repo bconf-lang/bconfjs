@@ -1,7 +1,10 @@
-/** @import {DocumentNode} from "./ast/index.d.ts" */
+/**
+ * @import {DocumentNode} from "./ast/index.d.ts"
+ * @import {ParserOpts} from "./parser/index.d.ts"
+ */
 
 import { evaluate, load } from "./eval/index.js";
-import { parse as parseSource } from "./parser/index.js";
+import { parse as _parse } from "./parser/index.js";
 
 export {
     BconfError,
@@ -14,11 +17,11 @@ export {
 
 /**
  * @param {string} source
- * @param {{ filename?: string | undefined }} [opts]
+ * @param {ParserOpts} [opts]
  * @returns {DocumentNode}
  */
 function parse(source, opts) {
-    return parseSource(source, { filename: opts?.filename }).document;
+    return _parse(source, { filename: opts?.filename }).document;
 }
 
 export default Object.freeze({ parse, evaluate, load });

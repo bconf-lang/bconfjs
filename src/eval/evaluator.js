@@ -36,7 +36,7 @@
  *   LoadedFile,
  *   ModifierFn,
  *   ResolvedValue
- * } from "./index.d.ts"
+ * } from "./types.d.ts"
  */
 
 import { parse } from "../parser/parser.js";

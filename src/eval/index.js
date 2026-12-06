@@ -1,7 +1,7 @@
 /**
  * @import {DocumentNode} from "../ast/index.d.ts"
- * @import {ResolvedValue} from "../types/evaluation.js"
- * @import {EvaluatorOpts} from "./index.d.ts"
+ * @import {ResolvedValue} from "./types.d.ts"
+ * @import {EvaluatorOpts} from "./types.d.ts"
  */
 import { Evaluator } from "./evaluator.js";
 

@@ -19,7 +19,7 @@
  *   ExportedVariable,
  *   MaybePromise,
  *   ModifierFn
- * } from "./index.d.ts"
+ * } from "./types.d.ts"
  */
 
 import {

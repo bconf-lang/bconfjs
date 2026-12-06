@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import { ErrorCode } from "../diagnostics/index.js";
 import { parse } from "../parser/parser.js";
 import { EvaluationError, Evaluator } from "./evaluator.js";
-import type { FileLoader, EvaluatorOpts } from "./index.d.ts";
+import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     const document = parse(source).document;

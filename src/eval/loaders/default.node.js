@@ -1,4 +1,4 @@
-/** @import {LoadedFile} from "../index.d.ts" */
+/** @import {LoadedFile} from "../types.d.ts" */
 
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";

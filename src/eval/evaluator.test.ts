@@ -16,7 +16,7 @@ import {
     createTextChunk,
     createVariableKeyComponent,
 } from "../ast/builders.js";
-import type { EvaluatedValue, EvaluatorOpts } from "./index.d.ts";
+import type { EvaluatedValue, EvaluatorOpts } from "./types.d.ts";
 import type { KeyValueNode } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/index.d.ts";
 

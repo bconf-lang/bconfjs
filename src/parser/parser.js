@@ -32,11 +32,11 @@
  *   RelatedInformation,
  *   SourceLocation
  * } from "../diagnostics/diagnostics.d.ts"
- * @import {ParserOpts} from "../types/options.js"
  * @import {
  *   Token,
  *   TokenType
- * } from "../types/tokens.js"
+ * } from "../lexer/index.d.ts"
+ * @import {ParserOpts} from "../types/options.js"
  */
 
 import { ErrorCode, ParseError } from "../diagnostics/index.js";

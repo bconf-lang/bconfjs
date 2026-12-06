@@ -49,6 +49,10 @@
             "types": "./src/diagnostics/index.d.ts",
             "default": "./src/diagnostics/index.js"
         },
+        "./lexer": {
+            "types": "./src/lexer/index.d.ts",
+            "default": "./src/lexer/index.js"
+        },
         "./eval": {
             "types": "./src/eval/index.d.ts",
             "default": "./src/eval/index.js"

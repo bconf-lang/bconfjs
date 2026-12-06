@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ErrorCode, ParseError } from "../diagnostics/index.js";
 import { Parser, parse as parseSource } from "./parser.js";
-import { TokenTypes, tokenize } from "../lexer/lexer.js";
+import { type TokenType, type Token, Lexer, TokenTypes } from "../lexer/index.js";
 import {
     createArrayLiteralNode as array,
     createBadExpression,
@@ -32,7 +32,6 @@ import {
 } from "../ast/builders.js";
 import type { CommentNode, Statement } from "../ast/nodes.d.ts";
 import type { SourceLocation } from "../diagnostics/diagnostics.js";
-import type { Token, TokenType } from "../types/tokens.js";
 
 type Commented = {
     leadingComments?: CommentNode[];
@@ -198,14 +197,14 @@ describe("Token streams", () => {
     test("can parse a pre-tokenized document", () => {
         const source = 'a = 1\nb = "two"\n';
 
-        assert.deepEqual(new Parser(tokenize(source)).parseDocument(), parse(source));
+        assert.deepEqual(new Parser(new Lexer(source).tokenize()).parseDocument(), parse(source));
     });
 
     test("can reset the parser with a new token stream", () => {
-        const parser = new Parser(tokenize('first = "one"'));
+        const parser = new Parser(new Lexer('first = "one"').tokenize());
 
         parser.parseDocument();
-        parser.reset(tokenize("second = 2"));
+        parser.reset(new Lexer("second = 2").tokenize());
 
         assert.deepEqual(parser.parseDocument(), parse("second = 2"));
     });
@@ -5134,6 +5133,7 @@ describe("Parser diagnostics", () => {
                 assert.ok(error instanceof ParseError);
                 assert.equal(error.code, ErrorCode.PARSE_EXPECTED_VALUE);
                 assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
+                // oxlint-disable-next-line typescript/no-unsafe-member-access
                 assert.equal(error.found?.type, "EOF");
                 assert.equal(error.filename, undefined);
                 return true;

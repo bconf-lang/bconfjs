@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ErrorCode, LexError } from "../diagnostics/index.js";
-import { Lexer, TokenTypes, tokenize } from "./lexer.js";
-import type { LexerOpts } from "../types/options.js";
-import type { Token, TokenType } from "../types/tokens.js";
+import { Lexer, TokenTypes } from "./lexer.js";
+import type { Token, TokenType, LexerOpts } from "./types.d.ts";
 
 type ExpectedToken = {
     type: TokenType;
@@ -36,7 +35,7 @@ function assertTokens(actual: Token[], expected: ExpectedToken[]): void {
 }
 
 function expectTokens(input: string, expected: ExpectedToken[], opts?: LexerOpts): void {
-    assertTokens(tokenize(input, opts), expected);
+    assertTokens(new Lexer(input, opts).tokenize(), expected);
 }
 
 describe("Basic tokens", () => {
@@ -2178,7 +2177,7 @@ describe("Edge cases", () => {
 
 describe("Lexer options", () => {
     test("throws when throwOnIllegal is true and an illegal token is encountered", () => {
-        assert.throws(() => tokenize("\x00", { throwOnIllegal: true }), /Unexpected character/);
+        assert.throws(() => new Lexer("\x00", { throwOnIllegal: true }), /Unexpected character/);
     });
 
     test("collects illegal tokens by default when throwOnIllegal is false", () => {
@@ -2291,7 +2290,7 @@ describe("Reset", () => {
 
 describe("Lexer diagnostics", () => {
     test("uses 1-based columns", () => {
-        const tokens = tokenize("a = 1");
+        const tokens = new Lexer("a = 1").tokenize();
 
         assert.equal(tokens[0]?.loc.col, 1);
         assert.equal(tokens[1]?.loc.col, 3);

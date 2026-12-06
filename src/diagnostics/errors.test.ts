@@ -10,7 +10,7 @@ import {
 } from "./errors.js";
 import { describeToken, describeValue, quoteLiteral } from "./utils.js";
 import { ErrorCode, ErrorMessages, type ErrorCodeValue } from "./constants.js";
-import type { Token, TokenType } from "../types/tokens.d.ts";
+import type { Token, TokenType } from "../lexer/index.d.ts";
 import type { Diagnostic } from "./diagnostics.d.ts";
 
 function loc(

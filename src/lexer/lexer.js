@@ -4,11 +4,11 @@
  *   ErrorCodeValue,
  *   SourceLocation
  * } from "../diagnostics/index.js"
- * @import {LexerOpts} from "../types/options.js"
  * @import {
+ *   LexerOpts,
  *   Token,
  *   TokenType
- * } from "../types/tokens.js"
+ * } from "./types.d.ts"
  */
 
 import { ErrorCode, LexError } from "../diagnostics/index.js";
@@ -742,14 +742,4 @@ function isAllowedCommentChar(codepoint) {
         (codepoint >= 0xa0 && codepoint <= 0xd7ff) ||
         (codepoint >= 0xe000 && codepoint <= 0x10ffff)
     );
-}
-
-/**
- * @param {string} input
- * @param {LexerOpts} [opts]
- * @returns {Token[]}
- */
-export function tokenize(input, opts) {
-    const lexer = new Lexer(input, opts);
-    return lexer.tokenize();
 }

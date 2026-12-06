@@ -1,6 +1,6 @@
 /**
  * @import {EvaluatedValue} from "../eval/index.d.ts"
- * @import {Token} from "../types/tokens.js"
+ * @import {Token} from "../lexer/index.d.ts"
  * @import {ErrorCodeValue} from "./constants.js"
  */
 import { ERROR_CODE_VALUES } from "./constants.js";

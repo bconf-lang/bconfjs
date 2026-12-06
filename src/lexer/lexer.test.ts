@@ -2177,7 +2177,10 @@ describe("Edge cases", () => {
 
 describe("Lexer options", () => {
     test("throws when throwOnIllegal is true and an illegal token is encountered", () => {
-        assert.throws(() => new Lexer("\x00", { throwOnIllegal: true }), /Unexpected character/);
+        assert.throws(
+            () => new Lexer("\x00", { throwOnIllegal: true }).tokenize(),
+            /Unexpected character/,
+        );
     });
 
     test("collects illegal tokens by default when throwOnIllegal is false", () => {

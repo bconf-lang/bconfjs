@@ -1,4 +1,4 @@
-import type { SourceLocation } from "./diagnostics.js";
+import type { SourceLocation } from "../types/diagnostics.js";
 
 export type DocumentNode = {
     type: "doc";
@@ -29,7 +29,7 @@ export type Expression =
 export type KeyComponent =
     | IdentifierNode
     | VariableKeyComponent
-    | IndexComponent
+    | IndexKeyComponent
     | StringLiteralNode
     | BadExpression;
 
@@ -39,7 +39,7 @@ export type InnerCommentableNode =
     | ModifierNode
     | ResolverNode
     | ResolverBranchNode
-    | IndexComponent
+    | IndexKeyComponent
     | EmbeddedValueChunk;
 
 export type StringChunk = TextChunk | EmbeddedValueChunk | EscapeSequenceChunk | BadExpression;
@@ -218,8 +218,8 @@ export type VariableKeyComponent = {
     loc: SourceLocation;
 };
 
-export type IndexComponent = {
-    type: "index";
+export type IndexKeyComponent = {
+    type: "indexKey";
     index: number;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];

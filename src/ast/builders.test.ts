@@ -13,7 +13,7 @@ import {
     createEscapeSequenceChunk,
     createFloatLiteralNode,
     createIdentifierNode,
-    createIndexComponent,
+    createIndexKeyComponent,
     createIntLiteralNode,
     createKeyPathNode,
     createKeyValueNode,
@@ -26,18 +26,18 @@ import {
     createTextChunk,
     createVariableKeyComponent,
     createVariablePathNode,
-} from "./nodes.js";
+} from "./builders.js";
 import type {
     Expression,
     IdentifierNode,
-    IndexComponent,
+    IndexKeyComponent,
     KeyPathNode,
     ResolverBranchNode,
     SpreadNode,
     Statement,
     StringChunk,
     VariableKeyComponent,
-} from "../types/ast.js";
+} from "./nodes.js";
 import type { SourceLocation } from "../types/diagnostics.js";
 
 const location: SourceLocation = { offset: 10, row: 2, col: 3 };
@@ -56,7 +56,7 @@ const variableKey: VariableKeyComponent = {
     isConstant: true,
     loc: location,
 };
-const indexComponent: IndexComponent = { type: "index", index: 7, loc: location };
+const indexComponent: IndexKeyComponent = { type: "indexKey", index: 7, loc: location };
 const spreadNode: SpreadNode = { type: "spread", source: expressionNode, loc: location };
 const branchNode: ResolverBranchNode = {
     type: "resolverBranch",
@@ -274,7 +274,7 @@ describe("Node builders", () => {
     });
 
     test("createIndexComponent", () => {
-        assert.deepEqual(createIndexComponent(-3, location), {
+        assert.deepEqual(createIndexKeyComponent(-3, location), {
             type: "index",
             index: -3,
             loc: location,

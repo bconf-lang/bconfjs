@@ -1,4 +1,4 @@
-import type { DocumentNode } from "./ast.js";
+import type { DocumentNode } from "../ast/nodes.d.ts";
 import type { EvaluatorOpts } from "./options.js";
 import type { ResolvedValue } from "./evaluation.js";
 
@@ -22,7 +22,6 @@ export type {
     ModifierFn,
     ResolvedValue,
 } from "./evaluation.js";
-export type { DocumentNode } from "./ast.js";
 export type { EvaluatorOpts } from "./options.js";
 
 export interface ParseOptions {

@@ -1,4 +1,4 @@
-/** @import {LoadedFile} from "../types/evaluation.js" */
+/** @import {LoadedFile} from "../../types/evaluation.js" */
 
 /**
  * Fetches files over HTTP. Specifiers resolve against the importing file's URL, or the current page

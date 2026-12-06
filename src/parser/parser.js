@@ -9,7 +9,7 @@
  *   DocumentNode,
  *   Expression,
  *   IdentifierNode,
- *   IndexComponent,
+ *   IndexKeyComponent,
  *   InnerCommentableNode,
  *   KeyComponent,
  *   KeyPathNode,
@@ -23,7 +23,7 @@
  *   StringChunk,
  *   StringLiteralNode,
  *   VariablePathNode
- * } from "../types/ast.js"
+ * } from "../ast/nodes.js"
  * @import {
  *   Diagnostic,
  *   ErrorParams,
@@ -55,7 +55,7 @@ import {
     createEscapeSequenceChunk,
     createFloatLiteralNode,
     createIdentifierNode,
-    createIndexComponent,
+    createIndexKeyComponent,
     createIntLiteralNode,
     createKeyPathNode,
     createKeyValueNode,
@@ -68,7 +68,7 @@ import {
     createTextChunk,
     createVariableKeyComponent,
     createVariablePathNode,
-} from "../ast/nodes.js";
+} from "../ast/builders.js";
 
 /**
  * @typedef {{
@@ -237,7 +237,7 @@ export class Parser {
 
     /**
      * @param {CommentState} state
-     * @param {Node | ResolverBranchNode | IndexComponent | null} previous
+     * @param {Node | ResolverBranchNode | IndexKeyComponent | null} previous
      * @returns {CommentNode}
      */
     #collectComment(state, previous) {
@@ -260,7 +260,7 @@ export class Parser {
 
     /**
      * @param {CommentState} state
-     * @param {Node | ResolverBranchNode | IndexComponent | null} previous
+     * @param {Node | ResolverBranchNode | IndexKeyComponent | null} previous
      * @returns {boolean} Whether at least one newline was consumed.
      */
     #skipTrivia(state, previous) {
@@ -296,7 +296,7 @@ export class Parser {
     }
 
     /**
-     * @param {Node | ResolverBranchNode | IndexComponent} node
+     * @param {Node | ResolverBranchNode | IndexKeyComponent} node
      * @param {CommentState} state
      */
     #attachLeadingComments(node, state) {
@@ -309,7 +309,7 @@ export class Parser {
     }
 
     /**
-     * @param {Node | ResolverBranchNode | IndexComponent} node
+     * @param {Node | ResolverBranchNode | IndexKeyComponent} node
      * @param {CommentNode[]} pending
      */
     #attachTrailingComments(node, pending) {
@@ -768,7 +768,7 @@ export class Parser {
 
         this.#advance();
         const index = parseNumericLiteral(token.literal);
-        const component = createIndexComponent(index, open.loc);
+        const component = createIndexKeyComponent(index, open.loc);
         this.#attachLeadingComments(component, comments);
 
         this.#skipTrivia(comments, component);

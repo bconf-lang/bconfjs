@@ -17,7 +17,7 @@
  *   StringLiteralNode,
  *   VariableKeyComponent,
  *   VariablePathNode
- * } from "../types/ast.js"
+ * } from "../ast/nodes.d.ts"
  * @import {
  *   ErrorParams,
  *   RelatedInformation,
@@ -49,7 +49,7 @@ import {
     createNullLiteralNode,
     createStringLiteralNode,
     createTextChunk,
-} from "../ast/nodes.js";
+} from "../ast/builders.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { defaultFileLoader } from "#default-loader";
 import {
@@ -137,7 +137,7 @@ function toResolvedValue(value) {
                 }
 
                 const segment = statement.path.segments[0];
-                if (segment === undefined || segment.type === "index") {
+                if (segment === undefined || segment.type === "indexKey") {
                     continue;
                 }
 
@@ -830,7 +830,7 @@ export class Evaluator {
      * @returns {Promise<EvaluatedValue>}
      */
     async #readSegment(value, segment, scope) {
-        if (segment.type === "index") {
+        if (segment.type === "indexKey") {
             if (value.type !== "array") {
                 throw new EvaluationError(
                     ErrorCode.EVAL_INDEX_NON_ARRAY,
@@ -1176,7 +1176,7 @@ export class Evaluator {
         let current = start;
 
         for (const segment of segments) {
-            if (segment.type === "index") {
+            if (segment.type === "indexKey") {
                 if (current.type !== "array") {
                     return undefined;
                 }
@@ -1225,7 +1225,7 @@ export class Evaluator {
     async #assignInBlock(block, assignment) {
         const { segments, segmentIndex, op, value, scope, loc } = assignment;
         const segment = segments[segmentIndex];
-        if (segment === undefined || segment.type === "index") {
+        if (segment === undefined || segment.type === "indexKey") {
             throw new EvaluationError(
                 ErrorCode.EVAL_INVALID_KEY_PATH,
                 { detail: "expected a key segment" },
@@ -1338,7 +1338,7 @@ export class Evaluator {
             );
         }
 
-        if (segment.type === "index") {
+        if (segment.type === "indexKey") {
             if (container.type !== "array") {
                 throw new EvaluationError(
                     ErrorCode.EVAL_EXPECTED_ARRAY,
@@ -1370,7 +1370,7 @@ export class Evaluator {
     async #assignInArray(array, assignment) {
         const { segments, segmentIndex, op, value, loc } = assignment;
         const segment = segments[segmentIndex];
-        if (segment?.type !== "index") {
+        if (segment?.type !== "indexKey") {
             throw new EvaluationError(
                 ErrorCode.EVAL_EXPECTED_ARRAY_INDEX,
                 {},
@@ -1639,7 +1639,7 @@ function findBlockEntry(block, name) {
         const segment = statement.path.segments[0];
         if (
             segment !== undefined &&
-            segment.type !== "index" &&
+            segment.type !== "indexKey" &&
             keyComponentName(segment) === name
         ) {
             return statement;
@@ -1724,7 +1724,7 @@ function readArrayItem(array, index) {
  * @returns {BlockLiteralNode | ArrayLiteralNode}
  */
 function getOrCreateContainer(existing, nextSegment, loc) {
-    if (nextSegment.type === "index") {
+    if (nextSegment.type === "indexKey") {
         return existing?.type === "array" ? existing : createArrayLiteralNode([], loc);
     }
 
@@ -1779,7 +1779,7 @@ function describeKeyPath(path) {
 
     return path.segments
         .map((segment) => {
-            if (segment.type === "index") {
+            if (segment.type === "indexKey") {
                 return `[${segment.index}]`;
             }
 

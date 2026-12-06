@@ -15,10 +15,10 @@ import {
     createStringLiteralNode,
     createTextChunk,
     createVariableKeyComponent,
-} from "../ast/nodes.js";
+} from "../ast/builders.js";
 import type { EvaluatedValue } from "../types/evaluation.js";
 import type { EvaluatorOpts } from "../types/options.js";
-import type { KeyValueNode } from "../types/ast.js";
+import type { KeyValueNode } from "../ast/nodes.d.ts";
 import type { SourceLocation } from "../types/diagnostics.js";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
@@ -664,8 +664,8 @@ describe("Modifiers", () => {
 
             await rejectSource("value = invalid()", /returned an invalid value/, {
                 modifiers: {
-                    invalid: (_args, ctx) =>
-                        createIdentifierNode("invalid", ctx.loc) as unknown as EvaluatedValue,
+                    // @ts-expect-error intentionally forcing the incorrect type
+                    invalid: (_args, ctx) => createIdentifierNode("invalid", ctx.loc),
                 },
             });
         });

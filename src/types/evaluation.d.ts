@@ -11,7 +11,7 @@ import type {
     NullLiteralNode,
     Statement,
     StringLiteralNode,
-} from "./ast.js";
+} from "../ast/nodes.js";
 import type { ErrorParams, RelatedInformation, SourceLocation } from "./diagnostics.js";
 import type { ErrorCodeValue, EvaluationError } from "./errors.js";
 

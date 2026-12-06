@@ -1,4 +1,4 @@
-/** @import {DocumentNode} from "./types/ast.js" */
+/** @import {DocumentNode} from "./ast/nodes.d.ts" */
 
 import { evaluate, load } from "./eval/evaluator.js";
 import { parse as parseSource } from "./parser/parser.js";

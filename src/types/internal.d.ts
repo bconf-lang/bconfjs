@@ -12,7 +12,7 @@ import type {
     Expression,
     FloatLiteralNode,
     IdentifierNode,
-    IndexComponent,
+    IndexKeyComponent,
     IntLiteralNode,
     KeyComponent,
     KeyPathNode,
@@ -28,7 +28,7 @@ import type {
     TextChunk,
     VariableKeyComponent,
     VariablePathNode,
-} from "./ast.js";
+} from "../ast/nodes.d.ts";
 import type {
     DirectiveFn,
     EvaluatedValue,
@@ -45,7 +45,7 @@ import type { Token, TokenType } from "./tokens.js";
 export * from "./errors.js";
 export type * from "./tokens.js";
 export type * from "./diagnostics.js";
-export type * from "./ast.js";
+export type * from "../ast/builders.js";
 export type * from "./options.js";
 export type * from "./evaluation.js";
 
@@ -214,7 +214,7 @@ export declare function createVariableKeyComponent(
     loc: SourceLocation,
 ): VariableKeyComponent;
 
-export declare function createIndexComponent(index: number, loc: SourceLocation): IndexComponent;
+export declare function createIndexComponent(index: number, loc: SourceLocation): IndexKeyComponent;
 
 export declare function createBadStatement(loc: SourceLocation): BadStatement;
 

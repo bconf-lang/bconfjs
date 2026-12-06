@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import bconf, { type DocumentNode, type ResolvedValue } from "bconfjs";
+import bconf, { type ResolvedValue } from "bconfjs";
+import type { DocumentNode } from "./ast/nodes.d.ts";
 
 describe("default export", () => {
     test("parse returns a document", () => {

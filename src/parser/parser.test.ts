@@ -16,7 +16,7 @@ import {
     createEscapeSequenceChunk as escape,
     createFloatLiteralNode as float,
     createIdentifierNode as identifier,
-    createIndexComponent as index,
+    createIndexKeyComponent as index,
     createIntLiteralNode as int,
     createKeyPathNode as keyPath,
     createKeyValueNode as keyValue,
@@ -29,8 +29,8 @@ import {
     createTextChunk as text,
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
-} from "../ast/nodes.js";
-import type { CommentNode, Statement } from "../types/ast.js";
+} from "../ast/builders.js";
+import type { CommentNode, Statement } from "../ast/nodes.d.ts";
 import type { SourceLocation } from "../types/diagnostics.js";
 import type { Token, TokenType } from "../types/tokens.js";
 

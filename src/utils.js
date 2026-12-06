@@ -3,7 +3,7 @@
  *   KeyComponent,
  *   KeyValueNode,
  *   StringLiteralNode
- * } from "./types/ast.js"
+ * } from "./ast/nodes.d.ts"
  * @import {EvaluatedValue} from "./types/evaluation.js"
  */
 

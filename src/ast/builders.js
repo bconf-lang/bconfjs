@@ -1,4 +1,5 @@
 /**
+ * @import {SourceLocation} from "../types/diagnostics.js"
  * @import {
  *   ArrayLiteralNode,
  *   BadExpression,
@@ -13,7 +14,7 @@
  *   Expression,
  *   FloatLiteralNode,
  *   IdentifierNode,
- *   IndexComponent,
+ *   IndexKeyComponent,
  *   IntLiteralNode,
  *   KeyComponent,
  *   KeyPathNode,
@@ -29,8 +30,7 @@
  *   TextChunk,
  *   VariableKeyComponent,
  *   VariablePathNode
- * } from "../types/ast.js"
- * @import {SourceLocation} from "../types/diagnostics.js"
+ * } from "./nodes.js"
  */
 
 /**
@@ -244,10 +244,10 @@ export function createVariableKeyComponent(name, isConstant, loc) {
 /**
  * @param {number} index
  * @param {SourceLocation} loc
- * @returns {IndexComponent}
+ * @returns {IndexKeyComponent}
  */
-export function createIndexComponent(index, loc) {
-    return { type: "index", index, loc };
+export function createIndexKeyComponent(index, loc) {
+    return { type: "indexKey", index, loc };
 }
 
 /**

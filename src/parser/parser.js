@@ -41,7 +41,7 @@
 
 import { ErrorCode, ParseError } from "../diagnostics/index.js";
 import { Char, Lexer, TokenTypes } from "../lexer/lexer.js";
-import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../utils.js";
+import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
 import {
     createArrayLiteralNode,
     createBadExpression,

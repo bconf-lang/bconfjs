@@ -1,4 +1,9 @@
-/** @import {ErrorCodeMap, ErrorParams} from "./types.d.ts" */
+/**
+ * @import {
+ *   ErrorCodeMap,
+ *   ErrorParams
+ * } from "./types.d.ts"
+ */
 import { quoteLiteral, describeToken } from "./utils.js";
 
 /**

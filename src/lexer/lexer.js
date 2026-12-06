@@ -12,7 +12,7 @@
  */
 
 import { ErrorCode, LexError } from "../diagnostics/index.js";
-import { isFloatNumberSource, VALID_NUMBER_REGEX } from "../utils.js";
+import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
 
 const EOF = -1;
 const UNICODE_SHORT_ESCAPE_LENGTH = 4;

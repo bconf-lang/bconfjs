@@ -54,7 +54,7 @@ import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { defaultFileLoader } from "#default-loader";
 import { BconfError, ErrorCode, EvaluationError } from "../diagnostics/index.js";
 import { describeValue, isErrorCode } from "../diagnostics/utils.js";
-import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "../utils.js";
+import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
 
 export { EvaluationError } from "../diagnostics/errors.js";
 

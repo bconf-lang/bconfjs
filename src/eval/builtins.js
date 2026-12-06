@@ -36,15 +36,8 @@ import {
 } from "../ast/builders.js";
 import { ErrorCode } from "../diagnostics/constants.js";
 import { describeValue } from "../diagnostics/utils.js";
-import {
-    isFloatNumberSource,
-    isVariableShorthand,
-    keyComponentName,
-    parseNumericLiteral,
-    primitiveToString,
-    stringValue,
-    VALID_NUMBER_REGEX,
-} from "../utils.js";
+import { isFloatNumberSource, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
+import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
 
 /**
  * @param {string} value

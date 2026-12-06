@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode } from "../diagnostics/index.js";
+import { ErrorCode, EvaluationError } from "../diagnostics/index.js";
 import { parse } from "../parser/index.js";
-import { EvaluationError, Evaluator } from "./evaluator.js";
+import { Evaluator } from "./index.js";
 import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {

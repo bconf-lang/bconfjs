@@ -12,10 +12,10 @@ import type {
     Statement,
     StringLiteralNode,
 } from "../ast/index.d.ts";
-import type { ErrorCodeValue } from "../diagnostics/constants.js";
-import type { EvaluationError } from "../diagnostics/errors.js";
 import type {
+    ErrorCodeValue,
     ErrorParams,
+    EvaluationError,
     RelatedInformation,
     SourceLocation,
 } from "../diagnostics/index.d.ts";

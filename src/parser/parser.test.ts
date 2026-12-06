@@ -5133,7 +5133,6 @@ describe("Parser diagnostics", () => {
                 assert.ok(error instanceof ParseError);
                 assert.equal(error.code, ErrorCode.PARSE_EXPECTED_VALUE);
                 assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
-                // oxlint-disable-next-line typescript/no-unsafe-member-access
                 assert.equal(error.found?.type, "EOF");
                 assert.equal(error.filename, undefined);
                 return true;

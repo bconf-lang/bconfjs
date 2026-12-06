@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { parse } from "../parser/index.js";
-import { Evaluator, EvaluationError } from "./evaluator.js";
+import { EvaluationError } from "../diagnostics/index.js";
+import { Evaluator } from "./index.js";
 import {
     createArrayLiteralNode,
     createBlockLiteralNode,

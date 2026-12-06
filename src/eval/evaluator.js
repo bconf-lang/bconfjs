@@ -17,7 +17,7 @@
  *   StringLiteralNode,
  *   VariableKeyComponent,
  *   VariablePathNode
- * } from "../ast/nodes.d.ts"
+ * } from "../ast/index.d.ts"
  * @import {
  *   ErrorParams,
  *   RelatedInformation,

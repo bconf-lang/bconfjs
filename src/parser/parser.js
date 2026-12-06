@@ -23,7 +23,7 @@
  *   StringChunk,
  *   StringLiteralNode,
  *   VariablePathNode
- * } from "../ast/nodes.js"
+ * } from "../ast/index.d.ts"
  * @import {ErrorCodeValue} from "../diagnostics/constants.js"
  * @import {
  *   Diagnostic,

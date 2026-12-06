@@ -30,7 +30,7 @@ import {
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
 } from "../ast/builders.js";
-import type { CommentNode, Statement } from "../ast/nodes.d.ts";
+import type { CommentNode, Statement } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/diagnostics.js";
 
 type Commented = {

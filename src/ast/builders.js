@@ -30,7 +30,7 @@
  *   TextChunk,
  *   VariableKeyComponent,
  *   VariablePathNode
- * } from "./nodes.js"
+ * } from "./types.d.ts"
  */
 
 /**

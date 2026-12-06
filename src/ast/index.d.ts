@@ -29,6 +29,6 @@ declare const ast: {
     badExpression: typeof builders.createBadExpression;
 };
 
-export type * from "./nodes.d.ts";
+export type * from "./types.d.ts";
 export * from "./builders.js";
 export default ast;

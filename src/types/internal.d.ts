@@ -28,7 +28,7 @@ import type {
     TextChunk,
     VariableKeyComponent,
     VariablePathNode,
-} from "../ast/nodes.d.ts";
+} from "../ast/index.d.ts";
 import type {
     DirectiveFn,
     EvaluatedValue,

@@ -3,10 +3,10 @@
  *   KeyComponent,
  *   KeyValueNode,
  *   StringLiteralNode
- * } from "./ast/nodes.d.ts"
+ * } from "./ast/index.d.ts"
  * @import {EvaluatedValue} from "./types/evaluation.js"
  */
-import type { KeyComponent, KeyValueNode, StringLiteralNode } from "./ast/nodes.d.ts";
+import type { KeyComponent, KeyValueNode, StringLiteralNode } from "./ast/index.d.ts";
 import type { EvaluatedValue } from "./types/evaluation.js";
 export declare const VALID_INT_REGEX: RegExp;
 export declare const VALID_NUMBER_REGEX: RegExp;

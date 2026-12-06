@@ -1,4 +1,4 @@
-import type { DocumentNode } from "../ast/nodes.d.ts";
+import type { DocumentNode } from "../ast/index.d.ts";
 import type { EvaluatorOpts } from "./options.js";
 import type { ResolvedValue } from "./evaluation.js";
 

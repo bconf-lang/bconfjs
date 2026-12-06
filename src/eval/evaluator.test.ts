@@ -17,7 +17,7 @@ import {
     createVariableKeyComponent,
 } from "../ast/builders.js";
 import type { EvaluatedValue, EvaluatorOpts } from "./index.d.ts";
-import type { KeyValueNode } from "../ast/nodes.d.ts";
+import type { KeyValueNode } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/diagnostics.js";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {

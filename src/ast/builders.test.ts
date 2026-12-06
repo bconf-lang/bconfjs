@@ -37,7 +37,7 @@ import type {
     Statement,
     StringChunk,
     VariableKeyComponent,
-} from "./nodes.js";
+} from "./types.d.ts";
 import type { SourceLocation } from "../diagnostics/diagnostics.js";
 
 const location: SourceLocation = { offset: 10, row: 2, col: 3 };
@@ -273,9 +273,9 @@ describe("Node builders", () => {
         });
     });
 
-    test("createIndexComponent", () => {
+    test("createIndexKeyComponent", () => {
         assert.deepEqual(createIndexKeyComponent(-3, location), {
-            type: "index",
+            type: "indexKey",
             index: -3,
             loc: location,
         });

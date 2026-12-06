@@ -1,4 +1,4 @@
-import type { DocumentNode } from "../ast/nodes.d.ts";
+import type { DocumentNode } from "../ast/index.d.ts";
 import type { ErrorCodeValue } from "./constants.js";
 import type { Token } from "../types/tokens.js";
 

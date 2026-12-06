@@ -11,7 +11,7 @@ import type {
     NullLiteralNode,
     Statement,
     StringLiteralNode,
-} from "../ast/nodes.d.ts";
+} from "../ast/index.d.ts";
 
 import { Evaluator } from "./evaluator.js";
 

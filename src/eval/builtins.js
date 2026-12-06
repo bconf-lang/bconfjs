@@ -10,7 +10,7 @@
  *   KeyValueNode,
  *   Statement,
  *   StringLiteralNode
- * } from "../ast/nodes.d.ts"
+ * } from "../ast/index.d.ts"
  * @import {
  *   DirectiveFn,
  *   DirectiveResult,

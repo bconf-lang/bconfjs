@@ -39,7 +39,7 @@
  * } from "./types.d.ts"
  */
 
-import { parse } from "../parser/parser.js";
+import { parse } from "../parser/index.js";
 import {
     createArrayLiteralNode,
     createBlockLiteralNode,

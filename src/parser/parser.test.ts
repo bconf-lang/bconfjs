@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ErrorCode, ParseError } from "../diagnostics/index.js";
-import { Parser, parse as parseSource } from "./parser.js";
+import { Parser, parse as parseSource } from "./index.js";
 import { type TokenType, type Token, Lexer, TokenTypes } from "../lexer/index.js";
 import {
     createArrayLiteralNode as array,

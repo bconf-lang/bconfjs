@@ -56,6 +56,10 @@
         "./eval": {
             "types": "./src/eval/index.d.ts",
             "default": "./src/eval/index.js"
+        },
+        "./parser": {
+            "types": "./src/parser/index.d.ts",
+            "default": "./src/parser/index.js"
         }
     },
     "scripts": {

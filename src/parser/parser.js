@@ -36,7 +36,7 @@
  *   Token,
  *   TokenType
  * } from "../lexer/index.d.ts"
- * @import {ParserOpts} from "../types/options.js"
+ * @import {ParserOpts} from "./types.d.ts"
  */
 
 import { ErrorCode, ParseError } from "../diagnostics/index.js";

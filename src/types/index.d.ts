@@ -1,6 +1,5 @@
 import type { DocumentNode } from "../ast/index.d.ts";
-import type { EvaluatorOpts } from "./options.js";
-import type { ResolvedValue } from "./evaluation.js";
+import type { EvaluatorOpts, ResolvedValue } from "../eval/index.js";
 
 export {
     BconfError,
@@ -25,7 +24,7 @@ export type {
     ModifierFn,
     ResolvedValue,
 } from "../eval/index.js";
-export type { EvaluatorOpts } from "./options.js";
+export type { EvaluatorOpts } from "../eval/index.js";
 
 export interface ParseOptions {
     /** Filename attached to any error location. */

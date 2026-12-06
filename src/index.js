@@ -1,7 +1,7 @@
 /** @import {DocumentNode} from "./ast/index.d.ts" */
 
 import { evaluate, load } from "./eval/index.js";
-import { parse as parseSource } from "./parser/parser.js";
+import { parse as parseSource } from "./parser/index.js";
 
 export {
     BconfError,

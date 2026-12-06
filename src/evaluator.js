@@ -15,6 +15,7 @@
  *   SpreadNode,
  *   Statement,
  *   StringLiteralNode,
+ *   VariableKeyComponent,
  *   VariablePathNode
  * } from "./types/ast.js"
  * @import {
@@ -1182,8 +1183,19 @@ export class Evaluator {
                 continue;
             }
 
-            if (current.type !== "block" || segment.type === "variableKey") {
+            if (current.type !== "block") {
                 return undefined;
+            }
+
+            if (segment.type === "variableKey") {
+                const blockScope = this.#runtime.getBlockScope(current);
+                const entry = blockScope?.get(segment.name);
+                if (entry === undefined) {
+                    return undefined;
+                }
+
+                current = entry.value;
+                continue;
             }
 
             const name = await this.#evaluateKeyName(segment, scope);
@@ -1214,6 +1226,11 @@ export class Evaluator {
             );
         }
 
+        if (segment.type === "variableKey") {
+            await this.#assignBlockVariable(block, segment, assignment);
+            return;
+        }
+
         const name = await this.#evaluateKeyName(segment, scope);
         const last = segmentIndex === segments.length - 1;
 
@@ -1238,6 +1255,65 @@ export class Evaluator {
             segmentIndex: segmentIndex + 1,
         });
         setBlockEntry(block, name, child, segment.loc);
+    }
+
+    /**
+     * Writes through a variable-key segment to a variable declared by the block that the path
+     * leads to. Variables are never created through a path.
+     *
+     * @param {BlockLiteralNode} block
+     * @param {VariableKeyComponent} segment
+     * @param {Assignment} assignment
+     * @returns {Promise<void>}
+     */
+    async #assignBlockVariable(block, segment, assignment) {
+        const { segments, segmentIndex, op, value, loc } = assignment;
+        let blockScope = this.#runtime.getBlockScope(block);
+
+        if (blockScope === undefined) {
+            blockScope = new Scope();
+            this.#runtime.setBlockScope(block, blockScope);
+        }
+
+        const entry = blockScope.variables.get(segment.name);
+        if (entry === undefined) {
+            throw new EvaluationError(
+                ErrorCode.EVAL_UNDEFINED_BLOCK_VARIABLE,
+                { name: segment.name },
+                { loc: segment.loc, filename: this.#filename },
+            );
+        }
+
+        if (entry.isConstant) {
+            throw new EvaluationError(
+                ErrorCode.EVAL_MODIFY_CONSTANT,
+                { name: segment.name },
+                { loc: segment.loc, filename: this.#filename },
+            );
+        }
+
+        const last = segmentIndex === segments.length - 1;
+
+        if (last) {
+            if (op === "<<") {
+                const values =
+                    entry.value.type === "array"
+                        ? [.../** @type {EvaluatedValue[]} */ (entry.value.values), value]
+                        : [value];
+                blockScope.set(segment.name, createArrayLiteralNode(values, loc), false);
+                return;
+            }
+
+            blockScope.set(segment.name, value, false);
+            return;
+        }
+
+        const copy = this.#cloneValue(entry.value);
+        await this.#assignInValue(copy, {
+            ...assignment,
+            segmentIndex: segmentIndex + 1,
+        });
+        blockScope.set(segment.name, copy, false);
     }
 
     /**
@@ -1362,7 +1438,7 @@ export class Evaluator {
         const existing = scope.get(first.name);
 
         if (segments.length === 1) {
-            if (existing?.isConstant) {
+            if (scope.variables.get(first.name)?.isConstant) {
                 throw new EvaluationError(
                     ErrorCode.EVAL_REASSIGN_CONSTANT,
                     { name: first.name },
@@ -1669,7 +1745,12 @@ function parseKeyPath(source, loc) {
     }
 
     const statement = document.body[0];
-    if (document.body.length !== 1 || statement?.type !== "keyValue") {
+    if (
+        document.body.length !== 1 ||
+        statement?.type !== "keyValue" ||
+        statement.value.type !== "null" ||
+        statement.value.loc.offset !== source.length + 3
+    ) {
         throw new EvaluationError(
             ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID,
             { path: source },

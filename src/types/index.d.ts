@@ -38,8 +38,8 @@ export interface Bconf {
     parse(source: string, opts?: ParseOptions): DocumentNode;
 
     /**
-     * Evaluates a parsed document. `@import` and `@extends` use `opts.loadFile`, or the default
-     * loader for the current environment when it is omitted. Pass `null` to disallow file access.
+     * Evaluates a parsed document. `@import` uses `opts.loadFile`, or the default loader for the
+     * current environment when it is omitted. Pass `null` to disallow file access.
      */
     evaluate(document: DocumentNode, opts?: EvaluatorOpts): Promise<ResolvedValue>;
 

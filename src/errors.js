@@ -37,6 +37,7 @@ export const ErrorCode = Object.freeze({
     PARSE_EXPECTED_BRACKET_AFTER_KEY: "parse.expected-bracket-after-key",
     PARSE_EXPECTED_VALUE: "parse.expected-value",
     PARSE_EXPECTED_NUMBER: "parse.expected-number",
+    PARSE_NUMBER_OUT_OF_RANGE: "parse.number-out-of-range",
     PARSE_EXPECTED_STRING: "parse.expected-string",
     PARSE_EXPECTED_VARIABLE: "parse.expected-variable",
     PARSE_EXPECTED_MODIFIER_NAME: "parse.expected-modifier-name",
@@ -128,10 +129,11 @@ export const ErrorCode = Object.freeze({
     EVAL_CONTAINS_VALUE_TYPE: "eval.contains-value-type",
     EVAL_LEN_SOURCE_TYPE: "eval.len-source-type",
     EVAL_TRIM_SIDE: "eval.trim-side",
+    EVAL_CLAMP_RANGE: "eval.clamp-range",
     EVAL_DIRECTIVE_PATH_ARGUMENT: "eval.directive-path-argument",
-    EVAL_EXTENDS_ARG_COUNT: "eval.extends-arg-count",
     EVAL_IMPORT_ARG_COUNT: "eval.import-arg-count",
     EVAL_IMPORT_SELECTION_TYPE: "eval.import-selection-type",
+    EVAL_IMPORT_SELECTION_INVALID: "eval.import-selection-invalid",
     EVAL_IMPORT_NOT_EXPORTED: "eval.import-not-exported",
     EVAL_EXPORT_ARGUMENT: "eval.export-argument",
     EVAL_CUSTOM: "eval.custom",
@@ -195,6 +197,8 @@ export const ErrorMessages = Object.freeze({
         `Expected a value but found ${describeToken(found)}`,
     [ErrorCode.PARSE_EXPECTED_NUMBER]: ({ found }) =>
         `Expected a number but found ${describeToken(found)}`,
+    [ErrorCode.PARSE_NUMBER_OUT_OF_RANGE]: ({ literal }) =>
+        `Numeric literal ${quoteLiteral(literal)} is out of range`,
     [ErrorCode.PARSE_EXPECTED_STRING]: ({ found }) =>
         `Expected a string but found ${describeToken(found)}`,
     [ErrorCode.PARSE_EXPECTED_VARIABLE]: ({ found }) =>
@@ -350,12 +354,14 @@ export const ErrorMessages = Object.freeze({
         `len() expects a string or array but found ${actual}`,
     [ErrorCode.EVAL_TRIM_SIDE]: ({ value }) =>
         `trim() side must be "start", "end", or "both" but found ${quoteLiteral(value)}`,
+    [ErrorCode.EVAL_CLAMP_RANGE]: () => "clamp() requires min to be less than or equal to max",
     [ErrorCode.EVAL_DIRECTIVE_PATH_ARGUMENT]: ({ name }) =>
         `${name} expects a string path argument`,
-    [ErrorCode.EVAL_EXTENDS_ARG_COUNT]: () => "@extends expects one path argument",
-    [ErrorCode.EVAL_IMPORT_ARG_COUNT]: () => "@import expects a path and optional variable block",
+    [ErrorCode.EVAL_IMPORT_ARG_COUNT]: () => "@import expects a path and optional selection block",
     [ErrorCode.EVAL_IMPORT_SELECTION_TYPE]: ({ actual }) =>
-        `@import variable selection must be a block but found ${actual}`,
+        `@import selection must be a block but found ${actual}`,
+    [ErrorCode.EVAL_IMPORT_SELECTION_INVALID]: ({ detail }) =>
+        `Invalid @import selection${detail ? `: ${detail}` : ""}`,
     [ErrorCode.EVAL_IMPORT_NOT_EXPORTED]: ({ name, path }) =>
         `Variable ${quoteLiteral(name)} is not exported by ${quoteLiteral(path)}`,
     [ErrorCode.EVAL_EXPORT_ARGUMENT]: () => "@export expects one variable block",

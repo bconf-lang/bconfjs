@@ -5,6 +5,8 @@
  *   FloatLiteralNode,
  *   IdentifierNode,
  *   IntLiteralNode,
+ *   KeyComponent,
+ *   KeyPathNode,
  *   StringLiteralNode
  * } from "./types/ast.js"
  * @import {
@@ -422,10 +424,8 @@ export const builtinModifiers = {
      */
     all(args, ctx) {
         expectArgs(args, 1, Number.POSITIVE_INFINITY, "all", ctx);
-        return createBooleanLiteralNode(
-            args.every((value, index) => expectBoolean(value, "all", index + 1, ctx)),
-            ctx.loc,
-        );
+        const values = args.map((value, index) => expectBoolean(value, "all", index + 1, ctx));
+        return createBooleanLiteralNode(values.every(Boolean), ctx.loc);
     },
 
     /**
@@ -435,10 +435,8 @@ export const builtinModifiers = {
      */
     some(args, ctx) {
         expectArgs(args, 1, Number.POSITIVE_INFINITY, "some", ctx);
-        return createBooleanLiteralNode(
-            args.some((value, index) => expectBoolean(value, "some", index + 1, ctx)),
-            ctx.loc,
-        );
+        const values = args.map((value, index) => expectBoolean(value, "some", index + 1, ctx));
+        return createBooleanLiteralNode(values.some(Boolean), ctx.loc);
     },
 
     /**
@@ -585,11 +583,14 @@ export const builtinModifiers = {
 
         switch (side) {
             case "start":
-                return makeString(source.trimStart(), ctx);
+                return makeString(source.replace(/^\p{White_Space}+/u, ""), ctx);
             case "end":
-                return makeString(source.trimEnd(), ctx);
+                return makeString(source.replace(/\p{White_Space}+$/u, ""), ctx);
             case "both":
-                return makeString(source.trim(), ctx);
+                return makeString(
+                    source.replace(/^\p{White_Space}+/u, "").replace(/\p{White_Space}+$/u, ""),
+                    ctx,
+                );
             default:
                 return ctx.fail(ErrorCode.EVAL_TRIM_SIDE, { value: side });
         }
@@ -659,6 +660,11 @@ export const builtinModifiers = {
         const value = expectNumber(arg(args, 0, "clamp", ctx), "clamp", 1, ctx);
         const min = expectNumber(arg(args, 1, "clamp", ctx), "clamp", 2, ctx);
         const max = expectNumber(arg(args, 2, "clamp", ctx), "clamp", 3, ctx);
+
+        if (min > max) {
+            return ctx.fail(ErrorCode.EVAL_CLAMP_RANGE);
+        }
+
         return makeNumberResult(args, Math.min(Math.max(value, min), max), ctx);
     },
 };
@@ -683,62 +689,203 @@ async function directiveStringArg(argument, ctx, name) {
 }
 
 /**
- * @param {BlockLiteralNode} block
- * @returns {{ target: string; source: string }[]}
+ * @param {KeyComponent} segment
+ * @returns {string | undefined}
  */
-function importSelection(block) {
-    /** @type {{ target: string; source: string }[]} */
-    const selection = [];
+function selectionSegmentName(segment) {
+    return segment.type === "index" ? undefined : keyComponentName(segment);
+}
 
-    for (const statement of block.body) {
-        if (statement.type !== "keyValue") {
+/**
+ * @param {KeyPathNode} path
+ * @returns {string}
+ */
+function describeSelectionPath(path) {
+    return path.segments
+        .map((segment) =>
+            segment.type === "index" ? `[${segment.index}]` : keyComponentName(segment),
+        )
+        .join(".");
+}
+
+/**
+ * @param {BlockLiteralNode} root
+ * @param {KeyComponent[]} segments
+ * @returns {EvaluatedValue | undefined}
+ */
+function findImportedValue(root, segments) {
+    /** @type {EvaluatedValue} */
+    let current = root;
+
+    for (const segment of segments) {
+        if (segment.type === "index") {
+            if (current.type !== "array") {
+                return undefined;
+            }
+
+            const index =
+                segment.index < 0 ? current.values.length + segment.index : segment.index;
+            if (index < 0 || index >= current.values.length) {
+                return undefined;
+            }
+
+            current = /** @type {EvaluatedValue} */ (current.values[index]);
             continue;
         }
 
-        const target = statement.path.segments[0];
-        if (target?.type !== "variableKey" || statement.path.segments.length !== 1) {
-            continue;
+        if (current.type !== "block") {
+            return undefined;
         }
 
-        if (isVariableShorthand(statement)) {
-            selection.push({ target: target.name, source: target.name });
-            continue;
+        const name = keyComponentName(segment);
+        const statement = current.body.find((item) => {
+            if (item.type !== "keyValue") {
+                return false;
+            }
+
+            const first = item.path.segments[0];
+            return (
+                first !== undefined &&
+                first.type !== "index" &&
+                keyComponentName(first) === name
+            );
+        });
+
+        if (statement?.type !== "keyValue") {
+            return undefined;
         }
 
-        if (statement.value.type !== "variable") {
-            continue;
-        }
-
-        const source = statement.value.segments[0];
-        if (source?.type !== "variableKey" || statement.value.segments.length !== 1) {
-            continue;
-        }
-
-        selection.push({ target: target.name, source: source.name });
+        current = /** @type {EvaluatedValue} */ (statement.value);
     }
 
-    return selection;
+    return current;
+}
+
+/**
+ * Imported values are plain data. Their block scopes are intentionally dropped so internal,
+ * unexported variables cannot leak through a value channel.
+ *
+ * @param {EvaluatedValue} value
+ * @returns {EvaluatedValue}
+ */
+function cloneImportedValue(value) {
+    return structuredClone(value);
+}
+
+/**
+ * @param {import("./types/ast.js").Statement} statement
+ * @returns {import("./types/ast.js").Statement}
+ */
+function cloneImportedStatement(statement) {
+    return structuredClone(statement);
+}
+
+/**
+ * @param {string} name
+ * @param {ExportedVariable} variable
+ * @param {EvaluationContext} ctx
+ * @returns {import("./types/ast.js").KeyValueNode}
+ */
+function createImportVariable(name, variable, ctx) {
+    const loc = ctx.loc;
+
+    return createKeyValueNode(
+        createKeyPathNode(
+            [createVariableKeyComponent(name, variable.isConstant, loc)],
+            loc,
+        ),
+        "=",
+        variable.value,
+        loc,
+    );
+}
+
+/**
+ * @param {BlockLiteralNode} selection
+ * @param {EvaluationContext} ctx
+ * @returns {{
+ *     values: KeyPathNode[];
+ *     variables: string[];
+ *     rest: { name: string; isConstant: boolean } | undefined;
+ * }}
+ */
+function readImportSelection(selection, ctx) {
+    /** @type {KeyPathNode[]} */
+    const values = [];
+    /** @type {string[]} */
+    const variables = [];
+    /** @type {{ name: string; isConstant: boolean } | undefined} */
+    let rest;
+
+    for (const [index, statement] of selection.body.entries()) {
+        if (statement.type === "spread") {
+            const source = statement.source;
+            const first = source.type === "variable" ? source.segments[0] : undefined;
+
+            if (
+                source.type !== "variable" ||
+                source.segments.length !== 1 ||
+                first?.type !== "variableKey"
+            ) {
+                return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                    detail: "a rest binding must use a variable key",
+                });
+            }
+
+            if (rest !== undefined) {
+                return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                    detail: "a rest binding may appear at most once",
+                });
+            }
+
+            if (index !== selection.body.length - 1) {
+                return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                    detail: "a rest binding must be the last item",
+                });
+            }
+
+            rest = { name: first.name, isConstant: first.isConstant };
+            continue;
+        }
+
+        if (statement.type !== "keyValue") {
+            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                detail: "only key paths, variables, and a rest binding are allowed",
+            });
+        }
+
+        const first = statement.path.segments[0];
+        if (first?.type === "variableKey") {
+            if (statement.path.segments.length === 1 && isVariableShorthand(statement)) {
+                variables.push(first.name);
+                continue;
+            }
+
+            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                detail: "a variable selection must be written as `$name`",
+            });
+        }
+
+        if (!isVariableShorthand(statement)) {
+            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                detail: "a value selection must be a key path without a value",
+            });
+        }
+
+        if (statement.path.segments.some((segment) => segment.type === "variableKey")) {
+            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                detail: "a value selection cannot contain a variable key",
+            });
+        }
+
+        values.push(statement.path);
+    }
+
+    return { values, variables, rest };
 }
 
 /** @type {Record<string, DirectiveFn>} */
 export const builtinDirectives = {
-    /**
-     * @param {(IdentifierNode | Expression)[]} args
-     * @param {EvaluationContext} ctx
-     * @returns {Promise<DirectiveResult>}
-     */
-    async extends(args, ctx) {
-        const [pathArg] = args;
-
-        if (args.length !== 1 || pathArg === undefined) {
-            return ctx.fail(ErrorCode.EVAL_EXTENDS_ARG_COUNT);
-        }
-
-        const path = await directiveStringArg(pathArg, ctx, "@extends");
-        const { root } = await ctx.evaluateFile(path);
-        return root;
-    },
-
     /**
      * @param {(IdentifierNode | Expression)[]} args
      * @param {EvaluationContext} ctx
@@ -759,47 +906,98 @@ export const builtinDirectives = {
             });
         }
 
-        const { exports } = await ctx.evaluateFile(path);
-        /** @type {{ target: string; source: ExportedVariable }[]} */
-        const selected = [];
+        const { root, exports } = await ctx.evaluateFile(path);
+        /** @type {import("./types/ast.js").Statement[]} */
+        const body = [];
 
         if (selection === undefined) {
-            for (const [name, value] of exports) {
-                selected.push({ target: name, source: value });
+            body.push(...root.body.map(cloneImportedStatement));
+
+            for (const [name, variable] of exports) {
+                body.push(createImportVariable(name, variable, ctx));
             }
-        } else {
-            for (const entry of importSelection(selection)) {
-                const exported = exports.get(entry.source);
-                if (exported === undefined) {
-                    return ctx.fail(ErrorCode.EVAL_IMPORT_NOT_EXPORTED, {
-                        name: entry.source,
-                        path,
-                    });
-                }
-                selected.push({ target: entry.target, source: exported });
-            }
+
+            return createBlockLiteralNode(body, ctx.loc);
         }
 
-        return createBlockLiteralNode(
-            selected.map((entry) =>
+        const { values, variables, rest } = readImportSelection(selection, ctx);
+        /** @type {Set<string>} */
+        const selectedValues = new Set();
+
+        for (const keyPath of values) {
+            const value = findImportedValue(root, keyPath.segments);
+            if (value === undefined) {
+                return ctx.fail(ErrorCode.EVAL_KEY_PATH_NOT_FOUND, {
+                    path: describeSelectionPath(keyPath),
+                });
+            }
+
+            const firstName = keyPath.segments[0];
+            if (firstName !== undefined) {
+                const name = selectionSegmentName(firstName);
+                if (name !== undefined) {
+                    selectedValues.add(name);
+                }
+            }
+
+            body.push(createKeyValueNode(keyPath, "=", cloneImportedValue(value), ctx.loc));
+        }
+
+        /** @type {Set<string>} */
+        const selectedVariables = new Set();
+
+        for (const name of variables) {
+            const variable = exports.get(name);
+            if (variable === undefined) {
+                return ctx.fail(ErrorCode.EVAL_IMPORT_NOT_EXPORTED, {
+                    name,
+                    path,
+                });
+            }
+
+            selectedVariables.add(name);
+            body.push(createImportVariable(name, variable, ctx));
+        }
+
+        if (rest !== undefined) {
+            /** @type {import("./types/ast.js").Statement[]} */
+            const restBody = [];
+
+            for (const statement of root.body) {
+                if (statement.type !== "keyValue") {
+                    continue;
+                }
+
+                const first = statement.path.segments[0];
+                const name = first === undefined ? undefined : selectionSegmentName(first);
+                if (name !== undefined && selectedValues.has(name)) {
+                    continue;
+                }
+
+                restBody.push(cloneImportedStatement(statement));
+            }
+
+            for (const [name, variable] of exports) {
+                if (!selectedVariables.has(name)) {
+                    restBody.push(createImportVariable(name, variable, ctx));
+                }
+            }
+
+            const restPath = createKeyPathNode(
+                [createVariableKeyComponent(rest.name, rest.isConstant, ctx.loc)],
+                ctx.loc,
+            );
+            body.push(
                 createKeyValueNode(
-                    createKeyPathNode(
-                        [
-                            createVariableKeyComponent(
-                                entry.target,
-                                entry.target.startsWith("$$"),
-                                ctx.loc,
-                            ),
-                        ],
-                        ctx.loc,
-                    ),
+                    restPath,
                     "=",
-                    entry.source.value,
+                    createBlockLiteralNode(restBody, ctx.loc),
                     ctx.loc,
                 ),
-            ),
-            ctx.loc,
-        );
+            );
+        }
+
+        return createBlockLiteralNode(body, ctx.loc);
     },
 
     /**

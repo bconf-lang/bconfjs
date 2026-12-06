@@ -83,6 +83,8 @@ describe("Built-in modifiers", () => {
 
             await rejectSource('value = ref("missing.path")', /does not exist/);
             await rejectSource('value = defined("a..b")', /Invalid key path/);
+            await rejectSource('value = ref("a // x")', /Invalid key path/);
+            await rejectSource('value = defined("a // x")', /Invalid key path/);
         });
 
         test("ref resolves quoted keys and root paths from nested blocks", async () => {
@@ -316,6 +318,8 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = not(1)", /must be a boolean/);
             await rejectSource("value = all(true, 1)", /must be a boolean/);
             await rejectSource("value = some(false, 0)", /must be a boolean/);
+            await rejectSource("value = all(false, 1)", /must be a boolean/);
+            await rejectSource("value = some(true, 0)", /must be a boolean/);
             await rejectSource("value = coalesce(null, null)", /non-null/);
         });
     });
@@ -417,6 +421,23 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = lower(42)", /must be a string/);
             await rejectSource("value = upper(42)", /must be a string/);
         });
+
+        test("trim uses Unicode White_Space and keeps U+FEFF", async () => {
+            assert.deepEqual(
+                await evalSource(String.raw`
+                        a = trim("\u0085\u0085hello\u0085", "both")
+                        b = trim("\u0085hello", "start")
+                        c = trim("hello\u0085", "end")
+                        d = trim("\uFEFFhello\uFEFF", "both")
+                    `),
+                {
+                    a: "hello",
+                    b: "hello",
+                    c: "hello",
+                    d: "\uFEFFhello\uFEFF",
+                },
+            );
+        });
     });
 
     describe("Numeric helpers", () => {
@@ -464,6 +485,7 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = min()", /at least 1/);
             await rejectSource("value = max()", /at least 1/);
             await rejectSource("value = clamp(1, 2)", /expects 3/);
+            await rejectSource("value = clamp(5, 10, 1)", /min to be less than or equal to max/);
         });
     });
 
@@ -489,8 +511,8 @@ describe("Built-in modifiers", () => {
 });
 
 describe("Built-in directives", () => {
-    describe("@extends", () => {
-        test("evaluates @extends in isolation before merging", async () => {
+    describe("@import values", () => {
+        test("evaluates @import in isolation before merging", async () => {
             const files = {
                 "/base.bconf": `
                         $env = "prod"
@@ -503,7 +525,7 @@ describe("Built-in directives", () => {
                 await evalSource(
                     `
                             $env = "dev"
-                            @extends "./base.bconf"
+                            @import "./base.bconf"
                             port = 9000
                             root_env = $env
                         `,
@@ -513,7 +535,7 @@ describe("Built-in directives", () => {
             );
         });
 
-        test("merges @extends append assignments without reapplying them", async () => {
+        test("merges @import append assignments without reapplying them", async () => {
             const files = {
                 "/base.bconf": `
                         list << 1
@@ -524,7 +546,7 @@ describe("Built-in directives", () => {
             assert.deepEqual(
                 await evalSource(
                     `
-                            @extends "./base.bconf"
+                            @import "./base.bconf"
                             list << 2
                             nested.list << 2
                         `,
@@ -534,7 +556,7 @@ describe("Built-in directives", () => {
             );
         });
 
-        test("keeps @extends values limited to resolved key-values", async () => {
+        test("keeps imported values limited to resolved key-values", async () => {
             const files = {
                 "/base.bconf": `
                         $secret = 1
@@ -546,7 +568,7 @@ describe("Built-in directives", () => {
             assert.deepEqual(
                 await evalSource(
                     `
-                            $x = @extends "./base.bconf"
+                            $x = @import "./base.bconf"
                             result = $x
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
@@ -556,7 +578,7 @@ describe("Built-in directives", () => {
 
             await rejectSource(
                 `
-                        $x = @extends "./base.bconf"
+                        $x = @import "./base.bconf"
                         leak = $x.$secret
                     `,
                 /Undefined block variable/,
@@ -565,7 +587,7 @@ describe("Built-in directives", () => {
 
             await rejectSource(
                 `
-                        $x = @extends "./base.bconf"
+                        $x = @import "./base.bconf"
                         leak = $x.nested.$inner
                     `,
                 /Undefined block variable/,
@@ -573,7 +595,7 @@ describe("Built-in directives", () => {
             );
         });
 
-        test("inserts @extends output into the current block", async () => {
+        test("inserts @import output into the current block", async () => {
             const files = {
                 "/base.bconf": `host = "example.com"`,
             };
@@ -582,7 +604,7 @@ describe("Built-in directives", () => {
                 await evalSource(
                     `
                             wrap {
-                                @extends "./base.bconf"
+                                @import "./base.bconf"
                                 local = 1
                             }
                         `,
@@ -590,11 +612,6 @@ describe("Built-in directives", () => {
                 ),
                 { wrap: { host: "example.com", local: 1 } },
             );
-        });
-        test("rejects invalid @extends arguments", async () => {
-            await rejectSource("@extends", /expects one path/);
-            await rejectSource('@extends "a" "b"', /expects one path/);
-            await rejectSource("@extends 1", /expects a string path/);
         });
     });
 
@@ -621,7 +638,7 @@ describe("Built-in directives", () => {
             );
         });
 
-        test("imports selected aliases", async () => {
+        test("rejects aliased selections", async () => {
             const files = {
                 "/config.bconf": `
                         $host = "localhost"
@@ -630,15 +647,139 @@ describe("Built-in directives", () => {
                     `,
             };
 
+            await rejectSource(
+                `
+                    @import "./config.bconf" { $server_host = $host }
+                `,
+                /@import selection/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
+            );
+        });
+
+        test("selects values and exported variables by name", async () => {
+            const files = {
+                "/config.bconf": `
+                        host = "localhost"
+                        port = 8080
+                        $env = "prod"
+                        $secret = "hidden"
+                        @export { $env; $secret }
+                    `,
+            };
+
             assert.deepEqual(
                 await evalSource(
                     `
-                            @import "./config.bconf" { $server_host = $host }
-                            result = $server_host
+                            @import "./config.bconf" { host; $env }
+                            result = $env
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { result: "localhost" },
+                { host: "localhost", result: "prod" },
+            );
+        });
+
+        test("captures unselected values and variables in a rest binding", async () => {
+            const files = {
+                "/base.bconf": `
+                        host = "localhost"
+                        port = 8080
+                        $debug = true
+                        $level = "info"
+                        @export { $debug; $level }
+                    `,
+            };
+
+            assert.deepEqual(
+                await evalSource(
+                    `
+                            @import "./base.bconf" { host; $level; ...$rest }
+                            ...$rest
+                            debug = $rest.$debug
+                        `,
+                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                ),
+                { host: "localhost", port: 8080, debug: true },
+            );
+        });
+
+        test("keeps both channels on a rest binding in value form", async () => {
+            const files = {
+                "/base.bconf": `
+                        host = "localhost"
+                        port = 8080
+                        $debug = true
+                        $level = "info"
+                        @export { $debug; $level }
+                    `,
+            };
+
+            assert.deepEqual(
+                await evalSource(
+                    `
+                            $cfg = @import "./base.bconf" { host; $level; ...$rest }
+                            ...$cfg.$rest
+                            debug = $cfg.$rest.$debug
+                            level = $cfg.$level
+                        `,
+                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                ),
+                { port: 8080, debug: true, level: "info" },
+            );
+        });
+
+        test("imports nothing for an empty selection", async () => {
+            const files = {
+                "/config.bconf": `
+                        host = "localhost"
+                        $env = "prod"
+                        @export { $env }
+                    `,
+            };
+
+            assert.deepEqual(
+                await evalSource(
+                    `
+                            @import "./config.bconf" { }
+                            result = 1
+                        `,
+                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                ),
+                { result: 1 },
+            );
+
+            await rejectSource(
+                `
+                    @import "./config.bconf" { }
+                    result = $env
+                `,
+                /Undefined variable/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
+            );
+        });
+
+        test("rejects invalid rest bindings", async () => {
+            const files = {
+                "/config.bconf": `host = "localhost"`,
+            };
+
+            await rejectSource(
+                '@import "./config.bconf" { ...host }',
+                /modifier name/,
+                {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                },
+            );
+            await rejectSource(
+                '@import "./config.bconf" { ...$rest[0] }',
+                /rest binding/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
+            );
+            await rejectSource(
+                '@import "./config.bconf" { ...$rest; host }',
+                /rest binding/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
 
@@ -662,7 +803,7 @@ describe("Built-in directives", () => {
             );
         });
 
-        test("ignores non-variable statements in @import selections", async () => {
+        test("rejects assignments in @import selections", async () => {
             const files = {
                 "/config.bconf": `
                         $host = "localhost"
@@ -670,15 +811,44 @@ describe("Built-in directives", () => {
                     `,
             };
 
+            await rejectSource(
+                `
+                    @import "./config.bconf" { ignored = "value"; $host }
+                `,
+                /@import selection/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
+            );
+        });
+
+        test("writes through imported variable keys", async () => {
+            const files = {
+                "/config.bconf": `
+                        $host = "localhost"
+                        $port = 8080
+                        @export { $host; $port }
+                    `,
+            };
+
             assert.deepEqual(
                 await evalSource(
                     `
-                            @import "./config.bconf" { ignored = "value"; $host }
-                            result = $host
+                            $cfg = @import "./config.bconf"
+                            $cfg.$host = "example.com"
+                            host = $cfg.$host
+                            port = $cfg.$port
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { result: "localhost" },
+                { host: "example.com", port: 8080 },
+            );
+
+            await rejectSource(
+                `
+                        $cfg = @import "./config.bconf"
+                        $cfg.$new = 1
+                    `,
+                /Undefined block variable/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
 
@@ -814,14 +984,14 @@ describe("Built-in directives", () => {
     describe("File loading", () => {
         test("throws when file access is disabled", async () => {
             await assert.rejects(
-                evalSource('@extends "./base.bconf"', { loadFile: null }),
+                evalSource('@import "./base.bconf"', { loadFile: null }),
                 /No file loader/,
             );
         });
 
         test("uses the default loader when no loader is provided", async () => {
             await assert.rejects(
-                evalSource('@extends "./base.bconf"', { filename: "/does-not-exist/main.bconf" }),
+                evalSource('@import "./base.bconf"', { filename: "/does-not-exist/main.bconf" }),
                 /Failed to load/,
             );
         });
@@ -855,7 +1025,7 @@ describe("Built-in directives", () => {
                     `
                             $base_path = "./base.bconf"
                             $config_path = "./config.bconf"
-                            @extends $base_path
+                            @import $base_path
                             @import $config_path
                             result = $host
                         `,
@@ -865,8 +1035,8 @@ describe("Built-in directives", () => {
             );
         });
 
-        test("reports a missing extended file", async () => {
-            await rejectSource('@extends "./missing.bconf"', /Missing test file/, {
+        test("reports a missing imported file", async () => {
+            await rejectSource('@import "./missing.bconf"', /Missing test file/, {
                 filename: "/main.bconf",
                 loadFile: makeLoader({}),
             });
@@ -936,7 +1106,7 @@ describe("Evaluation error details", () => {
 
     test("wraps file loader failures and keeps the cause", async () => {
         await assert.rejects(
-            evalSource('@extends "missing.bconf"', {
+            evalSource('@import "missing.bconf"', {
                 filename: "/main.bconf",
                 loadFile() {
                     throw new Error("disk failure");
@@ -956,12 +1126,12 @@ describe("Evaluation error details", () => {
 
     test("reports circular file evaluation with a chain", async () => {
         const files = {
-            "/a.bconf": '@extends "/b.bconf"',
-            "/b.bconf": '@extends "/a.bconf"',
+            "/a.bconf": '@import "/b.bconf"',
+            "/b.bconf": '@import "/a.bconf"',
         };
 
         await assert.rejects(
-            evalSource('@extends "/a.bconf"', {
+            evalSource('@import "/a.bconf"', {
                 filename: "/main.bconf",
                 loadFile: makeLoader(files),
             }),

@@ -121,6 +121,14 @@ export class Lexer {
     constructor(input, opts) {
         this.#input = input;
         this.#opts = { ...defaultLexerOpts, ...structuredClone(opts) };
+        this.#skipByteOrderMark();
+    }
+
+    /** Skips a single leading byte order mark without changing the original offsets. */
+    #skipByteOrderMark() {
+        if (this.#input.codePointAt(0) === 0xfeff) {
+            this.#offset = 1;
+        }
     }
 
     /** @returns {Diagnostic[]} */
@@ -295,6 +303,15 @@ export class Lexer {
                 this.#advance();
                 this.#advance();
                 return this.#createToken(TokenTypes.DollarLeftCurlyBrace, "${", loc);
+            }
+
+            if (
+                this.#contextStack.current.stringDelim === StringTypes.MultiLine &&
+                char === Char.CR &&
+                this.#peek(1) === Char.LF
+            ) {
+                this.#advance();
+                continue;
             }
 
             if (!isAllowedStringChar(char, this.#contextStack.current.stringDelim)) {
@@ -591,6 +608,7 @@ export class Lexer {
         this.#offset = 0;
         this.#row = 1;
         this.#col = 1;
+        this.#skipByteOrderMark();
         this.#contextStack.clear();
         this.#diagnostics.length = 0;
     }
@@ -691,7 +709,8 @@ function isIdentifierChar(codepoint) {
         (codepoint >= 0x61 && codepoint <= 0x7a) ||
         codepoint === 0x7e ||
         (codepoint >= 0xa1 && codepoint <= 0xd7ff) ||
-        (codepoint >= 0xe000 && codepoint <= 0x10ffff)
+        (codepoint >= 0xe000 && codepoint <= 0xfefe) ||
+        (codepoint >= 0xff00 && codepoint <= 0x10ffff)
     );
 }
 

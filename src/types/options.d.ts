@@ -39,8 +39,8 @@ export type EvaluatorOpts = {
     env?: Record<string, string | undefined>;
     state?: EvaluationState;
     /**
-     * Resolves `@import`, `@extends` and `load()` specifiers. Omit to use the default loader for
-     * the current environment, or pass `null` to disallow file access entirely.
+     * Resolves `@import` and `load()` specifiers. Omit to use the default loader for the current
+     * environment, or pass `null` to disallow file access entirely.
      */
     loadFile?: FileLoader | null;
     modifiers?: Record<string, ModifierFn>;

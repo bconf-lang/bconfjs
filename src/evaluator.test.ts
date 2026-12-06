@@ -338,6 +338,51 @@ describe("Variables", () => {
         );
     });
 
+    test("child assignments shadow parent constants", async () => {
+        assert.deepEqual(
+            await evalSource(`
+                    $$X = 1
+                    block { $$X = 2; inner = $$X }
+                    outer = $$X
+                `),
+            { block: { inner: 2 }, outer: 1 },
+        );
+    });
+
+    test("writes through variable keys at any path position", async () => {
+        assert.deepEqual(
+            await evalSource(`
+                    $c = { $s = 1; nested = { $b = 1 } }
+                    $c.$s = 2
+                    $c.nested.$b = 3
+                    first = $c.$s
+                    second = $c.nested.$b
+                    a = { $b = 1 }
+                    a.$b = 2
+                    updated = ref("a.$b")
+                `),
+            { first: 2, second: 3, a: {}, updated: 2 },
+        );
+    });
+
+    test("supports append and conditional assignment through variable keys", async () => {
+        assert.deepEqual(
+            await evalSource(`
+                    $c = { $list = [1]; $flag = 1 }
+                    $c.$list << 2
+                    $c.$flag ?= 2
+                    list = $c.$list
+                    flag = $c.$flag
+                `),
+            { list: [1, 2], flag: 1 },
+        );
+    });
+
+    test("rejects writes to undeclared and constant block variables", async () => {
+        await rejectSource("$c = { value = 1 }; $c.$missing = 2", /Undefined block variable/);
+        await rejectSource("$c = { $$K = 1 }; $c.$$K = 2", /Cannot modify constant/);
+    });
+
     test("assigns through mutable variable paths", async () => {
         assert.deepEqual(
             await evalSource(`

@@ -42,7 +42,7 @@ Named exports:
 
 ### File loading
 
-`@import`, `@extends`, and `bconf.load` read other files through a loader.
+`@import` and `bconf.load` read other files through a loader.
 
 - Omit `loadFile` to use the default loader for your environment. In Node.js it reads from disk,
   resolving relative specifiers against the importing file's directory. In browsers it fetches

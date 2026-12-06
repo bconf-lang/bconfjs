@@ -961,6 +961,26 @@ describe("Strings", () => {
         ]);
     });
 
+    test("accepts CRLF as one newline inside multi-line strings", () => {
+        expectTokens('"""line one\r\nline two"""', [
+            t(TokenTypes.TripleQuote, '"""', 0),
+            t(TokenTypes.Text, "line one\r\nline two", 3),
+            t(TokenTypes.TripleQuote, '"""', 21, 2),
+            t(TokenTypes.EOF, "", 24, 2),
+        ]);
+    });
+
+    test("still rejects CR in single-line strings", () => {
+        expectTokens('"line\r\nbreak"', [
+            t(TokenTypes.DoubleQuote, '"', 0),
+            t(TokenTypes.Text, "line", 1),
+            t(TokenTypes.Illegal, "\r\n", 5),
+            t(TokenTypes.Text, "break", 7, 2),
+            t(TokenTypes.DoubleQuote, '"', 12, 2),
+            t(TokenTypes.EOF, "", 13, 2),
+        ]);
+    });
+
     test("does not create empty text token at end of string when illegal character is the last char in string", () => {
         expectTokens('"string\b"', [
             t(TokenTypes.DoubleQuote, '"', 0),
@@ -2112,6 +2132,37 @@ describe("Edge cases", () => {
         expectTokens("", [t(TokenTypes.EOF, "", 0)]);
     });
 
+    test("skips one leading byte order mark", () => {
+        expectTokens("\uFEFFhost", [
+            t(TokenTypes.Identifier, "host", 1),
+            t(TokenTypes.EOF, "", 5),
+        ]);
+    });
+
+    test("rejects a byte order mark outside strings and comments", () => {
+        expectTokens("a=\uFEFF1", [
+            t(TokenTypes.Identifier, "a", 0),
+            t(TokenTypes.AssignOp, "=", 1),
+            t(TokenTypes.Illegal, "\uFEFF", 2),
+            t(TokenTypes.Integer, "1", 3),
+            t(TokenTypes.EOF, "", 4),
+        ]);
+    });
+
+    test("allows a byte order mark inside strings and comments", () => {
+        expectTokens('"a\uFEFFb"', [
+            t(TokenTypes.DoubleQuote, '"', 0),
+            t(TokenTypes.Text, "a\uFEFFb", 1),
+            t(TokenTypes.DoubleQuote, '"', 4),
+            t(TokenTypes.EOF, "", 5),
+        ]);
+        expectTokens("// a\uFEFFb", [
+            t(TokenTypes.Comment, "//", 0),
+            t(TokenTypes.Text, " a\uFEFFb", 2),
+            t(TokenTypes.EOF, "", 6),
+        ]);
+    });
+
     test("should handle only whitespace", () => {
         expectTokens("   \t   ", [t(TokenTypes.EOF, "", 7)]);
     });
@@ -2170,6 +2221,18 @@ describe("Reset", () => {
         assertTokens(lexer.tokenize(), [
             t(TokenTypes.Identifier, "baz", 0),
             t(TokenTypes.EOF, "", 3),
+        ]);
+    });
+
+    test("skips a leading byte order mark after reset", () => {
+        const lexer = new Lexer("first");
+
+        lexer.tokenize();
+        lexer.reset("\uFEFFsecond");
+
+        assertTokens(lexer.tokenize(), [
+            t(TokenTypes.Identifier, "second", 1),
+            t(TokenTypes.EOF, "", 7),
         ]);
     });
 

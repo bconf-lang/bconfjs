@@ -1155,6 +1155,45 @@ describe("Floats", () => {
         );
     });
 
+    test("parses leading zeros in the fractional part", () => {
+        const sources = [
+            { source: "value = 0.05", expected: 0.05 },
+            { source: "value = 1.05", expected: 1.05 },
+            { source: "value = 1.005e2", expected: 100.5 },
+            { source: "value = 1.0_5", expected: 1.05 },
+        ];
+
+        for (const { source, expected } of sources) {
+            assertDocument(
+                source,
+                keyValue(
+                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    "=",
+                    float(expected, locate(source, 8)),
+                    locate(source, 0),
+                ),
+            );
+        }
+    });
+
+    test("rejects numeric literals that overflow", () => {
+        assert.throws(() => parse("value = 1e400"), /out of range/);
+        assert.throws(() => parse("value = -1e400"), /out of range/);
+    });
+
+    test("accepts numeric literals that underflow", () => {
+        const source = "value = 1e-400";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                float(0, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
     test("does not combine a decimal point separated by whitespace", () => {
         assert.throws(() => parse("value = 1 . 5"), /Expected a newline or semicolon/);
     });
@@ -1253,6 +1292,23 @@ describe("Strings", () => {
                 keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
                 "=",
                 string([text("line one\n\tline two", locate(source, 11))], true, locate(source, 8)),
+                locate(source, 0),
+            ),
+        );
+    });
+
+    test("normalizes CRLF in multi-line strings", () => {
+        const source = 'value = """line one\r\nline two"""';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                "=",
+                string(
+                    [text("line one\nline two", locate(source, 11))],
+                    true,
+                    locate(source, 8),
+                ),
                 locate(source, 0),
             ),
         );
@@ -2948,8 +3004,8 @@ describe("Directives", () => {
 
     test("parses string arguments", () => {
         assertDocument(
-            '@extends "./base.bconf"\n',
-            directive("@extends", [string([text("./base.bconf", loc(10))], false, loc(9))], loc(0)),
+            '@include "./base.bconf"\n',
+            directive("@include", [string([text("./base.bconf", loc(10))], false, loc(9))], loc(0)),
         );
     });
 

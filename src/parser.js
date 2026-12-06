@@ -42,7 +42,7 @@
 
 import { ErrorCode, ParseError } from "./errors.js";
 import { Char, Lexer, TokenTypes } from "./lexer.js";
-import { parseNumericLiteral } from "./utils.js";
+import { parseNumericLiteral, VALID_NUMBER_REGEX } from "./utils.js";
 import {
     createArrayLiteralNode,
     createBadExpression,
@@ -879,7 +879,7 @@ export class Parser {
 
         if (token.type === TokenTypes.Float) {
             this.#advance();
-            return createFloatLiteralNode(parseNumericLiteral(token.literal), token.loc);
+            return this.#createNumberLiteral(token, token.literal, true);
         }
 
         if (token.type !== TokenTypes.Integer) {
@@ -898,19 +898,45 @@ export class Parser {
         if (
             dot.type === TokenTypes.Dot &&
             isAdjacent(token, dot) &&
-            (fraction.type === TokenTypes.Integer || fraction.type === TokenTypes.Float) &&
+            (fraction.type === TokenTypes.Integer ||
+                fraction.type === TokenTypes.Float ||
+                fraction.type === TokenTypes.Identifier) &&
             isAdjacent(dot, fraction)
         ) {
-            this.#advance();
-            this.#advance();
+            const source = `${token.literal}.${fraction.literal}`;
 
-            return createFloatLiteralNode(
-                parseNumericLiteral(`${token.literal}.${fraction.literal}`),
-                token.loc,
+            if (VALID_NUMBER_REGEX.test(source)) {
+                this.#advance();
+                this.#advance();
+
+                return this.#createNumberLiteral(token, source, true);
+            }
+        }
+
+        return this.#createNumberLiteral(token, token.literal, false);
+    }
+
+    /**
+     * @param {Token} token
+     * @param {string} source
+     * @param {boolean} isFloat
+     * @returns {Expression}
+     */
+    #createNumberLiteral(token, source, isFloat) {
+        const value = parseNumericLiteral(source);
+
+        if (!Number.isFinite(value)) {
+            return this.#errorAt(
+                token,
+                ErrorCode.PARSE_NUMBER_OUT_OF_RANGE,
+                { literal: source },
+                createBadExpression,
             );
         }
 
-        return createIntLiteralNode(parseNumericLiteral(token.literal), token.loc);
+        return isFloat
+            ? createFloatLiteralNode(value, token.loc)
+            : createIntLiteralNode(value, token.loc);
     }
 
     /** @returns {StringLiteralNode | BadExpression} */
@@ -960,7 +986,9 @@ export class Parser {
             switch (token.type) {
                 case TokenTypes.Text:
                     this.#advance();
-                    chunks.push(createTextChunk(token.literal, token.loc));
+                    chunks.push(
+                        createTextChunk(token.literal.replaceAll("\r\n", "\n"), token.loc),
+                    );
                     break;
                 case TokenTypes.EscapeSequence: {
                     this.#advance();

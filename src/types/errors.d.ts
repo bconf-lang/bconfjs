@@ -20,6 +20,7 @@ export declare const ErrorCode: {
     readonly PARSE_EXPECTED_BRACKET_AFTER_KEY: "parse.expected-bracket-after-key";
     readonly PARSE_EXPECTED_VALUE: "parse.expected-value";
     readonly PARSE_EXPECTED_NUMBER: "parse.expected-number";
+    readonly PARSE_NUMBER_OUT_OF_RANGE: "parse.number-out-of-range";
     readonly PARSE_EXPECTED_STRING: "parse.expected-string";
     readonly PARSE_EXPECTED_VARIABLE: "parse.expected-variable";
     readonly PARSE_EXPECTED_MODIFIER_NAME: "parse.expected-modifier-name";
@@ -103,10 +104,11 @@ export declare const ErrorCode: {
     readonly EVAL_CONTAINS_VALUE_TYPE: "eval.contains-value-type";
     readonly EVAL_LEN_SOURCE_TYPE: "eval.len-source-type";
     readonly EVAL_TRIM_SIDE: "eval.trim-side";
+    readonly EVAL_CLAMP_RANGE: "eval.clamp-range";
     readonly EVAL_DIRECTIVE_PATH_ARGUMENT: "eval.directive-path-argument";
-    readonly EVAL_EXTENDS_ARG_COUNT: "eval.extends-arg-count";
     readonly EVAL_IMPORT_ARG_COUNT: "eval.import-arg-count";
     readonly EVAL_IMPORT_SELECTION_TYPE: "eval.import-selection-type";
+    readonly EVAL_IMPORT_SELECTION_INVALID: "eval.import-selection-invalid";
     readonly EVAL_IMPORT_NOT_EXPORTED: "eval.import-not-exported";
     readonly EVAL_EXPORT_ARGUMENT: "eval.export-argument";
     readonly EVAL_CUSTOM: "eval.custom";

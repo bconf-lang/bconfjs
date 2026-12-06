@@ -1,45 +1,27 @@
-/**
- * @import {Diagnostic} from "../types/diagnostics.js"
- * @import {
- *   Token,
- *   TokenType
- * } from "../types/tokens.js"
- */
-/** @import {ErrorCodeValue} from "./errors.js" */
-
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
     BconfError,
-    ErrorCode,
-    ErrorMessages,
     EvaluationError,
     LexError,
     ParseError,
-    describeToken,
-    describeValue,
     formatDiagnostic,
     formatReason,
-    quoteLiteral,
 } from "./errors.js";
+import { describeToken, describeValue, quoteLiteral } from "./utils.js";
+import { ErrorCode, ErrorMessages, type ErrorCodeValue } from "./constants.js";
+import type { Token, TokenType } from "../types/tokens.d.ts";
+import type { Diagnostic } from "./diagnostics.d.ts";
 
-/**
- * @param {number} offset
- * @param {number} [row]
- * @param {number} [col]
- * @returns {{ offset: number; row: number; col: number }}
- */
-function loc(offset, row = 1, col = offset + 1) {
+function loc(
+    offset: number,
+    row = 1,
+    col = offset + 1,
+): { offset: number; row: number; col: number } {
     return { offset, row, col };
 }
 
-/**
- * @param {TokenType} type
- * @param {string} literal
- * @param {number} offset
- * @returns {Token}
- */
-function token(type, literal, offset) {
+function token(type: TokenType, literal: string, offset: number): Token {
     return { type, literal, loc: loc(offset) };
 }
 
@@ -167,7 +149,7 @@ describe("BconfError", () => {
 
     test("throws when a code has no message template", () => {
         assert.throws(
-            () => new BconfError(/** @type {ErrorCodeValue} */ ("missing.code")),
+            () => new BconfError("missing.code" as ErrorCodeValue),
             /Missing error message template/,
         );
     });
@@ -233,8 +215,7 @@ describe("formatReason", () => {
 describe("formatDiagnostic", () => {
     test("renders a source frame with a caret", () => {
         const source = "value = ${}";
-        /** @type {Diagnostic} */
-        const diagnostic = {
+        const diagnostic: Diagnostic = {
             severity: "error",
             code: ErrorCode.PARSE_EXPECTED_VALUE,
             reason: "Expected a value but found `}`",
@@ -251,8 +232,7 @@ describe("formatDiagnostic", () => {
     });
 
     test("underlines the requested span", () => {
-        /** @type {Diagnostic} */
-        const diagnostic = {
+        const diagnostic: Diagnostic = {
             severity: "error",
             code: ErrorCode.PARSE_EXPECTED_VALUE,
             reason: "bad",
@@ -266,8 +246,7 @@ describe("formatDiagnostic", () => {
     });
 
     test("omits the source frame when no source is provided", () => {
-        /** @type {Diagnostic} */
-        const diagnostic = {
+        const diagnostic: Diagnostic = {
             severity: "error",
             code: ErrorCode.PARSE_EXPECTED_VALUE,
             reason: "bad",
@@ -280,8 +259,7 @@ describe("formatDiagnostic", () => {
     });
 
     test("renders hints and related information", () => {
-        /** @type {Diagnostic} */
-        const diagnostic = {
+        const diagnostic: Diagnostic = {
             severity: "error",
             code: ErrorCode.PARSE_UNTERMINATED_BLOCK,
             reason: "Unclosed block",

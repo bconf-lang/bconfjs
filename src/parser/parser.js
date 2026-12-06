@@ -24,14 +24,14 @@
  *   StringLiteralNode,
  *   VariablePathNode
  * } from "../ast/nodes.js"
+ * @import {ErrorCodeValue} from "../diagnostics/constants.js"
  * @import {
  *   Diagnostic,
  *   ErrorParams,
  *   ParseResult,
  *   RelatedInformation,
  *   SourceLocation
- * } from "../types/diagnostics.js"
- * @import {ErrorCodeValue} from "../types/errors.js"
+ * } from "../diagnostics/diagnostics.d.ts"
  * @import {ParserOpts} from "../types/options.js"
  * @import {
  *   Token,
@@ -39,7 +39,7 @@
  * } from "../types/tokens.js"
  */
 
-import { ErrorCode, ParseError } from "../diagnostics/errors.js";
+import { ErrorCode, ParseError } from "../diagnostics/index.js";
 import { Char, Lexer, TokenTypes } from "../lexer/lexer.js";
 import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../utils.js";
 import {

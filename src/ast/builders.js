@@ -1,5 +1,5 @@
 /**
- * @import {SourceLocation} from "../types/diagnostics.js"
+ * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {
  *   ArrayLiteralNode,
  *   BadExpression,

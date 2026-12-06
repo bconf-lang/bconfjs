@@ -10,7 +10,7 @@ export {
     formatDiagnostic,
     LexError,
     ParseError,
-} from "./diagnostics/errors.js";
+} from "./diagnostics/index.js";
 
 /**
  * @param {string} source

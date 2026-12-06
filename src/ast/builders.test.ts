@@ -38,7 +38,7 @@ import type {
     StringChunk,
     VariableKeyComponent,
 } from "./nodes.js";
-import type { SourceLocation } from "../types/diagnostics.js";
+import type { SourceLocation } from "../diagnostics/diagnostics.js";
 
 const location: SourceLocation = { offset: 10, row: 2, col: 3 };
 const identifierNode: IdentifierNode = { type: "identifier", name: "key", loc: location };

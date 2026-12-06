@@ -44,6 +44,10 @@
         "./ast": {
             "types": "./src/ast/index.d.ts",
             "default": "./src/ast/index.js"
+        },
+        "./diagnostics": {
+            "types": "./src/diagnostics/index.d.ts",
+            "default": "./src/diagnostics/index.js"
         }
     },
     "scripts": {

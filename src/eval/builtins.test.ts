@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode } from "../diagnostics/errors.js";
+import { ErrorCode } from "../diagnostics/index.js";
 import { parse } from "../parser/parser.js";
 import { EvaluationError, evaluate } from "./evaluator.js";
 import type { EvaluatorOpts } from "../types/options.js";

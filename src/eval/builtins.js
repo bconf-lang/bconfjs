@@ -34,7 +34,8 @@ import {
     createTextChunk,
     createVariableKeyComponent,
 } from "../ast/builders.js";
-import { ErrorCode, describeValue } from "../diagnostics/errors.js";
+import { ErrorCode } from "../diagnostics/constants.js";
+import { describeValue } from "../diagnostics/utils.js";
 import {
     isFloatNumberSource,
     isVariableShorthand,

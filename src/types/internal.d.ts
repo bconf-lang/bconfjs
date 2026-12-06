@@ -39,12 +39,11 @@ import type {
     ExportedVariable,
 } from "./evaluation.js";
 import type { EvaluatorOpts, LexerOpts, ParserOpts } from "./options.js";
-import type { ParseResult, SourceLocation, Diagnostic } from "./diagnostics.js";
+import type { ParseResult, SourceLocation, Diagnostic } from "../diagnostics/diagnostics.js";
 import type { Token, TokenType } from "./tokens.js";
 
-export * from "./errors.js";
 export type * from "./tokens.js";
-export type * from "./diagnostics.js";
+export type * from "../diagnostics/diagnostics.js";
 export type * from "../ast/builders.js";
 export type * from "./options.js";
 export type * from "./evaluation.js";

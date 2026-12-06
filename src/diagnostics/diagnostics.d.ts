@@ -1,6 +1,6 @@
-import type { DocumentNode } from "../ast/nodes.js";
-import type { ErrorCodeValue } from "./errors.js";
-import type { Token } from "./tokens.js";
+import type { DocumentNode } from "../ast/nodes.d.ts";
+import type { ErrorCodeValue } from "./constants.js";
+import type { Token } from "../types/tokens.js";
 
 export type ErrorParams = {
     found?: Token | undefined;

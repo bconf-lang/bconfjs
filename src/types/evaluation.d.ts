@@ -11,9 +11,14 @@ import type {
     NullLiteralNode,
     Statement,
     StringLiteralNode,
-} from "../ast/nodes.js";
-import type { ErrorParams, RelatedInformation, SourceLocation } from "./diagnostics.js";
-import type { ErrorCodeValue, EvaluationError } from "./errors.js";
+} from "../ast/nodes.d.ts";
+import type {
+    ErrorParams,
+    RelatedInformation,
+    SourceLocation,
+} from "../diagnostics/diagnostics.d.ts";
+import type { ErrorCodeValue } from "../diagnostics/constants.js";
+import type { EvaluationError } from "../diagnostics/errors.js";
 
 export type MaybePromise<T> = T | Promise<T>;
 

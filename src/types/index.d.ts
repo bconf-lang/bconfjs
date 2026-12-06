@@ -11,7 +11,12 @@ export {
     ParseError,
 } from "./errors.js";
 export type { ErrorCodeValue, ErrorOptions } from "./errors.js";
-export type { Diagnostic, ErrorParams, RelatedInformation, SourceLocation } from "./diagnostics.js";
+export type {
+    Diagnostic,
+    ErrorParams,
+    RelatedInformation,
+    SourceLocation,
+} from "../diagnostics/diagnostics.js";
 export type {
     DirectiveFn,
     DirectiveResult,

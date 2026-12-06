@@ -7,7 +7,7 @@
  * @import {EvaluatedValue} from "./types/evaluation.js"
  */
 
-import { ErrorCode, EvaluationError } from "./diagnostics/errors.js";
+import { ErrorCode, EvaluationError } from "./diagnostics/index.js";
 
 export const VALID_INT_REGEX = /[+-]?(?:0|[1-9]\d*(?:_\d+)*)/;
 export const VALID_NUMBER_REGEX = new RegExp(

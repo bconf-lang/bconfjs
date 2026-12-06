@@ -32,7 +32,7 @@
  *   VariablePathNode
  * } from "./nodes.js"
  */
-import type { SourceLocation } from "../types/diagnostics.js";
+import type { SourceLocation } from "../diagnostics/diagnostics.js";
 import type {
     ArrayLiteralNode,
     BadExpression,

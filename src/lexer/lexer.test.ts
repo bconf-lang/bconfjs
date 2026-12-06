@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, LexError } from "../diagnostics/errors.js";
+import { ErrorCode, LexError } from "../diagnostics/index.js";
 import { Lexer, TokenTypes, tokenize } from "./lexer.js";
 import type { LexerOpts } from "../types/options.js";
 import type { Token, TokenType } from "../types/tokens.js";

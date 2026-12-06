@@ -1,9 +1,9 @@
 /**
  * @import {
  *   Diagnostic,
+ *   ErrorCodeValue,
  *   SourceLocation
- * } from "../types/diagnostics.js"
- * @import {ErrorCodeValue} from "../types/errors.js"
+ * } from "../diagnostics/index.js"
  * @import {LexerOpts} from "../types/options.js"
  * @import {
  *   Token,
@@ -11,7 +11,7 @@
  * } from "../types/tokens.js"
  */
 
-import { ErrorCode, LexError } from "../diagnostics/errors.js";
+import { ErrorCode, LexError } from "../diagnostics/index.js";
 import { isFloatNumberSource, VALID_NUMBER_REGEX } from "../utils.js";
 
 const EOF = -1;

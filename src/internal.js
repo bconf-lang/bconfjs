@@ -1,4 +1,3 @@
-export * from "./diagnostics/errors.js";
 export { builtinDirectives, builtinModifiers } from "./eval/builtins.js";
 export { Evaluator, evaluate, load } from "./eval/evaluator.js";
 export { Lexer, TokenTypes, Char, tokenize } from "./lexer/lexer.js";

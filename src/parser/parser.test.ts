@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, ParseError } from "../diagnostics/errors.js";
+import { ErrorCode, ParseError } from "../diagnostics/index.js";
 import { Parser, parse as parseSource } from "./parser.js";
 import { TokenTypes, tokenize } from "../lexer/lexer.js";
 import {
@@ -31,7 +31,7 @@ import {
     createVariablePathNode as variable,
 } from "../ast/builders.js";
 import type { CommentNode, Statement } from "../ast/nodes.d.ts";
-import type { SourceLocation } from "../types/diagnostics.js";
+import type { SourceLocation } from "../diagnostics/diagnostics.js";
 import type { Token, TokenType } from "../types/tokens.js";
 
 type Commented = {

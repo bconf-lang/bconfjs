@@ -28,8 +28,8 @@
     "types": "./src/types/index.d.ts",
     "imports": {
         "#default-loader": {
-            "browser": "./src/loaders/default.browser.js",
-            "default": "./src/loaders/default.node.js"
+            "browser": "./src/eval/loaders/default.browser.js",
+            "default": "./src/eval/loaders/default.node.js"
         }
     },
     "exports": {

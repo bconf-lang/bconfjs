@@ -1,9 +1,9 @@
 /**
- * @import {Diagnostic} from "./types/diagnostics.js"
+ * @import {Diagnostic} from "../types/diagnostics.js"
  * @import {
  *   Token,
  *   TokenType
- * } from "./types/tokens.js"
+ * } from "../types/tokens.js"
  */
 /** @import {ErrorCodeValue} from "./errors.js" */
 

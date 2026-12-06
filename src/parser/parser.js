@@ -23,25 +23,25 @@
  *   StringChunk,
  *   StringLiteralNode,
  *   VariablePathNode
- * } from "./types/ast.js"
+ * } from "../types/ast.js"
  * @import {
  *   Diagnostic,
  *   ErrorParams,
  *   ParseResult,
  *   RelatedInformation,
  *   SourceLocation
- * } from "./types/diagnostics.js"
- * @import {ErrorCodeValue} from "./types/errors.js"
- * @import {ParserOpts} from "./types/options.js"
+ * } from "../types/diagnostics.js"
+ * @import {ErrorCodeValue} from "../types/errors.js"
+ * @import {ParserOpts} from "../types/options.js"
  * @import {
  *   Token,
  *   TokenType
- * } from "./types/tokens.js"
+ * } from "../types/tokens.js"
  */
 
-import { ErrorCode, ParseError } from "./errors.js";
-import { Char, Lexer, TokenTypes } from "./lexer.js";
-import { parseNumericLiteral, VALID_NUMBER_REGEX } from "./utils.js";
+import { ErrorCode, ParseError } from "../diagnostics/errors.js";
+import { Char, Lexer, TokenTypes } from "../lexer/lexer.js";
+import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../utils.js";
 import {
     createArrayLiteralNode,
     createBadExpression,
@@ -68,7 +68,7 @@ import {
     createTextChunk,
     createVariableKeyComponent,
     createVariablePathNode,
-} from "./nodes.js";
+} from "../ast/nodes.js";
 
 /**
  * @typedef {{

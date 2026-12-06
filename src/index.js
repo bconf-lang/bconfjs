@@ -1,7 +1,7 @@
 /** @import {DocumentNode} from "./types/ast.js" */
 
-import { evaluate, load } from "./evaluator.js";
-import { parse as parseSource } from "./parser.js";
+import { evaluate, load } from "./eval/evaluator.js";
+import { parse as parseSource } from "./parser/parser.js";
 
 export {
     BconfError,
@@ -10,7 +10,7 @@ export {
     formatDiagnostic,
     LexError,
     ParseError,
-} from "./errors.js";
+} from "./diagnostics/errors.js";
 
 /**
  * @param {string} source

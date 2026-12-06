@@ -4,9 +4,9 @@
  *   ErrorParams,
  *   RelatedInformation,
  *   SourceLocation
- * } from "./types/diagnostics.js"
- * @import {EvaluatedValue} from "./types/evaluation.js"
- * @import {Token} from "./types/tokens.js"
+ * } from "../types/diagnostics.js"
+ * @import {EvaluatedValue} from "../types/evaluation.js"
+ * @import {Token} from "../types/tokens.js"
  */
 
 /**

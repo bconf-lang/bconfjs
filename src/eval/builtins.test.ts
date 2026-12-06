@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode } from "./errors.js";
-import { parse } from "./parser.js";
+import { ErrorCode } from "../diagnostics/errors.js";
+import { parse } from "../parser/parser.js";
 import { EvaluationError, evaluate } from "./evaluator.js";
-import type { EvaluatorOpts } from "./types/options.js";
-import type { FileLoader } from "./types/evaluation.js";
+import type { EvaluatorOpts } from "../types/options.js";
+import type { FileLoader } from "../types/evaluation.js";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     return evaluate(parse(source).document, opts);
@@ -763,24 +763,18 @@ describe("Built-in directives", () => {
                 "/config.bconf": `host = "localhost"`,
             };
 
-            await rejectSource(
-                '@import "./config.bconf" { ...host }',
-                /modifier name/,
-                {
-                    filename: "/main.bconf",
-                    loadFile: makeLoader(files),
-                },
-            );
-            await rejectSource(
-                '@import "./config.bconf" { ...$rest[0] }',
-                /rest binding/,
-                { filename: "/main.bconf", loadFile: makeLoader(files) },
-            );
-            await rejectSource(
-                '@import "./config.bconf" { ...$rest; host }',
-                /rest binding/,
-                { filename: "/main.bconf", loadFile: makeLoader(files) },
-            );
+            await rejectSource('@import "./config.bconf" { ...host }', /modifier name/, {
+                filename: "/main.bconf",
+                loadFile: makeLoader(files),
+            });
+            await rejectSource('@import "./config.bconf" { ...$rest[0] }', /rest binding/, {
+                filename: "/main.bconf",
+                loadFile: makeLoader(files),
+            });
+            await rejectSource('@import "./config.bconf" { ...$rest; host }', /rest binding/, {
+                filename: "/main.bconf",
+                loadFile: makeLoader(files),
+            });
         });
 
         test("supports @import as a value with variable access", async () => {

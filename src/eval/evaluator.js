@@ -17,13 +17,13 @@
  *   StringLiteralNode,
  *   VariableKeyComponent,
  *   VariablePathNode
- * } from "./types/ast.js"
+ * } from "../types/ast.js"
  * @import {
  *   ErrorParams,
  *   RelatedInformation,
  *   SourceLocation
- * } from "./types/diagnostics.js"
- * @import {ErrorCodeValue} from "./types/errors.js"
+ * } from "../types/diagnostics.js"
+ * @import {ErrorCodeValue} from "../types/errors.js"
  * @import {
  *   DirectiveFn,
  *   DirectiveResult,
@@ -35,11 +35,11 @@
  *   LoadedFile,
  *   ModifierFn,
  *   ResolvedValue
- * } from "./types/evaluation.js"
- * @import {EvaluatorOpts} from "./types/options.js"
+ * } from "../types/evaluation.js"
+ * @import {EvaluatorOpts} from "../types/options.js"
  */
 
-import { parse } from "./parser.js";
+import { parse } from "../parser/parser.js";
 import {
     createArrayLiteralNode,
     createBlockLiteralNode,
@@ -49,13 +49,19 @@ import {
     createNullLiteralNode,
     createStringLiteralNode,
     createTextChunk,
-} from "./nodes.js";
+} from "../ast/nodes.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { defaultFileLoader } from "#default-loader";
-import { BconfError, ErrorCode, EvaluationError, describeValue, isErrorCode } from "./errors.js";
-import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
+import {
+    BconfError,
+    ErrorCode,
+    EvaluationError,
+    describeValue,
+    isErrorCode,
+} from "../diagnostics/errors.js";
+import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "../utils.js";
 
-export { EvaluationError } from "./errors.js";
+export { EvaluationError } from "../diagnostics/errors.js";
 
 /**
  * @typedef {object} Assignment

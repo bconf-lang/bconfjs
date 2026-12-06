@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, LexError } from "./errors.js";
+import { ErrorCode, LexError } from "../diagnostics/errors.js";
 import { Lexer, TokenTypes, tokenize } from "./lexer.js";
-import type { LexerOpts } from "./types/options.js";
-import type { Token, TokenType } from "./types/tokens.js";
+import type { LexerOpts } from "../types/options.js";
+import type { Token, TokenType } from "../types/tokens.js";
 
 type ExpectedToken = {
     type: TokenType;
@@ -2133,10 +2133,7 @@ describe("Edge cases", () => {
     });
 
     test("skips one leading byte order mark", () => {
-        expectTokens("\uFEFFhost", [
-            t(TokenTypes.Identifier, "host", 1),
-            t(TokenTypes.EOF, "", 5),
-        ]);
+        expectTokens("\uFEFFhost", [t(TokenTypes.Identifier, "host", 1), t(TokenTypes.EOF, "", 5)]);
     });
 
     test("rejects a byte order mark outside strings and comments", () => {

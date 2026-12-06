@@ -29,8 +29,8 @@
  *   TextChunk,
  *   VariableKeyComponent,
  *   VariablePathNode
- * } from "./types/ast.js"
- * @import {SourceLocation} from "./types/diagnostics.js"
+ * } from "../types/ast.js"
+ * @import {SourceLocation} from "../types/diagnostics.js"
  */
 
 /**

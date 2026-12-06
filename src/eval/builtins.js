@@ -8,7 +8,7 @@
  *   KeyComponent,
  *   KeyPathNode,
  *   StringLiteralNode
- * } from "./types/ast.js"
+ * } from "../types/ast.js"
  * @import {
  *   DirectiveFn,
  *   DirectiveResult,
@@ -17,7 +17,7 @@
  *   ExportedVariable,
  *   MaybePromise,
  *   ModifierFn
- * } from "./types/evaluation.js"
+ * } from "../types/evaluation.js"
  */
 
 import {
@@ -31,8 +31,8 @@ import {
     createStringLiteralNode,
     createTextChunk,
     createVariableKeyComponent,
-} from "./nodes.js";
-import { ErrorCode, describeValue } from "./errors.js";
+} from "../ast/nodes.js";
+import { ErrorCode, describeValue } from "../diagnostics/errors.js";
 import {
     isFloatNumberSource,
     isVariableShorthand,
@@ -41,7 +41,7 @@ import {
     primitiveToString,
     stringValue,
     VALID_NUMBER_REGEX,
-} from "./utils.js";
+} from "../utils.js";
 
 /**
  * @param {string} value
@@ -723,8 +723,7 @@ function findImportedValue(root, segments) {
                 return undefined;
             }
 
-            const index =
-                segment.index < 0 ? current.values.length + segment.index : segment.index;
+            const index = segment.index < 0 ? current.values.length + segment.index : segment.index;
             if (index < 0 || index >= current.values.length) {
                 return undefined;
             }
@@ -745,9 +744,7 @@ function findImportedValue(root, segments) {
 
             const first = item.path.segments[0];
             return (
-                first !== undefined &&
-                first.type !== "index" &&
-                keyComponentName(first) === name
+                first !== undefined && first.type !== "index" && keyComponentName(first) === name
             );
         });
 
@@ -773,8 +770,8 @@ function cloneImportedValue(value) {
 }
 
 /**
- * @param {import("./types/ast.js").Statement} statement
- * @returns {import("./types/ast.js").Statement}
+ * @param {import("../types/ast.js").Statement} statement
+ * @returns {import("../types/ast.js").Statement}
  */
 function cloneImportedStatement(statement) {
     return structuredClone(statement);
@@ -784,16 +781,13 @@ function cloneImportedStatement(statement) {
  * @param {string} name
  * @param {ExportedVariable} variable
  * @param {EvaluationContext} ctx
- * @returns {import("./types/ast.js").KeyValueNode}
+ * @returns {import("../types/ast.js").KeyValueNode}
  */
 function createImportVariable(name, variable, ctx) {
     const loc = ctx.loc;
 
     return createKeyValueNode(
-        createKeyPathNode(
-            [createVariableKeyComponent(name, variable.isConstant, loc)],
-            loc,
-        ),
+        createKeyPathNode([createVariableKeyComponent(name, variable.isConstant, loc)], loc),
         "=",
         variable.value,
         loc,
@@ -907,7 +901,7 @@ export const builtinDirectives = {
         }
 
         const { root, exports } = await ctx.evaluateFile(path);
-        /** @type {import("./types/ast.js").Statement[]} */
+        /** @type {import("../types/ast.js").Statement[]} */
         const body = [];
 
         if (selection === undefined) {
@@ -960,7 +954,7 @@ export const builtinDirectives = {
         }
 
         if (rest !== undefined) {
-            /** @type {import("./types/ast.js").Statement[]} */
+            /** @type {import("../types/ast.js").Statement[]} */
             const restBody = [];
 
             for (const statement of root.body) {

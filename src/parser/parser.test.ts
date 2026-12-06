@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, ParseError } from "./errors.js";
+import { ErrorCode, ParseError } from "../diagnostics/errors.js";
 import { Parser, parse as parseSource } from "./parser.js";
-import { TokenTypes, tokenize } from "./lexer.js";
+import { TokenTypes, tokenize } from "../lexer/lexer.js";
 import {
     createArrayLiteralNode as array,
     createBadExpression,
@@ -29,10 +29,10 @@ import {
     createTextChunk as text,
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
-} from "./nodes.js";
-import type { CommentNode, Statement } from "./types/ast.js";
-import type { SourceLocation } from "./types/diagnostics.js";
-import type { Token, TokenType } from "./types/tokens.js";
+} from "../ast/nodes.js";
+import type { CommentNode, Statement } from "../types/ast.js";
+import type { SourceLocation } from "../types/diagnostics.js";
+import type { Token, TokenType } from "../types/tokens.js";
 
 type Commented = {
     leadingComments?: CommentNode[];
@@ -1304,11 +1304,7 @@ describe("Strings", () => {
             keyValue(
                 keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
                 "=",
-                string(
-                    [text("line one\nline two", locate(source, 11))],
-                    true,
-                    locate(source, 8),
-                ),
+                string([text("line one\nline two", locate(source, 11))], true, locate(source, 8)),
                 locate(source, 0),
             ),
         );

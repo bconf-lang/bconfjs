@@ -2,17 +2,17 @@
  * @import {
  *   Diagnostic,
  *   SourceLocation
- * } from "./types/diagnostics.js"
- * @import {ErrorCodeValue} from "./types/errors.js"
- * @import {LexerOpts} from "./types/options.js"
+ * } from "../types/diagnostics.js"
+ * @import {ErrorCodeValue} from "../types/errors.js"
+ * @import {LexerOpts} from "../types/options.js"
  * @import {
  *   Token,
  *   TokenType
- * } from "./types/tokens.js"
+ * } from "../types/tokens.js"
  */
 
-import { ErrorCode, LexError } from "./errors.js";
-import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
+import { ErrorCode, LexError } from "../diagnostics/errors.js";
+import { isFloatNumberSource, VALID_NUMBER_REGEX } from "../utils.js";
 
 const EOF = -1;
 const UNICODE_SHORT_ESCAPE_LENGTH = 4;

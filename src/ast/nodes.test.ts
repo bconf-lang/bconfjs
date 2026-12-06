@@ -37,8 +37,8 @@ import type {
     Statement,
     StringChunk,
     VariableKeyComponent,
-} from "./types/ast.js";
-import type { SourceLocation } from "./types/diagnostics.js";
+} from "../types/ast.js";
+import type { SourceLocation } from "../types/diagnostics.js";
 
 const location: SourceLocation = { offset: 10, row: 2, col: 3 };
 const identifierNode: IdentifierNode = { type: "identifier", name: "key", loc: location };

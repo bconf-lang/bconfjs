@@ -7,7 +7,6 @@
  *   CommentNode,
  *   DirectiveNode,
  *   DocumentNode,
- *   EmbeddedValueChunk,
  *   Expression,
  *   IdentifierNode,
  *   IndexComponent,
@@ -986,9 +985,7 @@ export class Parser {
             switch (token.type) {
                 case TokenTypes.Text:
                     this.#advance();
-                    chunks.push(
-                        createTextChunk(token.literal.replaceAll("\r\n", "\n"), token.loc),
-                    );
+                    chunks.push(createTextChunk(token.literal.replaceAll("\r\n", "\n"), token.loc));
                     break;
                 case TokenTypes.EscapeSequence: {
                     this.#advance();

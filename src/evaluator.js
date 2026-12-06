@@ -340,12 +340,13 @@ export class Evaluator {
     /**
      * Loads, parses and evaluates a file through the configured file loader.
      *
+     * @template {Record<string, unknown>} T
      * @param {string} specifier
-     * @returns {Promise<ResolvedValue>}
+     * @returns {Promise<T>}
      */
     async load(specifier) {
         const { root } = await this.evaluateFile(specifier);
-        return toResolvedValue(root);
+        return /** @type {T} */ (toResolvedValue(root));
     }
 
     /**
@@ -1258,8 +1259,8 @@ export class Evaluator {
     }
 
     /**
-     * Writes through a variable-key segment to a variable declared by the block that the path
-     * leads to. Variables are never created through a path.
+     * Writes through a variable-key segment to a variable declared by the block that the path leads
+     * to. Variables are never created through a path.
      *
      * @param {BlockLiteralNode} block
      * @param {VariableKeyComponent} segment
@@ -1795,9 +1796,10 @@ export async function evaluate(document, opts) {
 }
 
 /**
+ * @template {Record<string, unknown>} T
  * @param {string} specifier
  * @param {EvaluatorOpts} [opts]
- * @returns {Promise<ResolvedValue>}
+ * @returns {Promise<T>}
  */
 export async function load(specifier, opts) {
     return new Evaluator(opts).load(specifier);

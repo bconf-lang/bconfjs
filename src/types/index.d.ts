@@ -9,14 +9,12 @@ export {
     formatDiagnostic,
     LexError,
     ParseError,
-} from "./errors.js";
-export type { ErrorCodeValue, ErrorOptions } from "./errors.js";
-export type {
+    ErrorCodeValue,
     Diagnostic,
     ErrorParams,
     RelatedInformation,
     SourceLocation,
-} from "../diagnostics/diagnostics.js";
+} from "../diagnostics/index.js";
 export type {
     DirectiveFn,
     DirectiveResult,
@@ -26,7 +24,7 @@ export type {
     LoadedFile,
     ModifierFn,
     ResolvedValue,
-} from "./evaluation.js";
+} from "../eval/index.js";
 export type { EvaluatorOpts } from "./options.js";
 
 export interface ParseOptions {

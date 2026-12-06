@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ErrorCode } from "../diagnostics/index.js";
 import { parse } from "../parser/parser.js";
-import { EvaluationError, evaluate } from "./evaluator.js";
-import type { EvaluatorOpts } from "../types/options.js";
-import type { FileLoader } from "../types/evaluation.js";
+import { EvaluationError, Evaluator } from "./evaluator.js";
+import type { FileLoader, EvaluatorOpts } from "./index.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    return evaluate(parse(source).document, opts);
+    const document = parse(source).document;
+    return new Evaluator(opts).evaluate(document);
 }
 
 /**

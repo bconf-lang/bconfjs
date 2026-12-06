@@ -12,6 +12,34 @@ import type {
     Statement,
     StringLiteralNode,
 } from "../ast/nodes.d.ts";
+
+import { Evaluator } from "./evaluator.js";
+
+export type EvaluatorOpts = {
+    filename?: string;
+    env?: Record<string, string | undefined>;
+    state?: EvaluationState;
+    /**
+     * Resolves `@import` and `load()` specifiers. Omit to use the default loader for the current
+     * environment, or pass `null` to disallow file access entirely.
+     */
+    loadFile?: FileLoader | null;
+    modifiers?: Record<string, ModifierFn>;
+    directives?: Record<string, DirectiveFn>;
+};
+
+export declare function evaluate(
+    document: DocumentNode,
+    opts?: EvaluatorOpts,
+): Promise<ResolvedValue>;
+
+export declare function load<T extends Record<string, unknown>>(
+    specifier: string,
+    opts?: EvaluatorOpts,
+): Promise<T>;
+
+export { Evaluator };
+
 import type {
     ErrorParams,
     RelatedInformation,

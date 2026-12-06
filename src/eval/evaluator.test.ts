@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { parse } from "../parser/parser.js";
-import { EvaluationError, evaluate } from "./evaluator.js";
+import { Evaluator, EvaluationError } from "./evaluator.js";
 import {
     createArrayLiteralNode,
     createBlockLiteralNode,
@@ -16,13 +16,13 @@ import {
     createTextChunk,
     createVariableKeyComponent,
 } from "../ast/builders.js";
-import type { EvaluatedValue } from "../types/evaluation.js";
-import type { EvaluatorOpts } from "../types/options.js";
+import type { EvaluatedValue, EvaluatorOpts } from "./index.d.ts";
 import type { KeyValueNode } from "../ast/nodes.d.ts";
 import type { SourceLocation } from "../diagnostics/diagnostics.js";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    return evaluate(parse(source).document, opts);
+    const document = parse(source).document;
+    return new Evaluator(opts).evaluate(document);
 }
 
 /**
@@ -1334,9 +1334,9 @@ describe("Comments", () => {
 
 describe("Error handling", () => {
     test("rejects bad syntax nodes", async () => {
-        await assert.rejects(
-            evaluate(parse("value = ", { recover: true }).document),
-            /Cannot evaluate.*invalid syntax/,
-        );
+        await assert.rejects(() => {
+            const document = parse("value = ", { recover: true }).document;
+            return new Evaluator().evaluate(document);
+        }, /Cannot evaluate.*invalid syntax/);
     });
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
-import type { LoadedFile } from "../../types/evaluation.js";
+import type { LoadedFile } from "../index.d.ts";
 
 // default.browser.js reads `window`, which only the browser tsconfig declares. It is loaded at
 // runtime so the Node type-check never reaches it.

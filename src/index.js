@@ -1,6 +1,6 @@
 /** @import {DocumentNode} from "./ast/nodes.d.ts" */
 
-import { evaluate, load } from "./eval/evaluator.js";
+import { evaluate, load } from "./eval/index.js";
 import { parse as parseSource } from "./parser/parser.js";
 
 export {

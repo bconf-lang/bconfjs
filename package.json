@@ -48,6 +48,10 @@
         "./diagnostics": {
             "types": "./src/diagnostics/index.d.ts",
             "default": "./src/diagnostics/index.js"
+        },
+        "./eval": {
+            "types": "./src/eval/index.d.ts",
+            "default": "./src/eval/index.js"
         }
     },
     "scripts": {

@@ -1,5 +1,3 @@
-import type { DirectiveFn, EvaluationState, FileLoader, ModifierFn } from "./evaluation.js";
-
 export type LexerOpts = {
     /**
      * Whether or not an error should be thrown when encountering an illegal token. By default,
@@ -32,17 +30,4 @@ export type ParserOpts = {
      * @default 100
      */
     maxDiagnostics?: number | undefined;
-};
-
-export type EvaluatorOpts = {
-    filename?: string;
-    env?: Record<string, string | undefined>;
-    state?: EvaluationState;
-    /**
-     * Resolves `@import` and `load()` specifiers. Omit to use the default loader for the current
-     * environment, or pass `null` to disallow file access entirely.
-     */
-    loadFile?: FileLoader | null;
-    modifiers?: Record<string, ModifierFn>;
-    directives?: Record<string, DirectiveFn>;
 };

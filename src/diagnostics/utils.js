@@ -1,5 +1,5 @@
 /**
- * @import {EvaluatedValue} from "../types/evaluation.js"
+ * @import {EvaluatedValue} from "../eval/index.d.ts"
  * @import {Token} from "../types/tokens.js"
  * @import {ErrorCodeValue} from "./constants.js"
  */

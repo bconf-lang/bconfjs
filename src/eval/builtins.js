@@ -19,7 +19,7 @@
  *   ExportedVariable,
  *   MaybePromise,
  *   ModifierFn
- * } from "../types/evaluation.js"
+ * } from "./index.d.ts"
  */
 
 import {

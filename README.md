@@ -16,8 +16,8 @@ const config = await bconf.load("./config.bconf");
 
 The default export has three functions:
 
-- `bconf.parse(source, opts?)` parses source text into a document. It throws a `LexError` or
-  `ParseError` on the first syntax error. `opts.filename` is attached to error locations.
+- `bconf.parse(source, opts?)` parses source text into a document. It throws a `BconfError` on the
+  first syntax error. `opts.filename` is attached to error locations.
 - `bconf.evaluate(document, opts?)` evaluates a parsed document and returns a plain JavaScript
   value. Each call starts from an empty scope.
 - `bconf.load(specifier, opts?)` reads a file through the file loader, then parses and evaluates
@@ -25,10 +25,8 @@ The default export has three functions:
 
 Named exports:
 
-- `BconfError`, `LexError`, `ParseError`, `EvaluationError`: error classes. Each error has a
-  stable `code` from `ErrorCode`.
+- `BconfError`: the error class. Use `error.code` to identify its phase and failure.
 - `ErrorCode`: every error code value, such as `ErrorCode.EVAL_NO_FILE_LOADER`.
-- `formatDiagnostic(diagnostic, source?)`: renders a diagnostic with an optional source frame.
 
 ### Options
 
@@ -62,9 +60,9 @@ const config = await bconf.load("config.bconf", {
 Each stage of the pipeline is exposed as its own entrypoint:
 
 - `bconfjs/ast`: AST node types and builder functions.
-- `bconfjs/diagnostics`: error classes, error codes, and diagnostic types.
+- `bconfjs/diagnostics`: error classes, error codes, diagnostic types, and `formatDiagnostic`.
 - `bconfjs/eval`: evaluator, built-in modifiers and directives, and the default file loader.
-- `bconfjs/lexer`: lexer, token types, and the `tokenize` helper.
+- `bconfjs/lexer`: lexer, token types, and the `tokenize` helper, which returns `{ tokens, diagnostics }`.
 - `bconfjs/parser`: parser, parser options, and parse results.
 
 Use these for custom tooling, such as editor integrations that need diagnostics and error
@@ -74,4 +72,12 @@ recovery:
 import { parse } from "bconfjs/parser";
 
 const { document, diagnostics } = parse(source, { recover: true });
+```
+
+Tokenize directly when needed:
+
+```js
+import { tokenize } from "bconfjs/lexer";
+
+const { tokens, diagnostics } = tokenize(source);
 ```

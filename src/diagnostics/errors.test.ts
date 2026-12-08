@@ -1,13 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import {
-    BconfError,
-    EvaluationError,
-    LexError,
-    ParseError,
-    formatDiagnostic,
-    formatReason,
-} from "./errors.js";
+import { BconfError, formatReason } from "./errors.js";
+import { formatDiagnostic } from "./format.js";
 import { describeToken, describeValue, quoteLiteral } from "./utils.js";
 import { ErrorCode, ErrorMessages, type ErrorCodeValue } from "./constants.js";
 import type { Token, TokenType } from "../lexer/index.d.ts";
@@ -37,25 +31,12 @@ describe("ErrorCode", () => {
 });
 
 describe("ErrorMessages", () => {
-    test("is frozen", () => {
+    test("has a message formatter for every error code", () => {
         assert.equal(Object.isFrozen(ErrorMessages), true);
-    });
 
-    test("has a template for every error code", () => {
         for (const code of Object.values(ErrorCode)) {
-            assert.equal(
-                typeof ErrorMessages[code],
-                "function",
-                `missing message template for ${code}`,
-            );
-        }
-    });
-
-    test("produces strings for every template", () => {
-        for (const code of Object.values(ErrorCode)) {
-            const message = ErrorMessages[code]({});
-            assert.equal(typeof message, "string", `template for ${code} did not return a string`);
-            assert.ok(message.length > 0, `template for ${code} returned an empty string`);
+            assert.equal(typeof ErrorMessages[code], "function", `missing ${code}`);
+            assert.ok(ErrorMessages[code]({}).length > 0, `empty message for ${code}`);
         }
     });
 });
@@ -72,7 +53,6 @@ describe("BconfError", () => {
         assert.equal(error.code, ErrorCode.PARSE_EXPECTED_VALUE);
         assert.equal(error.reason, "Expected a value but found end of input");
         assert.equal(error.message, "Expected a value but found end of input at main.bconf:1:9");
-        assert.equal(error.severity, "error");
         assert.deepEqual(error.loc, loc(8));
         assert.equal(error.filename, "main.bconf");
         assert.equal(error.length, 0);
@@ -82,16 +62,6 @@ describe("BconfError", () => {
         const error = new BconfError(ErrorCode.PARSE_EXPECTED_VALUE, {}, { loc: loc(4) });
 
         assert.equal(error.message, "Expected a value but found end of input at 1:5");
-    });
-
-    test("supports warning severity", () => {
-        const error = new BconfError(
-            ErrorCode.PARSE_INTERNAL,
-            { message: "warning" },
-            { severity: "warning" },
-        );
-
-        assert.equal(error.severity, "warning");
     });
 
     test("preserves the cause", () => {
@@ -109,7 +79,6 @@ describe("BconfError", () => {
             {
                 loc: loc(5),
                 filename: "main.bconf",
-                hint: "add a closing brace",
                 related,
                 length: 1,
             },
@@ -118,10 +87,9 @@ describe("BconfError", () => {
         assert.deepEqual(error.toDiagnostic(), {
             severity: "error",
             code: ErrorCode.PARSE_UNTERMINATED_BLOCK,
-            reason: "Unclosed block: expected `}` before end of input",
+            reason: "Unclosed block",
             loc: loc(5),
             filename: "main.bconf",
-            hint: "add a closing brace",
             related,
             length: 1,
         });
@@ -147,54 +115,36 @@ describe("BconfError", () => {
         assert.equal(error.filename, undefined);
     });
 
-    test("throws when a code has no message template", () => {
-        assert.throws(
-            () => new BconfError("missing.code" as ErrorCodeValue),
-            /Missing error message template/,
-        );
-    });
-});
+    test("formats unknown runtime codes without failing to construct the error", () => {
+        const error = new BconfError("missing.code" as ErrorCodeValue);
 
-describe("Error subclasses", () => {
-    test("LexError is a BconfError with a Lex code", () => {
-        const error = new LexError(
+        assert.equal(error.message, "missing.code");
+    });
+
+    test("the code identifies the phase for all errors", () => {
+        const lexical = new BconfError(
             ErrorCode.LEX_UNEXPECTED_CHARACTER,
             { literal: "\x00" },
             { loc: loc(0), length: 1 },
         );
-
-        assert.ok(error instanceof LexError);
-        assert.ok(error instanceof BconfError);
-        assert.equal(error.name, "LexError");
-        assert.equal(error.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
-        assert.equal(error.reason, "Unexpected character `\\u0000`");
-    });
-
-    test("ParseError exposes found and expected", () => {
         const found = token("Identifier", "bad", 4);
-        const error = new ParseError(
-            ErrorCode.PARSE_EXPECTED_VALUE,
-            { found, expectedTypes: ["Integer", "Boolean"] },
-            { loc: found.loc },
-        );
-
-        assert.ok(error instanceof ParseError);
-        assert.equal(error.name, "ParseError");
-        assert.equal(error.found, found);
-        assert.deepEqual(error.expected, ["Integer", "Boolean"]);
-    });
-
-    test("EvaluationError is a BconfError", () => {
-        const error = new EvaluationError(
+        const parse = new BconfError(ErrorCode.PARSE_EXPECTED_VALUE, { found }, { loc: found.loc });
+        const evaluation = new BconfError(
             ErrorCode.EVAL_UNDEFINED_VARIABLE,
             { name: "$missing" },
             { loc: loc(8), filename: "main.bconf" },
         );
 
-        assert.ok(error instanceof EvaluationError);
-        assert.ok(error instanceof BconfError);
-        assert.equal(error.name, "EvaluationError");
-        assert.equal(error.message, "Undefined variable `$missing` at main.bconf:1:9");
+        assert.ok(lexical instanceof BconfError);
+        assert.ok(parse instanceof BconfError);
+        assert.ok(evaluation instanceof BconfError);
+        assert.equal(lexical.name, "BconfError");
+        assert.equal(parse.name, "BconfError");
+        assert.equal(evaluation.name, "BconfError");
+        assert.equal(lexical.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
+        assert.equal(parse.params.found, found);
+        assert.equal(evaluation.code, ErrorCode.EVAL_UNDEFINED_VARIABLE);
+        assert.equal(evaluation.message, "Undefined variable `$missing` at main.bconf:1:9");
     });
 });
 
@@ -258,19 +208,17 @@ describe("formatDiagnostic", () => {
         assert.equal(text, "1:1: error[parse.expected-value]: bad");
     });
 
-    test("renders hints and related information", () => {
+    test("renders related information", () => {
         const diagnostic: Diagnostic = {
             severity: "error",
             code: ErrorCode.PARSE_UNTERMINATED_BLOCK,
             reason: "Unclosed block",
             loc: loc(4),
-            hint: "add a closing brace",
             related: [{ reason: "block opened here", loc: loc(0), filename: "main.bconf" }],
         };
 
         const text = formatDiagnostic(diagnostic);
 
-        assert.match(text, /  = help: add a closing brace/);
         assert.match(text, /  = note: block opened here \(main\.bconf:1:1\)/);
     });
 });

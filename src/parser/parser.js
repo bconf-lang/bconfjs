@@ -39,7 +39,8 @@
  * @import {ParserOpts} from "./types.d.ts"
  */
 
-import { ErrorCode, ParseError } from "../diagnostics/index.js";
+import { ErrorCode } from "../diagnostics/constants.js";
+import { BconfError } from "../diagnostics/errors.js";
 import { Char, Lexer, TokenTypes } from "../lexer/lexer.js";
 import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
 import {
@@ -88,8 +89,6 @@ const SYNTHETIC_EOF = {
     loc: { offset: 0, row: 1, col: 1 },
 };
 
-const DEFAULT_MAX_DIAGNOSTICS = 100;
-
 /** @type {ReadonlyMap<TokenType, TokenType>} */
 const OPEN_TO_CLOSE = new Map([
     [TokenTypes.LeftParen, TokenTypes.RightParen],
@@ -124,11 +123,7 @@ export class Parser {
     /** @type {Token[]} */ #tokens;
     /** @type {boolean} */ #recover;
     /** @type {string | undefined} */ #filename;
-    /** @type {number} */ #maxDiagnostics;
     /** @type {Diagnostic[]} */ #diagnostics = [];
-    /** @type {Set<string>} */ #seenDiagnostics = new Set();
-    /** @type {boolean} */ #diagsTruncated = false;
-    /** @type {boolean} */ #limitDiagnosticReported = false;
     /** @type {number} */ #pos = 0;
     /** @type {Token | null} */ #lastToken = null;
 
@@ -141,17 +136,11 @@ export class Parser {
         this.#tokens = tokens;
         this.#recover = options.recover ?? false;
         this.#filename = options.filename;
-        this.#maxDiagnostics = options.maxDiagnostics ?? DEFAULT_MAX_DIAGNOSTICS;
     }
 
     /** @returns {Diagnostic[]} */
     get diagnostics() {
         return [...this.#diagnostics];
-    }
-
-    /** @returns {boolean} */
-    get diagsTruncated() {
-        return this.#diagsTruncated;
     }
 
     /**
@@ -396,14 +385,12 @@ export class Parser {
      * @param {ErrorCodeValue} code
      * @param {ErrorParams} [params]
      * @param {{
-     *     hint?: string;
      *     related?: RelatedInformation[];
-     *     severity?: "error" | "warning";
      * }} [opts]
-     * @returns {ParseError}
+     * @returns {BconfError}
      */
     #raise(token, code, params = {}, opts = {}) {
-        const error = new ParseError(code, params, {
+        const error = new BconfError(code, params, {
             loc: token.loc,
             length: token.literal.length,
             filename: this.#filename,
@@ -420,32 +407,6 @@ export class Parser {
 
     /** @param {Diagnostic} diagnostic */
     #report(diagnostic) {
-        const key = `${diagnostic.loc?.offset ?? -1}:${diagnostic.code}`;
-        if (this.#seenDiagnostics.has(key)) {
-            return;
-        }
-
-        this.#seenDiagnostics.add(key);
-
-        if (this.#diagnostics.length >= this.#maxDiagnostics) {
-            this.#diagsTruncated = true;
-
-            if (!this.#limitDiagnosticReported) {
-                this.#limitDiagnosticReported = true;
-                const limit = new ParseError(
-                    ErrorCode.PARSE_DIAGNOSTIC_LIMIT,
-                    {},
-                    {
-                        loc: diagnostic.loc,
-                        filename: this.#filename,
-                    },
-                );
-                this.#diagnostics.push(limit.toDiagnostic());
-            }
-
-            return;
-        }
-
         this.#diagnostics.push(diagnostic);
     }
 
@@ -456,7 +417,7 @@ export class Parser {
      * @param {ErrorParams} params
      * @param {(loc: SourceLocation) => T} createNode
      * @param {ReadonlySet<TokenType>} [stopAt]
-     * @param {{ hint?: string; related?: RelatedInformation[] }} [opts]
+     * @param {{ related?: RelatedInformation[] }} [opts]
      * @returns {T}
      */
     #errorAt(token, code, params, createNode, stopAt = STATEMENT_STOP, opts = {}) {
@@ -991,7 +952,7 @@ export class Parser {
                     this.#advance();
                     const decoded = decodeEscapeSequence(token.literal);
                     if (!decoded.ok) {
-                        const error = new ParseError(
+                        const error = new BconfError(
                             ErrorCode.PARSE_INVALID_ESCAPE_SEQUENCE,
                             { literal: token.literal, detail: decoded.error },
                             {
@@ -1050,7 +1011,7 @@ export class Parser {
                 }
                 default:
                     if (token.type === TokenTypes.Illegal) {
-                        const error = new ParseError(
+                        const error = new BconfError(
                             ErrorCode.PARSE_UNEXPECTED_CHARACTER,
                             { literal: token.literal, context: "in a string" },
                             {
@@ -1722,11 +1683,7 @@ export class Parser {
         this.#tokens = tokens;
         this.#recover = options.recover ?? false;
         this.#filename = options.filename;
-        this.#maxDiagnostics = options.maxDiagnostics ?? DEFAULT_MAX_DIAGNOSTICS;
         this.#diagnostics.length = 0;
-        this.#seenDiagnostics.clear();
-        this.#diagsTruncated = false;
-        this.#limitDiagnosticReported = false;
         this.#pos = 0;
         this.#lastToken = null;
     }
@@ -1751,22 +1708,21 @@ export class Parser {
  */
 export function parse(input, opts) {
     const lexer = new Lexer(input, { ...opts, throwOnIllegal: opts?.recover !== true });
-    const tokens = lexer.tokenize();
+    const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
     const parser = new Parser(tokens, opts);
     const document = parser.parseDocument();
 
-    // Illegal characters are reported by the lexer with a specific code. The parser also reports
-    // them as generic unexpected characters, so drop those duplicates.
-    const lexicalOffsets = new Set(lexer.diagnostics.map((diagnostic) => diagnostic.loc?.offset));
+    // Keep the lexer's more specific error for illegal tokens.
+    const lexicalOffsets = new Set(lexerDiagnostics.map((diagnostic) => diagnostic.loc?.offset));
     const parserDiagnostics = parser.diagnostics.filter(
         (diagnostic) =>
             diagnostic.code !== ErrorCode.PARSE_UNEXPECTED_CHARACTER ||
             !lexicalOffsets.has(diagnostic.loc?.offset),
     );
-    const diagnostics = [...lexer.diagnostics, ...parserDiagnostics];
+    const diagnostics = [...lexerDiagnostics, ...parserDiagnostics];
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
 
-    return { document, diagnostics, diagsTruncated: parser.diagsTruncated };
+    return { document, diagnostics };
 }
 
 /**

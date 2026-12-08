@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, ParseError } from "../diagnostics/index.js";
+import { ErrorCode, BconfError } from "../diagnostics/index.js";
 import { Parser, parse as parseSource } from "./index.js";
 import { type TokenType, type Token, Lexer, TokenTypes } from "../lexer/index.js";
 import {
@@ -197,14 +197,17 @@ describe("Token streams", () => {
     test("can parse a pre-tokenized document", () => {
         const source = 'a = 1\nb = "two"\n';
 
-        assert.deepEqual(new Parser(new Lexer(source).tokenize()).parseDocument(), parse(source));
+        assert.deepEqual(
+            new Parser(new Lexer(source).tokenize().tokens).parseDocument(),
+            parse(source),
+        );
     });
 
     test("can reset the parser with a new token stream", () => {
-        const parser = new Parser(new Lexer('first = "one"').tokenize());
+        const parser = new Parser(new Lexer('first = "one"').tokenize().tokens);
 
         parser.parseDocument();
-        parser.reset(new Lexer("second = 2").tokenize());
+        parser.reset(new Lexer("second = 2").tokenize().tokens);
 
         assert.deepEqual(parser.parseDocument(), parse("second = 2"));
     });
@@ -5126,14 +5129,14 @@ describe("Error recovery", () => {
 });
 
 describe("Parser diagnostics", () => {
-    test("throws a ParseError with structured location and found token", () => {
+    test("throws a BconfError with structured location and found token", () => {
         assert.throws(
             () => parseSource("value = "),
             (error) => {
-                assert.ok(error instanceof ParseError);
+                assert.ok(error instanceof BconfError);
                 assert.equal(error.code, ErrorCode.PARSE_EXPECTED_VALUE);
                 assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
-                assert.equal(error.found?.type, "EOF");
+                assert.equal(error.params.found?.type, "EOF");
                 assert.equal(error.filename, undefined);
                 return true;
             },
@@ -5144,7 +5147,7 @@ describe("Parser diagnostics", () => {
         assert.throws(
             () => parseSource("value = ", { filename: "main.bconf" }),
             (error) => {
-                assert.ok(error instanceof ParseError);
+                assert.ok(error instanceof BconfError);
                 assert.equal(error.filename, "main.bconf");
                 assert.match(error.message, /at main\.bconf:1:9$/);
                 return true;
@@ -5156,7 +5159,6 @@ describe("Parser diagnostics", () => {
         const result = parseSource("value = ", { recover: true, filename: "main.bconf" });
 
         assert.equal(result.diagnostics.length, 1);
-        assert.equal(result.diagsTruncated, false);
 
         const [diagnostic] = result.diagnostics;
         assert.ok(diagnostic);
@@ -5176,19 +5178,17 @@ describe("Parser diagnostics", () => {
         assert.deepEqual(offsets, sorted);
     });
 
-    test("suppresses duplicate diagnostics at the same location and code", () => {
+    test("prefers the lexer diagnostic for illegal characters", () => {
         const result = parseSource("// first\x7Fsecond\nkey = 1\n", { recover: true });
 
         assert.equal(result.diagnostics.length, 1);
         assert.equal(result.diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT);
     });
 
-    test("caps diagnostics and marks the result truncated", () => {
-        const result = parseSource("= 1\n= 2\n= 3", { recover: true, maxDiagnostics: 1 });
+    test("returns every recovery diagnostic", () => {
+        const result = parseSource("= 1\n= 2\n= 3", { recover: true });
 
-        assert.equal(result.diagsTruncated, true);
-        assert.equal(result.diagnostics.length, 2);
-        assert.equal(result.diagnostics[1]?.code, ErrorCode.PARSE_DIAGNOSTIC_LIMIT);
+        assert.equal(result.diagnostics.length, 3);
     });
 
     test("reports illegal characters with a string context", () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, LexError } from "../diagnostics/index.js";
+import { ErrorCode, BconfError } from "../diagnostics/index.js";
 import { Lexer, TokenTypes } from "./lexer.js";
 import type { Token, TokenType, LexerOpts } from "./types.d.ts";
 
@@ -15,15 +15,16 @@ function t(type: TokenType, literal: string, offset: number, row = 1): ExpectedT
     return { type, literal, offset, row };
 }
 
-function assertTokens(actual: Token[], expected: ExpectedToken[]): void {
+function assertTokens(actual: Token[] | { tokens: Token[] }, expected: ExpectedToken[]): void {
+    const tokens = Array.isArray(actual) ? actual : actual.tokens;
     assert.equal(
-        actual.length,
+        tokens.length,
         expected.length,
-        `expected ${expected.length} token(s), got ${actual.length}`,
+        `expected ${expected.length} token(s), got ${tokens.length}`,
     );
 
     expected.forEach((want, i) => {
-        const got = actual[i];
+        const got = tokens[i];
         const tokenNum = i + 1;
 
         assert.ok(got, `missing token #${tokenNum}`);
@@ -2293,23 +2294,23 @@ describe("Reset", () => {
 
 describe("Lexer diagnostics", () => {
     test("uses 1-based columns", () => {
-        const tokens = new Lexer("a = 1").tokenize();
+        const { tokens } = new Lexer("a = 1").tokenize();
 
         assert.equal(tokens[0]?.loc.col, 1);
         assert.equal(tokens[1]?.loc.col, 3);
         assert.equal(tokens[2]?.loc.col, 5);
     });
 
-    test("throws a LexError with structured location and filename", () => {
+    test("throws a BconfError with structured location and filename", () => {
         const lexer = new Lexer("\x00", { throwOnIllegal: true, filename: "main.bconf" });
 
         assert.throws(
             () => lexer.nextToken(),
             (error) => {
-                assert.ok(error instanceof LexError);
+                assert.ok(error instanceof BconfError);
                 assert.equal(error.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
                 assert.deepEqual(error.loc, { offset: 0, row: 1, col: 1 });
-                assert.equal(error.literal, "\x00");
+                assert.equal(error.params.literal, "\x00");
                 assert.equal(error.filename, "main.bconf");
                 return true;
             },
@@ -2317,41 +2318,27 @@ describe("Lexer diagnostics", () => {
     });
 
     test("collects diagnostics without throwing", () => {
-        const lexer = new Lexer("ident \x01", { filename: "main.bconf" });
+        const { diagnostics } = new Lexer("ident \x01", { filename: "main.bconf" }).tokenize();
 
-        lexer.tokenize();
-
-        assert.equal(lexer.diagnostics.length, 1);
-        assert.equal(lexer.diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
-        assert.equal(lexer.diagnostics[0]?.filename, "main.bconf");
-        assert.deepEqual(lexer.diagnostics[0]?.loc, { offset: 6, row: 1, col: 7 });
+        assert.equal(diagnostics.length, 1);
+        assert.equal(diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
+        assert.equal(diagnostics[0]?.filename, "main.bconf");
+        assert.deepEqual(diagnostics[0]?.loc, { offset: 6, row: 1, col: 7 });
     });
 
     test("distinguishes string and comment contexts", () => {
-        const stringLexer = new Lexer('"a\x01b"');
-        const commentLexer = new Lexer("// a\x7Fb");
+        const { diagnostics: stringDiagnostics } = new Lexer('"a\x01b"').tokenize();
+        const { diagnostics: commentDiagnostics } = new Lexer("// a\x7Fb").tokenize();
 
-        stringLexer.tokenize();
-        commentLexer.tokenize();
-
-        assert.equal(
-            stringLexer.diagnostics[0]?.code,
-            ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_STRING,
-        );
-        assert.equal(
-            commentLexer.diagnostics[0]?.code,
-            ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT,
-        );
+        assert.equal(stringDiagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_STRING);
+        assert.equal(commentDiagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT);
     });
 
     test("uses specific codes for invalid sigils", () => {
-        const variableLexer = new Lexer("$");
-        const directiveLexer = new Lexer("@");
+        const { diagnostics: variableDiagnostics } = new Lexer("$").tokenize();
+        const { diagnostics: directiveDiagnostics } = new Lexer("@").tokenize();
 
-        variableLexer.tokenize();
-        directiveLexer.tokenize();
-
-        assert.equal(variableLexer.diagnostics[0]?.code, ErrorCode.LEX_INVALID_VARIABLE_TOKEN);
-        assert.equal(directiveLexer.diagnostics[0]?.code, ErrorCode.LEX_INVALID_DIRECTIVE_TOKEN);
+        assert.equal(variableDiagnostics[0]?.code, ErrorCode.LEX_INVALID_VARIABLE_TOKEN);
+        assert.equal(directiveDiagnostics[0]?.code, ErrorCode.LEX_INVALID_DIRECTIVE_TOKEN);
     });
 });

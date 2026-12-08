@@ -11,8 +11,6 @@ export declare class Parser {
 
     readonly diagnostics: Diagnostic[];
 
-    readonly diagsTruncated: boolean;
-
     reset(tokens: Token[], opts?: ParserOpts): void;
 
     parseDocument(): DocumentNode;

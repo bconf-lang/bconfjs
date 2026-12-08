@@ -5,10 +5,6 @@ import type { ParserOpts } from "./parser/index.d.ts";
 export {
     BconfError,
     ErrorCode,
-    EvaluationError,
-    formatDiagnostic,
-    LexError,
-    ParseError,
     ErrorCodeValue,
     Diagnostic,
     ErrorParams,
@@ -30,8 +26,7 @@ export type { ParserOpts } from "./parser/index.d.ts";
 
 export interface Bconf {
     /**
-     * Parses source text into a document. Throws a `LexError` or `ParseError` on the first syntax
-     * error.
+     * Parses source text into a document. Throws a `BconfError` on the first syntax error.
      */
     parse(source: string, opts?: ParserOpts): DocumentNode;
 

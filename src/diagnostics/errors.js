@@ -1,5 +1,4 @@
 /**
- * @import {Token} from "../lexer/index.d.ts"
  * @import {ErrorCodeValue} from "./constants.js"
  * @import {
  *   Diagnostic,
@@ -13,18 +12,13 @@ import { ErrorMessages } from "./constants.js";
 /**
  * Base class for every error produced by bconf.
  *
- * `message` is the full one-line representation (reason + location) so stack traces and plain
- * logging stay useful. `reason` excludes the location, which is what `toDiagnostic()` exposes to
- * tooling.
+ * The error retains its code and parameters; readable text is derived from those fields.
  */
 export class BconfError extends Error {
     /** @type {ErrorCodeValue} */ code;
     /** @type {ErrorParams} */ params;
-    /** @type {string} */ reason;
-    /** @type {"error" | "warning"} */ severity;
     /** @type {SourceLocation | undefined} */ loc;
     /** @type {string | undefined} */ filename;
-    /** @type {string | undefined} */ hint;
     /** @type {RelatedInformation[] | undefined} */ related;
     /** @type {number | undefined} */ length;
 
@@ -34,47 +28,57 @@ export class BconfError extends Error {
      * @param {{
      *     loc?: SourceLocation | undefined;
      *     filename?: string | undefined;
-     *     severity?: "error" | "warning" | undefined;
-     *     hint?: string | undefined;
      *     related?: RelatedInformation[] | undefined;
      *     length?: number | undefined;
      *     cause?: unknown;
      * }} [opts]
      */
     constructor(code, params = {}, opts = {}) {
-        const reason = getErrorMessage(code, params);
-        super(formatReason(reason, opts.loc, opts.filename), { cause: opts.cause });
+        super(formatReason(getErrorMessage(code, params), opts.loc, opts.filename), {
+            cause: opts.cause,
+        });
 
-        this.name = new.target.name;
+        this.name = "BconfError";
         this.code = code;
         this.params = params;
-        this.reason = reason;
-        this.severity = opts.severity ?? "error";
         this.loc = opts.loc;
         this.filename = opts.filename;
-        this.hint = opts.hint;
         this.related = opts.related;
         this.length = opts.length;
     }
 
+    /** @returns {string} */
+    get reason() {
+        return getErrorMessage(this.code, this.params);
+    }
+
     /** @returns {Diagnostic} */
     toDiagnostic() {
-        return {
-            severity: this.severity,
+        /** @type {Diagnostic} */
+        const diagnostic = {
+            severity: "error",
             code: this.code,
             reason: this.reason,
-            loc: this.loc,
-            filename: this.filename,
-            hint: this.hint,
-            related: this.related,
-            length: this.length,
         };
+
+        if (this.loc !== undefined) {
+            diagnostic.loc = this.loc;
+        }
+        if (this.filename !== undefined) {
+            diagnostic.filename = this.filename;
+        }
+        if (this.related !== undefined) {
+            diagnostic.related = this.related;
+        }
+        if (this.length !== undefined) {
+            diagnostic.length = this.length;
+        }
+
+        return diagnostic;
     }
 
     /**
-     * Boundary helper for errors created by free functions that only know a location. The
-     * constructed message is recomputed once; callers should still prefer passing `filename` at the
-     * throw site.
+     * Adds the filename at a boundary that only knows it after the error is created.
      *
      * @param {string | undefined} filename
      * @returns {this}
@@ -90,50 +94,13 @@ export class BconfError extends Error {
     }
 }
 
-export class LexError extends BconfError {
-    /** @type {string | undefined} */ literal;
-
-    /**
-     * @param {ErrorCodeValue} code
-     * @param {ErrorParams} [params]
-     * @param {ConstructorParameters<typeof BconfError>[2]} [opts]
-     */
-    constructor(code, params = {}, opts = {}) {
-        super(code, params, opts);
-        this.literal = params.literal;
-    }
-}
-
-export class ParseError extends BconfError {
-    /** @type {Token | undefined} */ found;
-    /** @type {ErrorParams["expectedTypes"]} */ expected;
-
-    /**
-     * @param {ErrorCodeValue} code
-     * @param {ErrorParams} [params]
-     * @param {ConstructorParameters<typeof BconfError>[2]} [opts]
-     */
-    constructor(code, params = {}, opts = {}) {
-        super(code, params, opts);
-        this.found = params.found;
-        this.expected = params.expectedTypes;
-    }
-}
-
-export class EvaluationError extends BconfError {}
-
 /**
  * @param {ErrorCodeValue} code
  * @param {ErrorParams} params
  * @returns {string}
  */
 function getErrorMessage(code, params) {
-    const template = ErrorMessages[code];
-    if (template === undefined) {
-        throw new Error(`Missing error message template for ${code}`);
-    }
-
-    return template(params);
+    return ErrorMessages[code]?.(params) ?? params.message ?? code;
 }
 
 /**
@@ -147,8 +114,7 @@ export function formatReason(reason, loc, filename) {
         return reason;
     }
 
-    const location = `${loc.row}:${loc.col}`;
-    return `${reason} at ${filename === undefined ? location : `${filename}:${location}`}`;
+    return `${reason} at ${formatLocation({ loc, filename })}`;
 }
 
 /**
@@ -162,71 +128,4 @@ export function formatLocation(value) {
 
     const location = `${value.loc.row}:${value.loc.col}`;
     return value.filename === undefined ? location : `${value.filename}:${location}`;
-}
-
-/**
- * Renders a single diagnostic, optionally with a source frame.
- *
- * Source text is intentionally not stored on diagnostics: callers already have it, and keeping it
- * out of the error makes diagnostics cheap to serialize.
- *
- * @param {Diagnostic} diagnostic
- * @param {string} [source]
- * @returns {string}
- */
-export function formatDiagnostic(diagnostic, source) {
-    const location = formatLocation(diagnostic);
-    const header = `${location === undefined ? "" : `${location}: `}${diagnostic.severity}[${diagnostic.code}]: ${diagnostic.reason}`;
-    const lines = [header];
-
-    if (source !== undefined && diagnostic.loc !== undefined && source.length > 0) {
-        lines.push(renderSourceFrame(diagnostic, source));
-    }
-
-    if (diagnostic.hint !== undefined) {
-        lines.push(`  = help: ${diagnostic.hint}`);
-    }
-
-    for (const related of diagnostic.related ?? []) {
-        const relatedLocation = formatLocation(related);
-        lines.push(
-            `  = note: ${related.reason}${relatedLocation === undefined ? "" : ` (${relatedLocation})`}`,
-        );
-    }
-
-    return lines.join("\n");
-}
-
-/**
- * @param {Diagnostic} diagnostic
- * @param {string} source
- * @returns {string}
- */
-function renderSourceFrame(diagnostic, source) {
-    const loc = /** @type {SourceLocation} */ (diagnostic.loc);
-    const offset = Math.min(Math.max(loc.offset, 0), source.length);
-    const lineStart = offset === 0 ? 0 : source.lastIndexOf("\n", offset - 1) + 1;
-    const lineEnd = source.indexOf("\n", offset);
-    const rawLine = source.slice(lineStart, lineEnd === -1 ? source.length : lineEnd);
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    const column = Math.min(Math.max(offset - lineStart, 0), line.length);
-    const displayLine = expandTabs(line);
-    const caretIndent = expandTabs(line.slice(0, column)).length;
-    const available = Math.max(line.length - column, 0);
-    const width = Math.max(1, Math.min(diagnostic.length ?? 1, available));
-    const rowLabel = String(loc.row);
-    const gutter = " ".repeat(rowLabel.length);
-
-    return [
-        `  ${rowLabel} | ${displayLine}`,
-        `  ${gutter} | ${" ".repeat(caretIndent)}${"^".repeat(width)}`,
-    ].join("\n");
-}
-
-/**
- * @param {string} text
- * @returns {string}
- */
-function expandTabs(text) {
-    return text.replaceAll("\t", "    ");
 }

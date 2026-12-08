@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, EvaluationError } from "../diagnostics/index.js";
+import { ErrorCode, BconfError } from "../diagnostics/index.js";
 import { parse } from "../parser/index.js";
 import { Evaluator } from "./index.js";
 import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
@@ -12,13 +12,13 @@ async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown
 
 /**
  * @param {string} source
- * @param {RegExp | typeof EvaluationError} matcher
+ * @param {RegExp | typeof BconfError} matcher
  * @param {EvaluatorOpts} [opts]
  * @returns {Promise<void>}
  */
 async function rejectSource(
     source: string,
-    matcher: RegExp | typeof EvaluationError,
+    matcher: RegExp | typeof BconfError,
     opts?: EvaluatorOpts,
 ): Promise<void> {
     await assert.rejects(evalSource(source, opts), matcher);
@@ -117,7 +117,7 @@ describe("Built-in modifiers", () => {
         test("throws when an environment variable is missing", async () => {
             await assert.rejects(
                 evalSource(`value = env("MISSING")`, { env: {} }),
-                EvaluationError,
+                BconfError,
             );
         });
     });
@@ -1041,7 +1041,7 @@ describe("Built-in directives", () => {
 describe("Evaluation error details", () => {
     test("unknown modifiers carry code, location, and filename", async () => {
         await assert.rejects(evalSource("value = nope(1)", { filename: "main.bconf" }), (error) => {
-            assert.ok(error instanceof EvaluationError);
+            assert.ok(error instanceof BconfError);
             assert.equal(error.code, ErrorCode.EVAL_UNKNOWN_MODIFIER);
             assert.equal(error.filename, "main.bconf");
             assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
@@ -1051,7 +1051,7 @@ describe("Evaluation error details", () => {
 
     test("index out-of-bounds errors include the index and length", async () => {
         await assert.rejects(evalSource("$arr = [1, 2]\nvalue = $arr[5]"), (error) => {
-            assert.ok(error instanceof EvaluationError);
+            assert.ok(error instanceof BconfError);
             assert.equal(error.code, ErrorCode.EVAL_INDEX_OUT_OF_BOUNDS);
             assert.equal(error.params.index, 5);
             assert.equal(error.params.length, 2);
@@ -1069,7 +1069,7 @@ describe("Evaluation error details", () => {
                 },
             }),
             (error) => {
-                assert.ok(error instanceof EvaluationError);
+                assert.ok(error instanceof BconfError);
                 assert.equal(error.code, ErrorCode.EVAL_MODIFIER_THREW);
                 const cause = error.cause;
                 assert.ok(cause instanceof Error);
@@ -1090,7 +1090,7 @@ describe("Evaluation error details", () => {
                 },
             }),
             (error) => {
-                assert.ok(error instanceof EvaluationError);
+                assert.ok(error instanceof BconfError);
                 assert.equal(error.code, ErrorCode.EVAL_CUSTOM);
                 assert.match(error.message, /custom failure/);
                 return true;
@@ -1107,7 +1107,7 @@ describe("Evaluation error details", () => {
                 },
             }),
             (error) => {
-                assert.ok(error instanceof EvaluationError);
+                assert.ok(error instanceof BconfError);
                 assert.equal(error.code, ErrorCode.EVAL_FILE_LOAD_FAILED);
                 assert.equal(error.filename, "/main.bconf");
                 const cause = error.cause;
@@ -1130,7 +1130,7 @@ describe("Evaluation error details", () => {
                 loadFile: makeLoader(files),
             }),
             (error) => {
-                assert.ok(error instanceof EvaluationError);
+                assert.ok(error instanceof BconfError);
                 assert.equal(error.code, ErrorCode.EVAL_CIRCULAR_FILE);
                 assert.match(error.message, /a\.bconf.*b\.bconf.*a\.bconf/);
                 return true;
@@ -1148,7 +1148,7 @@ describe("Evaluation error details", () => {
                 },
             }),
             (error) => {
-                assert.ok(error instanceof EvaluationError);
+                assert.ok(error instanceof BconfError);
                 assert.equal(error.code, ErrorCode.EVAL_CUSTOM);
                 assert.match(error.message, /custom failure/);
                 return true;
@@ -1156,8 +1156,8 @@ describe("Evaluation error details", () => {
         );
     });
 
-    test("ctx.fail rethrows a supplied EvaluationError and adds the filename", async () => {
-        const original = new EvaluationError(
+    test("ctx.fail rethrows a supplied BconfError and adds the filename", async () => {
+        const original = new BconfError(
             ErrorCode.EVAL_CUSTOM,
             { message: "original failure" },
             { loc: { offset: 0, row: 1, col: 1 } },

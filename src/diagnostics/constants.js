@@ -70,7 +70,6 @@ export const ErrorCode = Object.freeze({
     PARSE_INVALID_ESCAPE_SEQUENCE: "parse.invalid-escape-sequence",
     PARSE_UNEXPECTED_CHARACTER: "parse.unexpected-character",
     PARSE_UNEXPECTED_TOKEN: "parse.unexpected-token",
-    PARSE_DIAGNOSTIC_LIMIT: "parse.diagnostic-limit",
     PARSE_INTERNAL: "parse.internal",
 
     // Evaluator: values and paths
@@ -251,8 +250,6 @@ export const ErrorMessages = Object.freeze({
         `Unexpected character ${quoteLiteral(literal)}${context ? ` ${context}` : ""}`,
     [ErrorCode.PARSE_UNEXPECTED_TOKEN]: ({ found, context }) =>
         `Unexpected ${describeToken(found)}${context ? ` ${context}` : ""}`,
-    [ErrorCode.PARSE_DIAGNOSTIC_LIMIT]: () =>
-        "Too many errors; further diagnostics were suppressed",
     [ErrorCode.PARSE_INTERNAL]: ({ message }) =>
         `Internal parser error${message ? `: ${message}` : ""}`,
 

@@ -49,7 +49,6 @@ export type ErrorCodeMap = {
     readonly PARSE_INVALID_ESCAPE_SEQUENCE: "parse.invalid-escape-sequence";
     readonly PARSE_UNEXPECTED_CHARACTER: "parse.unexpected-character";
     readonly PARSE_UNEXPECTED_TOKEN: "parse.unexpected-token";
-    readonly PARSE_DIAGNOSTIC_LIMIT: "parse.diagnostic-limit";
     readonly PARSE_INTERNAL: "parse.internal";
     readonly EVAL_INVALID_SYNTAX: "eval.invalid-syntax";
     readonly EVAL_EMPTY_KEY_PATH: "eval.empty-key-path";
@@ -118,12 +117,10 @@ export type ErrorCodeValue = ErrorCodeMap[keyof ErrorCodeMap];
 export type ErrorParams = {
     found?: Token | undefined;
     expected?: string | undefined;
-    expectedTypes?: string[] | undefined;
     literal?: string | undefined;
     immediate?: boolean | undefined;
     context?: string | undefined;
     detail?: string | undefined;
-    hint?: string | undefined;
     message?: string | undefined;
     type?: string | undefined;
     actual?: string | number | undefined;
@@ -158,15 +155,13 @@ export type RelatedInformation = {
 export type ErrorOptions = {
     loc?: SourceLocation | undefined;
     filename?: string | undefined;
-    severity?: "error" | "warning" | undefined;
-    hint?: string | undefined;
     related?: RelatedInformation[] | undefined;
     length?: number | undefined;
     cause?: unknown;
 };
 
 export type Diagnostic = {
-    severity: "error" | "warning";
+    severity: "error";
     code: ErrorCodeValue;
     /** Location-free description of the problem. */
     reason: string;
@@ -174,12 +169,10 @@ export type Diagnostic = {
     filename?: string | undefined;
     /** Optional number of source characters to underline. */
     length?: number | undefined;
-    hint?: string | undefined;
     related?: RelatedInformation[] | undefined;
 };
 
 export type ParseResult = {
     document: DocumentNode;
     diagnostics: Diagnostic[];
-    diagsTruncated: boolean;
 };

@@ -15,7 +15,7 @@ import type {
 import type {
     ErrorCodeValue,
     ErrorParams,
-    EvaluationError,
+    BconfError,
     RelatedInformation,
     SourceLocation,
 } from "../diagnostics/index.d.ts";
@@ -54,11 +54,11 @@ export type EvaluationContext = {
     state: EvaluationState;
     filename: string | undefined;
     fail(message: string): never;
-    fail(error: EvaluationError): never;
+    fail(error: BconfError): never;
     fail(
         code: ErrorCodeValue,
         params?: ErrorParams,
-        opts?: { hint?: string; related?: RelatedInformation[]; cause?: unknown },
+        opts?: { related?: RelatedInformation[]; cause?: unknown },
     ): never;
     evaluate(node: Expression): Promise<EvaluatedValue>;
     resolve(node: Expression): Promise<EvaluatedValue>;

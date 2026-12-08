@@ -4,6 +4,11 @@ import type { LexerOpts, Token, TokenType } from "./types.d.ts";
 
 export type * from "./types.d.ts";
 
+export type TokenizeResult = {
+    tokens: Token[];
+    diagnostics: Diagnostic[];
+};
+
 /** Token type names, keyed by themselves. */
 export declare const TokenTypes: { readonly [K in TokenType]: K };
 
@@ -44,13 +49,11 @@ export declare const Char: {
 export declare class Lexer {
     constructor(input: string, opts?: LexerOpts);
 
-    readonly diagnostics: Diagnostic[];
-
     nextToken(): Token;
 
     reset(input: string, opts?: LexerOpts): void;
 
-    tokenize(): Token[];
+    tokenize(): TokenizeResult;
 }
 
-export declare function tokenize(input: string, opts?: LexerOpts): Token[];
+export declare function tokenize(input: string, opts?: LexerOpts): TokenizeResult;

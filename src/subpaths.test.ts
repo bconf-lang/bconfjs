@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import bconf, { ErrorCode as RootErrorCode, ParseError, type ResolvedValue } from "bconfjs";
+import bconf, { ErrorCode as RootErrorCode, type ResolvedValue } from "bconfjs";
 import ast, {
     createDocumentNode,
     createIdentifierNode,
@@ -12,9 +12,6 @@ import ast, {
 import {
     BconfError,
     ErrorCode,
-    EvaluationError,
-    LexError,
-    ParseError as DiagnosticsParseError,
     formatDiagnostic,
     type Diagnostic,
     type ErrorCodeValue,
@@ -38,7 +35,7 @@ import {
     TokenTypes,
     tokenize,
     type LexerOpts,
-    type Token,
+    type TokenizeResult,
     type TokenType,
 } from "bconfjs/lexer";
 import { Parser, parse, type ParserOpts } from "bconfjs/parser";
@@ -64,9 +61,7 @@ describe("subpath exports", () => {
 
         assert.equal(diagnostic.code, code);
         assert.equal(typeof formatDiagnostic(diagnostic, "x"), "string");
-        assert.equal(typeof LexError, "function");
-        assert.equal(typeof DiagnosticsParseError, "function");
-        assert.equal(typeof EvaluationError, "function");
+        assert.ok(error instanceof BconfError);
     });
 
     test("eval exposes the evaluator, builtins, and loaders", async () => {
@@ -86,7 +81,8 @@ describe("subpath exports", () => {
 
     test("lexer exposes the lexer, token types, and tokenize", () => {
         const opts: LexerOpts = { filename: "test.bconf" };
-        const tokens: Token[] = tokenize("a = 1", opts);
+        const result: TokenizeResult = tokenize("a = 1", opts);
+        const tokens = result.tokens;
         const tokenType: TokenType = TokenTypes.EOF;
 
         assert.equal(tokens[0]?.type, TokenTypes.Identifier);
@@ -98,10 +94,9 @@ describe("subpath exports", () => {
     test("parser exposes the parser and parse result", () => {
         const opts: ParserOpts = { recover: true };
         const result: ParseResult = parse("a = 1", opts);
-        const parser = new Parser(tokenize("a = 1"), opts);
+        const parser = new Parser(tokenize("a = 1").tokens, opts);
 
         assert.equal(result.document.type, "doc");
-        assert.equal(result.diagsTruncated, false);
         assert.deepEqual(result.diagnostics, []);
         assert.equal(parser.parseDocument().type, "doc");
         assert.deepEqual(parser.diagnostics, []);
@@ -113,6 +108,5 @@ describe("subpath exports", () => {
 
         assert.deepEqual(value, { a: 1 });
         assert.equal(RootErrorCode.EVAL_INTERNAL, "eval.internal");
-        assert.equal(typeof ParseError, "function");
     });
 });

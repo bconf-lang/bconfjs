@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { parse } from "../parser/index.js";
-import { EvaluationError } from "../diagnostics/index.js";
+import { BconfError } from "../diagnostics/index.js";
 import { Evaluator } from "./index.js";
 import {
     createArrayLiteralNode,
@@ -28,13 +28,13 @@ async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown
 
 /**
  * @param {string} source
- * @param {RegExp | typeof EvaluationError} matcher
+ * @param {RegExp | typeof BconfError} matcher
  * @param {EvaluatorOpts} [opts]
  * @returns {Promise<void>}
  */
 async function rejectSource(
     source: string,
-    matcher: RegExp | typeof EvaluationError,
+    matcher: RegExp | typeof BconfError,
     opts?: EvaluatorOpts,
 ): Promise<void> {
     await assert.rejects(evalSource(source, opts), matcher);
@@ -431,7 +431,7 @@ describe("Variables", () => {
                     $$x = 1
                     $$x = 2
                 `),
-            EvaluationError,
+            BconfError,
         );
 
         await assert.rejects(
@@ -439,7 +439,7 @@ describe("Variables", () => {
                     $$cfg = { port = 8080 }
                     $$cfg.port = 443
                 `),
-            EvaluationError,
+            BconfError,
         );
     });
 

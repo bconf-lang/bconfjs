@@ -11,7 +11,8 @@
  * } from "./types.d.ts"
  */
 
-import { ErrorCode, LexError } from "../diagnostics/index.js";
+import { ErrorCode } from "../diagnostics/constants.js";
+import { BconfError } from "../diagnostics/errors.js";
 import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
 
 const EOF = -1;
@@ -131,11 +132,6 @@ export class Lexer {
         }
     }
 
-    /** @returns {Diagnostic[]} */
-    get diagnostics() {
-        return [...this.#diagnostics];
-    }
-
     /**
      * @param {number} offset
      * @returns {number}
@@ -180,10 +176,10 @@ export class Lexer {
      * @param {SourceLocation} loc
      * @param {ErrorCodeValue} [code]
      * @returns {Token}
-     * @throws {LexError}
+     * @throws {BconfError}
      */
     #createIllegalToken(literal, loc, code = ErrorCode.LEX_UNEXPECTED_CHARACTER) {
-        const error = new LexError(
+        const error = new BconfError(
             code,
             { literal },
             { loc, filename: this.#opts.filename, length: literal.length },
@@ -613,7 +609,7 @@ export class Lexer {
         this.#diagnostics.length = 0;
     }
 
-    /** @returns {Token[]} */
+    /** @returns {{ tokens: Token[]; diagnostics: Diagnostic[] }} */
     tokenize() {
         /** @type {Token[]} */
         const tokens = [];
@@ -626,7 +622,7 @@ export class Lexer {
             }
         }
 
-        return tokens;
+        return { tokens, diagnostics: this.#diagnostics.splice(0) };
     }
 }
 

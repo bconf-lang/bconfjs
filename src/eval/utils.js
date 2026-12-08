@@ -7,7 +7,8 @@
  * @import {EvaluatedValue} from "./types.d.ts"
  */
 
-import { ErrorCode, EvaluationError } from "../diagnostics/index.js";
+import { ErrorCode } from "../diagnostics/constants.js";
+import { BconfError } from "../diagnostics/errors.js";
 
 /**
  * @param {StringLiteralNode} value
@@ -25,7 +26,7 @@ export function stringValue(value) {
                 result += chunk.value;
                 break;
             default:
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_UNSUPPORTED_STRING_CHUNK,
                     { type: chunk.type },
                     { loc: chunk.loc },
@@ -49,7 +50,7 @@ export function keyComponentName(component) {
         return stringValue(component);
     }
 
-    throw new EvaluationError(
+    throw new BconfError(
         ErrorCode.EVAL_INVALID_KEY_COMPONENT,
         { type: component.type },
         { loc: component.loc },

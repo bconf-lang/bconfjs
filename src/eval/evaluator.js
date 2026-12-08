@@ -18,12 +18,12 @@
  *   VariableKeyComponent,
  *   VariablePathNode
  * } from "../ast/index.d.ts"
+ * @import {ErrorCodeValue} from "../diagnostics/constants.js"
  * @import {
  *   ErrorParams,
  *   RelatedInformation,
  *   SourceLocation
  * } from "../diagnostics/index.d.ts"
- * @import {ErrorCodeValue} from "../diagnostics/index.js"
  * @import {
  *   DirectiveFn,
  *   DirectiveResult,
@@ -52,11 +52,10 @@ import {
 } from "../ast/builders.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { defaultFileLoader } from "#default-loader";
-import { BconfError, ErrorCode, EvaluationError } from "../diagnostics/index.js";
+import { ErrorCode } from "../diagnostics/constants.js";
+import { BconfError } from "../diagnostics/errors.js";
 import { describeValue, isErrorCode } from "../diagnostics/utils.js";
 import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
-
-export { EvaluationError } from "../diagnostics/errors.js";
 
 /**
  * @typedef {object} Assignment
@@ -145,7 +144,7 @@ function toResolvedValue(value) {
         }
         default: {
             const unknownValue = /** @type {{ type?: string; loc?: SourceLocation }} */ (value);
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_UNSUPPORTED_VALUE,
                 { type: unknownValue.type },
                 { loc: unknownValue.loc },
@@ -242,7 +241,7 @@ class EvaluationRuntime {
      */
     async loadAndParse(specifier, from, loc) {
         if (this.#loadFile === null) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_NO_FILE_LOADER,
                 { specifier },
                 { loc, filename: from },
@@ -253,7 +252,7 @@ class EvaluationRuntime {
         try {
             file = await this.#loadFile(specifier, from);
         } catch (error) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_FILE_LOAD_FAILED,
                 {
                     specifier,
@@ -359,7 +358,7 @@ export class Evaluator {
 
         if (id !== undefined) {
             if (this.#runtime.isEvaluating(id)) {
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_CIRCULAR_FILE,
                     { chain: [...this.#runtime.evaluationStack, id].join(" -> ") },
                     { filename: id },
@@ -393,7 +392,7 @@ export class Evaluator {
             return error.withFilename(this.#filename);
         }
 
-        return new EvaluationError(
+        return new BconfError(
             ErrorCode.EVAL_INTERNAL,
             { message: error instanceof Error ? error.message : String(error) },
             { filename: this.#filename, cause: error },
@@ -415,7 +414,7 @@ export class Evaluator {
             return error;
         }
 
-        return new EvaluationError(
+        return new BconfError(
             code,
             { name, message: error instanceof Error ? error.message : String(error) },
             { loc, filename: this.#filename, cause: error },
@@ -453,7 +452,7 @@ export class Evaluator {
                     await this.#evaluateSpreadStatement(statement, output, scope);
                     break;
                 case "badStatement":
-                    throw new EvaluationError(
+                    throw new BconfError(
                         ErrorCode.EVAL_INVALID_SYNTAX,
                         {},
                         { loc: statement.loc, filename: this.#filename },
@@ -472,7 +471,7 @@ export class Evaluator {
         const segments = statement.path.segments;
         const first = segments[0];
         if (first === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_EMPTY_KEY_PATH,
                 {},
                 { loc: statement.loc, filename: this.#filename },
@@ -544,7 +543,7 @@ export class Evaluator {
         const value = await this.#evaluateExpression(statement.source, scope);
 
         if (value.type !== "block") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_SPREAD_SOURCE_TYPE,
                 { expected: "a block", actual: describeValue(value) },
                 { loc: statement.source.loc, filename: this.#filename },
@@ -627,7 +626,7 @@ export class Evaluator {
             return;
         }
 
-        throw new EvaluationError(
+        throw new BconfError(
             ErrorCode.EVAL_DIRECTIVE_INVALID_STATEMENT_RESULT,
             { name: statement.name },
             { loc: statement.loc, filename: this.#filename },
@@ -661,20 +660,20 @@ export class Evaluator {
             case "directive":
                 return this.#evaluateDirectiveValue(node, scope);
             case "spread":
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_UNEXPECTED_SPREAD,
                     {},
                     { loc: node.loc, filename: this.#filename },
                 );
             case "badExpression":
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_INVALID_SYNTAX,
                     {},
                     { loc: node.loc, filename: this.#filename },
                 );
             default: {
                 const unknownNode = /** @type {{ type?: string; loc?: SourceLocation }} */ (node);
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_UNSUPPORTED_EXPRESSION,
                     { type: unknownNode.type },
                     { loc: unknownNode.loc, filename: this.#filename },
@@ -707,7 +706,7 @@ export class Evaluator {
                     const value = await this.#evaluateExpression(chunk.value, scope);
                     const text = primitiveToString(value);
                     if (text === undefined) {
-                        throw new EvaluationError(
+                        throw new BconfError(
                             ErrorCode.EVAL_EMBEDDED_VALUE_TYPE,
                             { actual: describeValue(value) },
                             { loc: chunk.loc, filename: this.#filename },
@@ -717,7 +716,7 @@ export class Evaluator {
                     break;
                 }
                 case "badExpression":
-                    throw new EvaluationError(
+                    throw new BconfError(
                         ErrorCode.EVAL_INVALID_SYNTAX,
                         {},
                         { loc: chunk.loc, filename: this.#filename },
@@ -736,7 +735,7 @@ export class Evaluator {
     async #spreadValues(source, scope) {
         const value = await this.#evaluateExpression(source, scope);
         if (value.type !== "array") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_SPREAD_SOURCE_TYPE,
                 { expected: "an array", actual: describeValue(value) },
                 { loc: source.loc, filename: this.#filename },
@@ -792,7 +791,7 @@ export class Evaluator {
     async #evaluateVariable(node, scope) {
         const first = node.segments[0];
         if (first?.type !== "variableKey") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_INVALID_VARIABLE_PATH,
                 {},
                 { loc: node.loc, filename: this.#filename },
@@ -801,7 +800,7 @@ export class Evaluator {
 
         const current = scope.get(first.name);
         if (current === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_UNDEFINED_VARIABLE,
                 { name: first.name },
                 { loc: first.loc, filename: this.#filename },
@@ -827,7 +826,7 @@ export class Evaluator {
     async #readSegment(value, segment, scope) {
         if (segment.type === "indexKey") {
             if (value.type !== "array") {
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_INDEX_NON_ARRAY,
                     { actual: describeValue(value), index: segment.index },
                     { loc: segment.loc, filename: this.#filename },
@@ -836,7 +835,7 @@ export class Evaluator {
 
             const item = readArrayItem(value, segment.index);
             if (item === undefined) {
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_INDEX_OUT_OF_BOUNDS,
                     { index: segment.index, length: value.values.length },
                     { loc: segment.loc, filename: this.#filename },
@@ -849,7 +848,7 @@ export class Evaluator {
         const propertyName = "name" in segment ? segment.name : "property";
 
         if (value.type !== "block") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_PROPERTY_NON_BLOCK,
                 { actual: describeValue(value), name: propertyName },
                 { loc: segment.loc, filename: this.#filename },
@@ -860,7 +859,7 @@ export class Evaluator {
             const blockScope = this.#runtime.getBlockScope(value);
             const entry = blockScope?.get(segment.name);
             if (entry === undefined) {
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_UNDEFINED_BLOCK_VARIABLE,
                     { name: segment.name },
                     { loc: segment.loc, filename: this.#filename },
@@ -872,7 +871,7 @@ export class Evaluator {
         const name = await this.#evaluateKeyName(segment, scope);
         const entry = findBlockEntry(value, name);
         if (entry === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_UNDEFINED_KEY,
                 { name },
                 { loc: segment.loc, filename: this.#filename },
@@ -890,7 +889,7 @@ export class Evaluator {
     async #evaluateModifier(node, scope) {
         const modifier = this.#runtime.getModifier(node.name);
         if (modifier === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_UNKNOWN_MODIFIER,
                 { name: node.name },
                 { loc: node.loc, filename: this.#filename },
@@ -917,7 +916,7 @@ export class Evaluator {
         }
 
         if (!isEvaluatedValue(result)) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_MODIFIER_INVALID_RESULT,
                 { name: node.name, actual: describeValue(result) },
                 { loc: node.loc, filename: this.#filename },
@@ -940,7 +939,7 @@ export class Evaluator {
                     scope,
                 );
                 if (condition.type !== "boolean") {
-                    throw new EvaluationError(
+                    throw new BconfError(
                         ErrorCode.EVAL_RESOLVER_CONDITION_TYPE,
                         { actual: describeValue(condition) },
                         {
@@ -958,7 +957,7 @@ export class Evaluator {
             return this.#evaluateExpression(/** @type {Expression} */ (branch.value), scope);
         }
 
-        throw new EvaluationError(
+        throw new BconfError(
             ErrorCode.EVAL_RESOLVER_NO_MATCH,
             {},
             { loc: node.loc, filename: this.#filename },
@@ -990,7 +989,7 @@ export class Evaluator {
             result.type === "spread" ||
             result.type === "badStatement"
         ) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_DIRECTIVE_INVALID_VALUE_RESULT,
                 { name: node.name },
                 { loc: node.loc, filename: this.#filename },
@@ -1009,7 +1008,7 @@ export class Evaluator {
         const name = node.name.startsWith("@") ? node.name.slice(1) : node.name;
         const directive = this.#runtime.getDirective(name);
         if (directive === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_UNKNOWN_DIRECTIVE,
                 { name: node.name },
                 { loc: node.loc, filename: this.#filename },
@@ -1041,25 +1040,25 @@ export class Evaluator {
             state: this.#runtime.state,
             filename: this.#filename,
             /**
-             * @param {string | EvaluationError} input
+             * @param {string | BconfError} input
              * @param {ErrorParams} [params]
-             * @param {{ hint?: string; related?: RelatedInformation[]; cause?: unknown }} [opts]
+             * @param {{ related?: RelatedInformation[]; cause?: unknown }} [opts]
              * @returns {never}
              */
             fail: (input, params, opts) => {
-                if (input instanceof EvaluationError) {
+                if (input instanceof BconfError) {
                     throw input.withFilename(this.#filename);
                 }
 
                 if (!isErrorCode(input)) {
-                    throw new EvaluationError(
+                    throw new BconfError(
                         ErrorCode.EVAL_CUSTOM,
                         { message: input },
                         { loc, filename: this.#filename },
                     );
                 }
 
-                throw new EvaluationError(input, params, {
+                throw new BconfError(input, params, {
                     loc,
                     filename: this.#filename,
                     ...opts,
@@ -1107,7 +1106,7 @@ export class Evaluator {
      */
     #exportVariable(name, scope, loc) {
         if (this.#exports.has(name)) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_EXPORT_ALREADY_EXPORTED,
                 { name },
                 { loc, filename: this.#filename },
@@ -1116,7 +1115,7 @@ export class Evaluator {
 
         const entry = scope.get(name);
         if (entry === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_EXPORT_UNDEFINED_VARIABLE,
                 { name },
                 { loc, filename: this.#filename },
@@ -1138,7 +1137,7 @@ export class Evaluator {
         const keyPath = typeof path === "string" ? parseKeyPath(path, loc) : path;
         const value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
         if (value === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_KEY_PATH_NOT_FOUND,
                 { path: describeKeyPath(path) },
                 {
@@ -1221,7 +1220,7 @@ export class Evaluator {
         const { segments, segmentIndex, op, value, scope, loc } = assignment;
         const segment = segments[segmentIndex];
         if (segment === undefined || segment.type === "indexKey") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_INVALID_KEY_PATH,
                 { detail: "expected a key segment" },
                 { loc, filename: this.#filename },
@@ -1243,7 +1242,7 @@ export class Evaluator {
 
         const childSegment = segments[segmentIndex + 1];
         if (childSegment === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_INVALID_KEY_PATH,
                 { detail: "missing child segment" },
                 { loc, filename: this.#filename },
@@ -1279,7 +1278,7 @@ export class Evaluator {
 
         const entry = blockScope.variables.get(segment.name);
         if (entry === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_UNDEFINED_BLOCK_VARIABLE,
                 { name: segment.name },
                 { loc: segment.loc, filename: this.#filename },
@@ -1287,7 +1286,7 @@ export class Evaluator {
         }
 
         if (entry.isConstant) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_MODIFY_CONSTANT,
                 { name: segment.name },
                 { loc: segment.loc, filename: this.#filename },
@@ -1326,7 +1325,7 @@ export class Evaluator {
     async #assignInValue(container, assignment) {
         const segment = assignment.segments[assignment.segmentIndex];
         if (segment === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_INVALID_KEY_PATH,
                 { detail: "missing segment" },
                 { loc: assignment.loc, filename: this.#filename },
@@ -1335,7 +1334,7 @@ export class Evaluator {
 
         if (segment.type === "indexKey") {
             if (container.type !== "array") {
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_EXPECTED_ARRAY,
                     { actual: describeValue(container) },
                     { loc: segment.loc, filename: this.#filename },
@@ -1347,7 +1346,7 @@ export class Evaluator {
         }
 
         if (container.type !== "block") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_EXPECTED_BLOCK,
                 { actual: describeValue(container) },
                 { loc: segment.loc, filename: this.#filename },
@@ -1366,7 +1365,7 @@ export class Evaluator {
         const { segments, segmentIndex, op, value, loc } = assignment;
         const segment = segments[segmentIndex];
         if (segment?.type !== "indexKey") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_EXPECTED_ARRAY_INDEX,
                 {},
                 { loc, filename: this.#filename },
@@ -1406,7 +1405,7 @@ export class Evaluator {
 
         const childSegment = segments[segmentIndex + 1];
         if (childSegment === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_INVALID_KEY_PATH,
                 { detail: "missing child segment" },
                 { loc, filename: this.#filename },
@@ -1430,7 +1429,7 @@ export class Evaluator {
         const { segments, op, value, scope, loc } = assignment;
         const first = segments[0];
         if (first?.type !== "variableKey") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_INVALID_VARIABLE_PATH,
                 {},
                 { loc, filename: this.#filename },
@@ -1441,7 +1440,7 @@ export class Evaluator {
 
         if (segments.length === 1) {
             if (scope.variables.get(first.name)?.isConstant) {
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_REASSIGN_CONSTANT,
                     { name: first.name },
                     { loc: first.loc, filename: this.#filename },
@@ -1462,7 +1461,7 @@ export class Evaluator {
         }
 
         if (existing === undefined) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_UNDEFINED_VARIABLE,
                 { name: first.name },
                 { loc: first.loc, filename: this.#filename },
@@ -1470,7 +1469,7 @@ export class Evaluator {
         }
 
         if (existing.isConstant) {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_MODIFY_CONSTANT,
                 { name: first.name },
                 { loc: first.loc, filename: this.#filename },
@@ -1496,7 +1495,7 @@ export class Evaluator {
             const value = await this.#evaluateString(segment, scope);
             const name = stringValue(value);
             if (name.length === 0) {
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_QUOTED_KEY_EMPTY,
                     {},
                     { loc: segment.loc, filename: this.#filename },
@@ -1506,14 +1505,14 @@ export class Evaluator {
         }
 
         if (segment.type === "variableKey") {
-            throw new EvaluationError(
+            throw new BconfError(
                 ErrorCode.EVAL_VARIABLE_KEY_NOT_OUTPUT,
                 {},
                 { loc: segment.loc, filename: this.#filename },
             );
         }
 
-        throw new EvaluationError(
+        throw new BconfError(
             ErrorCode.EVAL_INVALID_KEY_COMPONENT,
             { type: segment.type },
             { loc: segment.loc, filename: this.#filename },
@@ -1561,7 +1560,7 @@ export class Evaluator {
             }
             default: {
                 const unknownValue = /** @type {{ type?: string; loc?: SourceLocation }} */ (value);
-                throw new EvaluationError(
+                throw new BconfError(
                     ErrorCode.EVAL_UNSUPPORTED_VALUE,
                     { type: unknownValue.type },
                     { loc: unknownValue.loc, filename: this.#filename },
@@ -1736,7 +1735,7 @@ function parseKeyPath(source, loc) {
     try {
         document = parse(`${source} = null`).document;
     } catch (error) {
-        throw new EvaluationError(
+        throw new BconfError(
             ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID,
             {
                 path: source,
@@ -1753,7 +1752,7 @@ function parseKeyPath(source, loc) {
         statement.value.type !== "null" ||
         statement.value.loc.offset !== source.length + 3
     ) {
-        throw new EvaluationError(
+        throw new BconfError(
             ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID,
             { path: source },
             { loc },

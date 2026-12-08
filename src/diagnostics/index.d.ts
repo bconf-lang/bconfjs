@@ -1,5 +1,3 @@
-import type { Token } from "../lexer/index.d.ts";
-
 import type {
     Diagnostic,
     ErrorCodeMap,
@@ -16,37 +14,20 @@ export declare const ErrorCode: Readonly<ErrorCodeMap>;
 /**
  * Base class for every error produced by bconf.
  *
- * `message` is the full one-line representation (reason + location) so stack traces and plain
- * logging stay useful. `reason` excludes the location, which is what `toDiagnostic()` exposes to
- * tooling.
+ * The error keeps structured data; `message` is generated from its code and parameters.
  */
 export declare class BconfError extends Error {
     code: ErrorCodeValue;
     params: ErrorParams;
-    reason: string;
-    severity: "error" | "warning";
+    readonly reason: string;
     loc: SourceLocation | undefined;
     filename: string | undefined;
-    hint: string | undefined;
     related: RelatedInformation[] | undefined;
     length: number | undefined;
     constructor(code: ErrorCodeValue, params?: ErrorParams, opts?: ErrorOptions);
     toDiagnostic(): Diagnostic;
     withFilename(filename: string | undefined): this;
 }
-
-export declare class LexError extends BconfError {
-    literal: string | undefined;
-    constructor(code: ErrorCodeValue, params?: ErrorParams, opts?: ErrorOptions);
-}
-
-export declare class ParseError extends BconfError {
-    found: Token | undefined;
-    expected: ErrorParams["expectedTypes"];
-    constructor(code: ErrorCodeValue, params?: ErrorParams, opts?: ErrorOptions);
-}
-
-export declare class EvaluationError extends BconfError {}
 
 export declare function formatReason(
     reason: string,

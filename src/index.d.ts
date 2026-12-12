@@ -10,12 +10,14 @@ export type {
     SourceLocation,
 } from "./diagnostics/index.js";
 export type {
+    DirectiveContext,
     DirectiveFn,
     DirectiveResult,
     EvaluatedValue,
-    EvaluationContext,
     FileLoader,
+    FunctionContext,
     LoadedFile,
+    ModifierContext,
     ModifierFn,
     ResolvedObject,
     ResolvedValue,

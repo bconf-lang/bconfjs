@@ -1,9 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { BconfError, attachFilename, formatReason } from "./errors.js";
-import { formatDiagnostic } from "./format.js";
 import { describeToken, describeValue, quoteLiteral } from "./utils.js";
 import { ErrorMessages } from "./messages.js";
-import type { ErrorCode, ErrorParams, Diagnostic } from "./types.d.ts";
+import type { ErrorCode, ErrorParams } from "./types.d.ts";
 import type { Token, TokenType } from "../lexer/index.d.ts";
 
 function loc(
@@ -236,69 +235,6 @@ describe("formatReason", () => {
 
     test("includes the filename", () => {
         expect(formatReason("boom", loc(4), "main.bconf")).toBe("boom at main.bconf:1:5");
-    });
-});
-
-describe("formatDiagnostic", () => {
-    test("renders a source frame with a caret", () => {
-        const source = "value = ${}";
-        const diagnostic: Diagnostic = {
-            severity: "error",
-            code: "syntax.expected-value",
-            params: { found: "`}`" },
-            reason: "Expected a value but found `}`",
-            loc: loc(10),
-            filename: "main.bconf",
-        };
-
-        const text = formatDiagnostic(diagnostic, source);
-
-        expect(text).toMatch(/main\.bconf:1:11: error\[syntax\.expected-value\]/);
-        expect(text).toMatch(/1 \| value = \$\{\}/);
-        expect(text).toMatch(/\^/);
-    });
-
-    test("underlines a single character", () => {
-        const diagnostic: Diagnostic = {
-            severity: "error",
-            code: "syntax.expected-value",
-            params: { found: "end of input" },
-            reason: "bad",
-            loc: loc(0),
-        };
-
-        const text = formatDiagnostic(diagnostic, "abc");
-
-        expect(text.split("\n").at(-1)).toBe("    | ^");
-    });
-
-    test("omits the source frame when no source is provided", () => {
-        const diagnostic: Diagnostic = {
-            severity: "error",
-            code: "syntax.expected-value",
-            params: { found: "end of input" },
-            reason: "bad",
-            loc: loc(0),
-        };
-
-        const text = formatDiagnostic(diagnostic);
-
-        expect(text).toBe("1:1: error[syntax.expected-value]: bad");
-    });
-
-    test("renders related information", () => {
-        const diagnostic: Diagnostic = {
-            severity: "error",
-            code: "syntax.unclosed",
-            params: { construct: "block", expected: "`}`" },
-            reason: "Unclosed block: expected `}` before end of input",
-            loc: loc(4),
-            related: [{ reason: "block opened here", loc: loc(0), filename: "main.bconf" }],
-        };
-
-        const text = formatDiagnostic(diagnostic);
-
-        expect(text).toMatch(/  = note: block opened here \(main\.bconf:1:1\)/);
     });
 });
 

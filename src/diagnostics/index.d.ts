@@ -34,11 +34,3 @@ export declare class LineIndex {
     constructor(source: string);
     locationAt(offset: number): SourceLocation;
 }
-
-/**
- * Renders a single diagnostic, optionally with a source frame.
- *
- * Source text is intentionally not stored on diagnostics: callers already have it, and keeping it
- * out of the error makes diagnostics cheap to serialize.
- */
-export declare function formatDiagnostic(diagnostic: Diagnostic, source?: string): string;

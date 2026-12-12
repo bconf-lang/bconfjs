@@ -15,7 +15,6 @@ import {
 } from "bconfjs/ast";
 import {
     BconfError,
-    formatDiagnostic,
     type Diagnostic,
     type ErrorCode,
     type SourceLocation,
@@ -82,7 +81,6 @@ describe("subpath exports", () => {
         expect(Object.keys(await import("bconfjs/diagnostics"))).toStrictEqual([
             "BconfError",
             "LineIndex",
-            "formatDiagnostic",
         ]);
         expect(Object.keys(await import("bconfjs/eval"))).toStrictEqual([
             "Evaluator",
@@ -111,7 +109,6 @@ describe("subpath exports", () => {
 
         expect(diagnostic.code).toBe(code);
         expect(diagnostic.params).toStrictEqual({ character: "x" });
-        expect(typeof formatDiagnostic(diagnostic, "x")).toBe("string");
         expect(error).toBeInstanceOf(BconfError);
     });
 

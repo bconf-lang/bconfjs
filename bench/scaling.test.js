@@ -65,10 +65,18 @@ describe("scaling", () => {
         expect(evaluate, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
     });
 
-    test("recovering many errors on one line is linear", async () => {
+    /** @type {{ name: string; source: (size: number) => string }[]} */
+    const broken = [
+        { name: "many errors on one line", source: (size) => "]; ".repeat(size) },
+        { name: "many unclosed brackets", source: (size) => `x = [\n${"a[\n".repeat(size)}` },
+    ];
+
+    test.each(broken)("recovering from $name is linear", async ({ source }) => {
+        const small = source(SMALL);
+        const large = source(SMALL * GROWTH);
         const ratio = await slowdown(
-            () => new Parser("]; ".repeat(SMALL), { recover: true }).parseDocument(),
-            () => new Parser("]; ".repeat(SMALL * GROWTH), { recover: true }).parseDocument(),
+            () => new Parser(small, { recover: true }).parseDocument(),
+            () => new Parser(large, { recover: true }).parseDocument(),
         );
 
         expect(ratio, `recover slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);

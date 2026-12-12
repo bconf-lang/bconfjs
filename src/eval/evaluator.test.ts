@@ -2194,6 +2194,46 @@ describe("Error handling", () => {
         await expect(rejection).rejects.toThrow(/Cannot evaluate.*invalid syntax/);
     });
 
+    test("rejects documents recovered from broken containers", async () => {
+        const sources = [
+            "a = [1, 2",
+            "a = [1, 2\nb = 3\nc = 4",
+            "a = [1,\nb = 2",
+            "a = [1 2, 3]",
+            "a = f(1, 2\nb = 3",
+            "a = f([1, 2)\nb = 3",
+            "s {\n a = [1, 2\n}\nb = 3",
+            's {\n host = "x"\n port = 1',
+            "a = [{ b = 1 ]\nc = 2",
+            "foo[0 = 1\nb = 2",
+            "@use [1, 2\nb = 3",
+            'a = "${f(1}"',
+        ];
+
+        const opts: EvaluatorOpts = {
+            modifiers: { f: (args) => args[0] ?? null },
+            directives: {
+                async use(args, ctx: DirectiveContext): Promise<DirectiveResult> {
+                    const expressions = args.filter((arg) => arg.type !== "identifier");
+                    await Promise.all(expressions.map((arg) => ctx.evaluate(arg)));
+
+                    return undefined;
+                },
+            },
+        };
+
+        await Promise.all(
+            sources.map(async (source) => {
+                const document = parseRecovering(source).document;
+                const error = await getRejection(new Evaluator(opts).evaluate(document));
+
+                expect(error).toBeDefined();
+                expect(error).toBeInstanceOf(BconfError);
+                expect(error.code).toBe("eval.invalid-syntax");
+            }),
+        );
+    });
+
     test("reports undefined keys for missing block entries", async () => {
         const error = await getRejection(evalSource("$cfg = { a = 1 }\nvalue = $cfg.missing"));
         expect(error).toBeDefined();

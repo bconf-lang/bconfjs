@@ -43,7 +43,13 @@ import {
 import { BconfError } from "../diagnostics/errors.js";
 import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
 import { isFloatNumberSource, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
-import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
+import {
+    isResolvedString,
+    isVariableShorthand,
+    keyComponentName,
+    primitiveToString,
+    stringValue,
+} from "./utils.js";
 
 /**
  * @template {ErrorCode} C
@@ -62,7 +68,7 @@ function fail(ctx, code, params) {
  * @returns {StringLiteralNode}
  */
 function makeString(value, ctx) {
-    return createStringLiteralNode([createTextChunk(value, ctx.loc)], false, ctx.loc);
+    return createStringLiteralNode([createTextChunk(value, ctx.start)], false, ctx.start);
 }
 
 /**
@@ -75,8 +81,8 @@ function makeString(value, ctx) {
  */
 function makeNumberResult(values, result, ctx) {
     return values.every((value) => value.type === "int")
-        ? createIntLiteralNode(result, ctx.loc)
-        : createFloatLiteralNode(result, ctx.loc);
+        ? createIntLiteralNode(result, ctx.start)
+        : createFloatLiteralNode(result, ctx.start);
 }
 
 /**
@@ -277,7 +283,7 @@ export const builtinModifiers = {
     async defined(args, ctx) {
         expectArgs(args, 1, 1, "defined", ctx);
         const path = expectString(arg(args, 0), "defined", 1, ctx);
-        return createBooleanLiteralNode((await ctx.lookupNode(path)) !== undefined, ctx.loc);
+        return createBooleanLiteralNode((await ctx.lookupNode(path)) !== undefined, ctx.start);
     },
 
     /**
@@ -326,8 +332,8 @@ export const builtinModifiers = {
         expectArgs(args, 1, 1, "number", ctx);
         const number = toNumber(arg(args, 0), ctx);
         return number.isFloat
-            ? createFloatLiteralNode(number.value, ctx.loc)
-            : createIntLiteralNode(number.value, ctx.loc);
+            ? createFloatLiteralNode(number.value, ctx.start)
+            : createIntLiteralNode(number.value, ctx.start);
     },
 
     /**
@@ -337,7 +343,7 @@ export const builtinModifiers = {
      */
     int(args, ctx) {
         expectArgs(args, 1, 1, "int", ctx);
-        return createIntLiteralNode(Math.trunc(toNumber(arg(args, 0), ctx).value), ctx.loc);
+        return createIntLiteralNode(Math.trunc(toNumber(arg(args, 0), ctx).value), ctx.start);
     },
 
     /**
@@ -347,7 +353,7 @@ export const builtinModifiers = {
      */
     float(args, ctx) {
         expectArgs(args, 1, 1, "float", ctx);
-        return createFloatLiteralNode(toNumber(arg(args, 0), ctx).value, ctx.loc);
+        return createFloatLiteralNode(toNumber(arg(args, 0), ctx).value, ctx.start);
     },
 
     /**
@@ -363,12 +369,12 @@ export const builtinModifiers = {
             case "boolean":
                 return value;
             case "null":
-                return createBooleanLiteralNode(false, ctx.loc);
+                return createBooleanLiteralNode(false, ctx.start);
             case "string":
-                return createBooleanLiteralNode(stringValue(value).length > 0, ctx.loc);
+                return createBooleanLiteralNode(stringValue(value).length > 0, ctx.start);
             case "int":
             case "float":
-                return createBooleanLiteralNode(value.value !== 0, ctx.loc);
+                return createBooleanLiteralNode(value.value !== 0, ctx.start);
             default:
                 return fail(ctx, "eval.invalid-conversion", {
                     value: describeValue(value),
@@ -384,7 +390,7 @@ export const builtinModifiers = {
      */
     eq(args, ctx) {
         expectArgs(args, 2, 2, "eq", ctx);
-        return createBooleanLiteralNode(constrainedEqual(arg(args, 0), arg(args, 1)), ctx.loc);
+        return createBooleanLiteralNode(constrainedEqual(arg(args, 0), arg(args, 1)), ctx.start);
     },
 
     /**
@@ -396,7 +402,7 @@ export const builtinModifiers = {
         expectArgs(args, 2, 2, "lt", ctx);
         return createBooleanLiteralNode(
             expectNumber(arg(args, 0), "lt", 1, ctx) < expectNumber(arg(args, 1), "lt", 2, ctx),
-            ctx.loc,
+            ctx.start,
         );
     },
 
@@ -409,7 +415,7 @@ export const builtinModifiers = {
         expectArgs(args, 2, 2, "gt", ctx);
         return createBooleanLiteralNode(
             expectNumber(arg(args, 0), "gt", 1, ctx) > expectNumber(arg(args, 1), "gt", 2, ctx),
-            ctx.loc,
+            ctx.start,
         );
     },
 
@@ -420,7 +426,7 @@ export const builtinModifiers = {
      */
     not(args, ctx) {
         expectArgs(args, 1, 1, "not", ctx);
-        return createBooleanLiteralNode(!expectBoolean(arg(args, 0), "not", 1, ctx), ctx.loc);
+        return createBooleanLiteralNode(!expectBoolean(arg(args, 0), "not", 1, ctx), ctx.start);
     },
 
     /**
@@ -431,7 +437,7 @@ export const builtinModifiers = {
     all(args, ctx) {
         expectArgs(args, 1, Number.POSITIVE_INFINITY, "all", ctx);
         const values = args.map((value, index) => expectBoolean(value, "all", index + 1, ctx));
-        return createBooleanLiteralNode(values.every(Boolean), ctx.loc);
+        return createBooleanLiteralNode(values.every(Boolean), ctx.start);
     },
 
     /**
@@ -442,7 +448,7 @@ export const builtinModifiers = {
     some(args, ctx) {
         expectArgs(args, 1, Number.POSITIVE_INFINITY, "some", ctx);
         const values = args.map((value, index) => expectBoolean(value, "some", index + 1, ctx));
-        return createBooleanLiteralNode(values.some(Boolean), ctx.loc);
+        return createBooleanLiteralNode(values.some(Boolean), ctx.start);
     },
 
     /**
@@ -486,7 +492,7 @@ export const builtinModifiers = {
             }
             return createBooleanLiteralNode(
                 stringValue(source).includes(stringValue(value)),
-                ctx.loc,
+                ctx.start,
             );
         }
 
@@ -494,7 +500,7 @@ export const builtinModifiers = {
             const values = /** @type {EvaluatedValue[]} */ (source.values);
             return createBooleanLiteralNode(
                 values.some((item) => constrainedEqual(item, value)),
-                ctx.loc,
+                ctx.start,
             );
         }
 
@@ -516,11 +522,11 @@ export const builtinModifiers = {
         const value = arg(args, 0);
 
         if (value.type === "string") {
-            return createIntLiteralNode(Array.from(stringValue(value)).length, ctx.loc);
+            return createIntLiteralNode(Array.from(stringValue(value)).length, ctx.start);
         }
 
         if (value.type === "array") {
-            return createIntLiteralNode(value.values.length, ctx.loc);
+            return createIntLiteralNode(value.values.length, ctx.start);
         }
 
         return fail(ctx, "eval.argument-type", {
@@ -546,7 +552,7 @@ export const builtinModifiers = {
                 return makeString(segment === undefined ? "" : keyComponentName(segment), ctx);
             });
 
-        return createArrayLiteralNode(values, ctx.loc);
+        return createArrayLiteralNode(values, ctx.start);
     },
 
     /**
@@ -561,7 +567,7 @@ export const builtinModifiers = {
             block.body
                 .filter((statement) => statement.type === "keyValue")
                 .map((statement) => statement.value),
-            ctx.loc,
+            ctx.start,
         );
     },
 
@@ -582,11 +588,11 @@ export const builtinModifiers = {
                         makeString(segment === undefined ? "" : keyComponentName(segment), ctx),
                         statement.value,
                     ],
-                    ctx.loc,
+                    ctx.start,
                 );
             });
 
-        return createArrayLiteralNode(values, ctx.loc);
+        return createArrayLiteralNode(values, ctx.start);
     },
 
     /**
@@ -814,13 +820,13 @@ function cloneImportedStatement(statement) {
  * @returns {KeyValueNode}
  */
 function createImportVariable(name, variable, ctx) {
-    const loc = ctx.loc;
+    const start = ctx.start;
 
     return createKeyValueNode(
-        createKeyPathNode([createVariableKeyComponent(name, variable.isConstant, loc)], loc),
+        createKeyPathNode([createVariableKeyComponent(name, variable.isConstant, start)], start),
         "=",
         variable.value,
-        loc,
+        start,
     );
 }
 
@@ -909,6 +915,23 @@ function readImportSelection(selection, ctx) {
             });
         }
 
+        for (const segment of statement.path.segments) {
+            if (
+                segment.type === "badExpression" ||
+                (segment.type === "string" &&
+                    segment.chunks.some((chunk) => chunk.type === "badExpression"))
+            ) {
+                return fail(ctx, "eval.invalid-syntax", {});
+            }
+
+            if (segment.type === "string" && !isResolvedString(segment)) {
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "@import",
+                    detail: "a value selection cannot contain an embedded value",
+                });
+            }
+        }
+
         values.push(statement.path);
     }
 
@@ -955,7 +978,7 @@ export const builtinDirectives = {
                 body.push(createImportVariable(name, variable, ctx));
             }
 
-            return createBlockLiteralNode(body, ctx.loc);
+            return createBlockLiteralNode(body, ctx.start);
         }
 
         const { values, variables, rest } = readImportSelection(selection, ctx);
@@ -978,7 +1001,7 @@ export const builtinDirectives = {
                 }
             }
 
-            body.push(createKeyValueNode(keyPath, "=", cloneImportedValue(value), ctx.loc));
+            body.push(createKeyValueNode(keyPath, "=", cloneImportedValue(value), ctx.start));
         }
 
         /** @type {Set<string>} */
@@ -1022,20 +1045,20 @@ export const builtinDirectives = {
             }
 
             const restPath = createKeyPathNode(
-                [createVariableKeyComponent(rest.name, rest.isConstant, ctx.loc)],
-                ctx.loc,
+                [createVariableKeyComponent(rest.name, rest.isConstant, ctx.start)],
+                ctx.start,
             );
             body.push(
                 createKeyValueNode(
                     restPath,
                     "=",
-                    createBlockLiteralNode(restBody, ctx.loc),
-                    ctx.loc,
+                    createBlockLiteralNode(restBody, ctx.start),
+                    ctx.start,
                 ),
             );
         }
 
-        return createBlockLiteralNode(body, ctx.loc);
+        return createBlockLiteralNode(body, ctx.start);
     },
 
     /**
@@ -1075,7 +1098,7 @@ export const builtinDirectives = {
                 continue;
             }
 
-            ctx.exportVariable(first.name, first.loc);
+            ctx.exportVariable(first.name, first.start);
         }
 
         return undefined;

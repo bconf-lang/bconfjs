@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
-import { parseStrict } from "../parser/parser.js";
+import { Parser } from "../parser/parser.js";
 import { Evaluator } from "./index.js";
 import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    const document = parseStrict(source);
+    const document = new Parser(source).parseDocument();
     return new Evaluator(opts).evaluate(document);
 }
 
@@ -655,6 +655,14 @@ describe("Built-in directives", () => {
                 `,
                 /a variable selection must be written/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
+            );
+        });
+
+        test("rejects an embedded value in a value selection", async () => {
+            await rejectSource(
+                '@import "./config.bconf" { "a${$x}" }',
+                /a value selection cannot contain an embedded value at \/main\.bconf:1:1/,
+                { filename: "/main.bconf", loadFile: makeLoader({ "/config.bconf": "a = 1" }) },
             );
         });
 

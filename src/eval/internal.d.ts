@@ -10,10 +10,12 @@ import type {
 
 /** Context passed to the built-in modifiers and directives, which need evaluator internals. */
 export type BuiltinContext = Pick<FunctionContext, "loc" | "env"> & {
+    /** Start offset of the call, where nodes created by a built-in are located. */
+    start: number;
     /** Evaluates an expression in the calling scope and returns the evaluated node. */
     evaluate(node: Expression): Promise<EvaluatedValue>;
     evaluateFile(specifier: string): Promise<FileEvaluation>;
-    exportVariable(name: string, loc?: SourceLocation): void;
+    exportVariable(name: string, start?: number): void;
     runVariableDeclarations(block: BlockLiteralNode): Promise<void>;
     lookupNode(path: string): Promise<EvaluatedValue | undefined>;
 };

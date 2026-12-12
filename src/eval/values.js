@@ -1,6 +1,7 @@
 /**
  * @import {BlockLiteralNode} from "../ast/index.d.ts"
  * @import {SourceLocation} from "../diagnostics/index.d.ts"
+ * @import {LineIndex} from "../diagnostics/lines.js"
  * @import {
  *   EvaluatedValue,
  *   ResolvedValue
@@ -27,14 +28,15 @@ import { keyComponentName, stringValue } from "./utils.js";
 /**
  * Only reachable with nodes built by hand, such as the result of a custom directive.
  *
- * @param {{ type?: string; loc?: SourceLocation }} node
+ * @param {{ type?: string }} node
+ * @param {SourceLocation} [loc]
  * @returns {BconfError}
  */
-export function unsupportedNode(node) {
+export function unsupportedNode(node, loc) {
     return new BconfError(
         "eval.invalid-node",
         { detail: `unsupported type ${quoteLiteral(node.type)}` },
-        { loc: node.loc },
+        { loc },
     );
 }
 
@@ -85,6 +87,7 @@ export function toResolvedValue(value) {
 
 /**
  * @typedef {object} ConversionOptions
+ * @property {LineIndex} lines Source the offsets refer to.
  * @property {"modifier" | "directive"} kind Kind of function that produced the value.
  * @property {string} name Name used in the error message.
  * @property {(block: BlockLiteralNode) => void} [onBlock] Called for every block node created, so
@@ -92,83 +95,83 @@ export function toResolvedValue(value) {
  */
 
 /**
- * Converts a plain JavaScript value to an evaluated node located at `loc`. The inverse of
+ * Converts a plain JavaScript value to an evaluated node that starts at `start`. The inverse of
  * `toResolvedValue`.
  *
  * @param {ResolvedValue} value
- * @param {SourceLocation} loc
+ * @param {number} start
  * @param {ConversionOptions} options
  * @returns {EvaluatedValue}
  */
-export function toEvaluatedValue(value, loc, options) {
-    return convert(value, loc, "", new Set(), options);
+export function toEvaluatedValue(value, start, options) {
+    return convert(value, start, "", new Set(), options);
 }
 
 /**
  * @param {ResolvedValue} value
- * @param {SourceLocation} loc
+ * @param {number} start
  * @param {string} path Key path of `value`, used in error messages
  * @param {Set<object>} stack Objects on the current path, for cycle detection
  * @param {ConversionOptions} options
  * @returns {EvaluatedValue}
  */
-function convert(value, loc, path, stack, options) {
+function convert(value, start, path, stack, options) {
     if (value === null) {
-        return createNullLiteralNode(loc);
+        return createNullLiteralNode(start);
     }
 
     if (typeof value === "string") {
-        return createStringLiteralNode([createTextChunk(value, loc)], false, loc);
+        return createStringLiteralNode([createTextChunk(value, start)], false, start);
     }
 
     if (typeof value === "boolean") {
-        return createBooleanLiteralNode(value, loc);
+        return createBooleanLiteralNode(value, start);
     }
 
     if (typeof value === "number") {
         if (!Number.isFinite(value)) {
-            throw invalidResult(options, describeAt(String(value), path), loc);
+            throw invalidResult(options, describeAt(String(value), path), start);
         }
 
         return Number.isSafeInteger(value) && !Object.is(value, -0)
-            ? createIntLiteralNode(value, loc)
-            : createFloatLiteralNode(value, loc);
+            ? createIntLiteralNode(value, start)
+            : createFloatLiteralNode(value, start);
     }
 
     if (Array.isArray(value)) {
-        enter(value, path, stack, options, loc);
+        enter(value, path, stack, options, start);
         // Unlike `map`, `Array.from` visits holes, which are rejected like any other `undefined`.
         const values = Array.from(value, (item, index) =>
-            convert(item, loc, `${path}[${index}]`, stack, options),
+            convert(item, start, `${path}[${index}]`, stack, options),
         );
         stack.delete(value);
-        return createArrayLiteralNode(values, loc);
+        return createArrayLiteralNode(values, start);
     }
 
     if (typeof value === "object") {
         const prototype = /** @type {unknown} */ (Object.getPrototypeOf(value));
         if (prototype !== Object.prototype && prototype !== null) {
-            throw invalidResult(options, describeAt(describeObject(value), path), loc);
+            throw invalidResult(options, describeAt(describeObject(value), path), start);
         }
 
-        enter(value, path, stack, options, loc);
-        const block = createBlockLiteralNode([], loc);
+        enter(value, path, stack, options, start);
+        const block = createBlockLiteralNode([], start);
         options.onBlock?.(block);
 
         const entries = Object.entries(/** @type {Record<string, ResolvedValue>} */ (value));
 
         for (const [key, item] of entries) {
             if (key.length === 0) {
-                throw invalidResult(options, describeAt("an empty key", path), loc);
+                throw invalidResult(options, describeAt("an empty key", path), start);
             }
 
-            const keyNode = createIdentifierNode(key, loc);
+            const keyNode = createIdentifierNode(key, start);
             block.body.push(
                 createKeyValueNode(
-                    createKeyPathNode([keyNode], loc),
+                    createKeyPathNode([keyNode], start),
                     "=",
-                    convert(item, loc, path === "" ? key : `${path}.${key}`, stack, options),
-                    loc,
+                    convert(item, start, path === "" ? key : `${path}.${key}`, stack, options),
+                    start,
                 ),
             );
         }
@@ -177,7 +180,7 @@ function convert(value, loc, path, stack, options) {
         return block;
     }
 
-    throw invalidResult(options, describeAt(describeRaw(value), path), loc);
+    throw invalidResult(options, describeAt(describeRaw(value), path), start);
 }
 
 /**
@@ -185,12 +188,12 @@ function convert(value, loc, path, stack, options) {
  * @param {string} path
  * @param {Set<object>} stack
  * @param {ConversionOptions} options
- * @param {SourceLocation} loc
+ * @param {number} start
  * @returns {void}
  */
-function enter(value, path, stack, options, loc) {
+function enter(value, path, stack, options, start) {
     if (stack.has(value)) {
-        throw invalidResult(options, describeAt("a circular reference", path), loc);
+        throw invalidResult(options, describeAt("a circular reference", path), start);
     }
 
     stack.add(value);
@@ -242,10 +245,10 @@ function describeAt(description, path) {
 /**
  * @param {ConversionOptions} options
  * @param {string} actual
- * @param {SourceLocation} loc
+ * @param {number} start
  * @returns {BconfError}
  */
-function invalidResult(options, actual, loc) {
+function invalidResult(options, actual, start) {
     return new BconfError(
         "eval.invalid-result",
         {
@@ -254,6 +257,6 @@ function invalidResult(options, actual, loc) {
             expected: "a plain value",
             actual,
         },
-        { loc },
+        { loc: options.lines.locationAt(start) },
     );
 }

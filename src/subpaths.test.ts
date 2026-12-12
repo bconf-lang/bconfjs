@@ -46,7 +46,8 @@ import {
 } from "bconfjs/lexer";
 import { Parser, type ParserOpts } from "bconfjs/parser";
 
-const loc: SourceLocation = { offset: 0, row: 1, col: 1 };
+const start = 0;
+const errorLoc: SourceLocation = { offset: 0, row: 1, col: 1 };
 
 describe("subpath exports", () => {
     test("entrypoints expose exactly their public runtime exports", async () => {
@@ -80,6 +81,7 @@ describe("subpath exports", () => {
         ]);
         expect(Object.keys(await import("bconfjs/diagnostics"))).toStrictEqual([
             "BconfError",
+            "LineIndex",
             "formatDiagnostic",
         ]);
         expect(Object.keys(await import("bconfjs/eval"))).toStrictEqual([
@@ -93,18 +95,18 @@ describe("subpath exports", () => {
     });
 
     test("ast exposes supporting types and builder functions", () => {
-        const document: DocumentNode = createDocumentNode([], loc);
+        const document: DocumentNode = createDocumentNode([], "", start);
         expect(document.type).toBe("doc");
 
-        const path = createKeyPathNode([createIdentifierNode("a", loc)], loc);
-        const value = createIntLiteralNode(1, loc);
-        const statement = createKeyValueNode(path, "=", value, loc);
+        const path = createKeyPathNode([createIdentifierNode("a", start)], start);
+        const value = createIntLiteralNode(1, start);
+        const statement = createKeyValueNode(path, "=", value, start);
         expect(statement.type).toBe("keyValue");
     });
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {
         const code: ErrorCode = "syntax.unexpected-character";
-        const error = new BconfError(code, { character: "x" }, { loc });
+        const error = new BconfError(code, { character: "x" }, { loc: errorLoc });
         const diagnostic: Diagnostic = error.toDiagnostic();
 
         expect(diagnostic.code).toBe(code);
@@ -143,8 +145,8 @@ describe("subpath exports", () => {
 
     test("parser exposes the class and its options", () => {
         const opts: ParserOpts = { recover: true, filename: "test.bconf" };
-        const { tokens } = new Lexer("value = ", opts).tokenize();
-        const parser = new Parser(tokens, opts);
+        new Lexer("value = ", opts).tokenize();
+        const parser = new Parser("value = ", opts);
         const document: DocumentNode = parser.parseDocument();
 
         expect(document.type).toBe("doc");
@@ -157,13 +159,14 @@ describe("subpath exports", () => {
         const document = createDocumentNode(
             [
                 createKeyValueNode(
-                    createKeyPathNode([createIdentifierNode("a", loc)], loc),
+                    createKeyPathNode([createIdentifierNode("a", start)], start),
                     "=",
-                    createIntLiteralNode(1, loc),
-                    loc,
+                    createIntLiteralNode(1, start),
+                    start,
                 ),
             ],
-            loc,
+            "",
+            start,
         );
         const opts: EvaluatorOpts = { filename: "test.bconf" };
         const evaluator = new Evaluator(opts);

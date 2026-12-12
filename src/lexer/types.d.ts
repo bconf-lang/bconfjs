@@ -1,4 +1,4 @@
-import type { Diagnostic, SourceLocation } from "../diagnostics/index.d.ts";
+import type { Diagnostic } from "../diagnostics/index.d.ts";
 
 export type TokenType =
     | "Illegal"
@@ -41,7 +41,8 @@ export type TokenType =
 export type Token = {
     type: TokenType;
     literal: string;
-    loc: SourceLocation;
+    /** 0-based UTF-16 code unit offset of the first character. */
+    offset: number;
 };
 
 export type LexerOpts = {

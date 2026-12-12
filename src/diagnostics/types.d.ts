@@ -66,11 +66,6 @@ export type SourceLocation = {
     row: number;
     /** 1-based column number, counted in code points. */
     col: number;
-    /**
-     * 0-based UTF-16 code unit offset just past the last character of the node. Only set on nodes
-     * parsed with the `endPositions` parser option.
-     */
-    end?: number;
 };
 
 export type RelatedInformation = {
@@ -83,7 +78,6 @@ export type BconfErrorOptions = {
     loc?: SourceLocation | undefined;
     filename?: string | undefined;
     related?: RelatedInformation[] | undefined;
-    length?: number | undefined;
     cause?: unknown;
 };
 
@@ -96,8 +90,6 @@ export type Diagnostic<C extends ErrorCode = ErrorCode> = {
         reason: string;
         loc?: SourceLocation | undefined;
         filename?: string | undefined;
-        /** Optional number of source characters to underline. */
-        length?: number | undefined;
         related?: RelatedInformation[] | undefined;
     };
 }[C];

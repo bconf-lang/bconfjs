@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { Parser, parse as parseSource } from "./index.js";
 import { type TokenType, type Token, Lexer, TokenTypes } from "../lexer/index.js";
@@ -32,6 +31,17 @@ import {
 } from "../ast/builders.js";
 import type { CommentNode, Statement } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/index.d.ts";
+
+function getThrown(run: () => unknown): BconfError {
+    try {
+        run();
+    } catch (error) {
+        expect(error).toBeInstanceOf(BconfError);
+        return error as BconfError;
+    }
+
+    throw new Error("Expected the callback to throw");
+}
 
 type Commented = {
     leadingComments?: CommentNode[];
@@ -95,11 +105,11 @@ function withComments<T extends DocumentCommented>(node: T, ...comments: Comment
 }
 
 function assertDocument(source: string, ...body: Statement[]): void {
-    assert.deepEqual(parse(source), createDocumentNode(body, loc(0)));
+    expect(parse(source)).toStrictEqual(createDocumentNode(body, loc(0)));
 }
 
 function assertRecoveringDocument(source: string, ...body: Statement[]): void {
-    assert.deepEqual(parse(source, { recover: true }), createDocumentNode(body, loc(0)));
+    expect(parse(source, { recover: true })).toStrictEqual(createDocumentNode(body, loc(0)));
 }
 
 function token(type: TokenType, literal: string, offset = 0): Token {
@@ -136,7 +146,7 @@ describe("Documents", () => {
     });
 
     test("does not treat a leading curly brace as a document wrapper", () => {
-        assert.throws(() => parse("{ one = 1 }"), /Expected a statement/);
+        expect(() => parse("{ one = 1 }")).toThrow(/Expected a statement/);
     });
 
     test("preserves statement order", () => {
@@ -189,7 +199,7 @@ describe("Documents", () => {
     });
 
     test("rejects an unexpected closing brace at the root", () => {
-        assert.throws(() => parse("}"), /Expected a statement/);
+        expect(() => parse("}")).toThrow(/Expected a statement/);
     });
 });
 
@@ -197,8 +207,7 @@ describe("Token streams", () => {
     test("can parse a pre-tokenized document", () => {
         const source = 'a = 1\nb = "two"\n';
 
-        assert.deepEqual(
-            new Parser(new Lexer(source).tokenize().tokens).parseDocument(),
+        expect(new Parser(new Lexer(source).tokenize().tokens).parseDocument()).toStrictEqual(
             parse(source),
         );
     });
@@ -209,16 +218,17 @@ describe("Token streams", () => {
         parser.parseDocument();
         parser.reset(new Lexer("second = 2").tokenize().tokens);
 
-        assert.deepEqual(parser.parseDocument(), parse("second = 2"));
+        expect(parser.parseDocument()).toStrictEqual(parse("second = 2"));
     });
 
     test("parses a token stream that does not end with an explicit EOF token", () => {
-        assert.deepEqual(
+        expect(
             new Parser([
                 token(TokenTypes.Identifier, "key", 0),
                 token(TokenTypes.AssignOp, "=", 4),
                 token(TokenTypes.Integer, "1", 6),
             ]).parseDocument(),
+        ).toStrictEqual(
             createDocumentNode(
                 [
                     keyValue(
@@ -234,11 +244,12 @@ describe("Token streams", () => {
     });
 
     test("does not loop when a directive reaches the end of a token stream without EOF", () => {
-        assert.deepEqual(
+        expect(
             new Parser([
                 token(TokenTypes.Directive, "@directive", 0),
                 token(TokenTypes.Identifier, "arg", 11),
             ]).parseDocument(),
+        ).toStrictEqual(
             createDocumentNode(
                 [directive("@directive", [identifier("arg", loc(11))], loc(0))],
                 loc(0),
@@ -252,7 +263,7 @@ describe("Token streams", () => {
             token(TokenTypes.LeftSquareBracket, "[", 3),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Expected an integer array index/);
+        expect(() => parser.parseDocument()).toThrow(/Expected an integer array index/);
     });
 
     test("reports a missing index closing bracket at the end of a token stream", () => {
@@ -262,7 +273,7 @@ describe("Token streams", () => {
             token(TokenTypes.Integer, "1", 4),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Expected `]` to close the array index/);
+        expect(() => parser.parseDocument()).toThrow(/Expected `]` to close the array index/);
     });
 
     test("reports a missing modifier closing parenthesis at the end of a token stream", () => {
@@ -274,13 +285,13 @@ describe("Token streams", () => {
             token(TokenTypes.Integer, "1", 11),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Unclosed modifier arguments/);
+        expect(() => parser.parseDocument()).toThrow(/Unclosed modifier arguments/);
     });
 
     test("reports a missing spread source at the end of a token stream", () => {
         const parser = new Parser([token(TokenTypes.Spread, "...", 0)]);
 
-        assert.throws(() => parser.parseDocument(), /Unexpected whitespace after `\.\.\.`/);
+        expect(() => parser.parseDocument()).toThrow(/Unexpected whitespace after `\.\.\.`/);
     });
 
     test("reports a missing array spread source", () => {
@@ -292,7 +303,7 @@ describe("Token streams", () => {
             token(TokenTypes.RightSquareBracket, "]", 10),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Expected a value/);
+        expect(() => parser.parseDocument()).toThrow(/Expected a value/);
     });
 
     test("reports an unterminated string at the end of a token stream", () => {
@@ -302,7 +313,7 @@ describe("Token streams", () => {
             token(TokenTypes.DoubleQuote, '"', 6),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Unclosed string/);
+        expect(() => parser.parseDocument()).toThrow(/Unclosed string/);
     });
 
     test("reports an unterminated array at the end of a token stream", () => {
@@ -312,7 +323,7 @@ describe("Token streams", () => {
             token(TokenTypes.LeftSquareBracket, "[", 6),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Unclosed array/);
+        expect(() => parser.parseDocument()).toThrow(/Unclosed array/);
     });
 
     test("reports an unterminated resolver at the end of a token stream", () => {
@@ -323,7 +334,7 @@ describe("Token streams", () => {
             token(TokenTypes.Integer, "1", 7),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Unclosed resolver/);
+        expect(() => parser.parseDocument()).toThrow(/Unclosed resolver/);
     });
 
     test("reports an unterminated block at the end of a token stream", () => {
@@ -333,7 +344,7 @@ describe("Token streams", () => {
             token(TokenTypes.LeftCurlyBrace, "{", 6),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Unclosed block/);
+        expect(() => parser.parseDocument()).toThrow(/Unclosed block/);
     });
 });
 
@@ -455,11 +466,11 @@ describe("Key-value pairs", () => {
     });
 
     test("throws when a statement has no terminator", () => {
-        assert.throws(() => parse("a = 1 b = 2"), /Expected a newline or semicolon/);
+        expect(() => parse("a = 1 b = 2")).toThrow(/Expected a newline or semicolon/);
     });
 
     test("includes location information in errors", () => {
-        assert.throws(() => parse("a = 1 b = 2"), /at 1:7/);
+        expect(() => parse("a = 1 b = 2")).toThrow(/at 1:7/);
     });
 });
 
@@ -720,71 +731,71 @@ describe("Keys", () => {
     });
 
     test("rejects a non-integer array index", () => {
-        assert.throws(() => parse("value[abc] = 1"), /Expected an integer array index/);
+        expect(() => parse("value[abc] = 1")).toThrow(/Expected an integer array index/);
     });
 
     test("rejects a float array index", () => {
-        assert.throws(() => parse("value[1.2] = 1"), /Expected `\]` to close the array index/);
+        expect(() => parse("value[1.2] = 1")).toThrow(/Expected `\]` to close the array index/);
     });
 
     test("rejects an empty array index", () => {
-        assert.throws(() => parse("value[] = 1"), /Expected an integer array index/);
+        expect(() => parse("value[] = 1")).toThrow(/Expected an integer array index/);
     });
 
     test("rejects an unclosed array index", () => {
-        assert.throws(() => parse("value[0 = 1"), /Expected `\]` to close the array index/);
+        expect(() => parse("value[0 = 1")).toThrow(/Expected `\]` to close the array index/);
     });
 
     test("rejects an index after a dot in a key path", () => {
-        assert.throws(() => parse("value.[0] = 1"), /Expected a key but found/);
+        expect(() => parse("value.[0] = 1")).toThrow(/Expected a key but found/);
     });
 
     test("rejects a parenthesized value after a dot in a key path", () => {
-        assert.throws(() => parse("value.(a) = 1"), /Expected a key but found/);
+        expect(() => parse("value.(a) = 1")).toThrow(/Expected a key but found/);
     });
 
     test("rejects a multi-line string after a dot in a key path", () => {
-        assert.throws(() => parse('value."""a""" = 1'), /Expected a key but found/);
+        expect(() => parse('value."""a""" = 1')).toThrow(/Expected a key but found/);
     });
 
     test("rejects a dot after a dot in a key path", () => {
-        assert.throws(() => parse("value..a = 1"), /Expected a key but found/);
+        expect(() => parse("value..a = 1")).toThrow(/Expected a key but found/);
     });
 
     test("rejects a missing key after a dot at the end of input", () => {
-        assert.throws(() => parse("value."), /Expected a key but found end of input/);
+        expect(() => parse("value.")).toThrow(/Expected a key but found end of input/);
     });
 
     test("rejects an empty quoted key", () => {
-        assert.throws(() => parse('"" = 1'), /Quoted keys cannot be empty/);
+        expect(() => parse('"" = 1')).toThrow(/Quoted keys cannot be empty/);
     });
 
     test("rejects an empty quoted key after a dot", () => {
-        assert.throws(() => parse('value."" = 1'), /Quoted keys cannot be empty/);
+        expect(() => parse('value."" = 1')).toThrow(/Quoted keys cannot be empty/);
     });
 
     test("rejects an empty quoted key in a variable path", () => {
-        assert.throws(() => parse('value = $config.""'), /Quoted keys cannot be empty/);
+        expect(() => parse('value = $config.""')).toThrow(/Quoted keys cannot be empty/);
     });
 
     test("rejects whitespace before a dot in a key path", () => {
-        assert.throws(() => parse("a . b = 1"), /Unexpected whitespace before `\.`/);
+        expect(() => parse("a . b = 1")).toThrow(/Unexpected whitespace before `\.`/);
     });
 
     test("rejects whitespace after a dot in a key path", () => {
-        assert.throws(() => parse("a. b = 1"), /Unexpected whitespace after `\.`/);
+        expect(() => parse("a. b = 1")).toThrow(/Unexpected whitespace after `\.`/);
     });
 
     test("rejects whitespace before an index in a key path", () => {
-        assert.throws(() => parse("a [0] = 1"), /Unexpected whitespace before `\[`/);
+        expect(() => parse("a [0] = 1")).toThrow(/Unexpected whitespace before `\[`/);
     });
 
     test("rejects whitespace between an index and a dot", () => {
-        assert.throws(() => parse("a[0] . b = 1"), /Unexpected whitespace before `\.`/);
+        expect(() => parse("a[0] . b = 1")).toThrow(/Unexpected whitespace before `\.`/);
     });
 
     test("rejects a multi-line string as a key", () => {
-        assert.throws(() => parse('"""key""" = 1'), /Expected a statement/);
+        expect(() => parse('"""key""" = 1')).toThrow(/Expected a statement/);
     });
 });
 
@@ -931,27 +942,27 @@ describe("Variables", () => {
     });
 
     test("rejects an index after a dot in a variable path", () => {
-        assert.throws(() => parse("value = $config.[0]"), /Expected a key but found/);
+        expect(() => parse("value = $config.[0]")).toThrow(/Expected a key but found/);
     });
 
     test("rejects whitespace before a dot in a variable path", () => {
-        assert.throws(() => parse("value = $a . b"), /Unexpected whitespace before `\.`/);
+        expect(() => parse("value = $a . b")).toThrow(/Unexpected whitespace before `\.`/);
     });
 
     test("rejects whitespace after a dot in a variable path", () => {
-        assert.throws(() => parse("value = $a. b"), /Unexpected whitespace after `\.`/);
+        expect(() => parse("value = $a. b")).toThrow(/Unexpected whitespace after `\.`/);
     });
 
     test("rejects whitespace before an index in a variable path", () => {
-        assert.throws(() => parse("value = $a [0]"), /Unexpected whitespace before `\[`/);
+        expect(() => parse("value = $a [0]")).toThrow(/Unexpected whitespace before `\[`/);
     });
 
     test("rejects a parenthesized value after a dot in a variable path", () => {
-        assert.throws(() => parse("value = $config.(a)"), /Expected a key but found/);
+        expect(() => parse("value = $config.(a)")).toThrow(/Expected a key but found/);
     });
 
     test("rejects a multi-line string after a dot in a variable path", () => {
-        assert.throws(() => parse('value = $config."""a"""'), /Expected a key but found/);
+        expect(() => parse('value = $config."""a"""')).toThrow(/Expected a key but found/);
     });
 });
 
@@ -1035,15 +1046,13 @@ describe("Integers", () => {
     });
 
     test("rejects a leading-zero number", () => {
-        assert.throws(
-            () => parse("value = 07"),
+        expect(() => parse("value = 07")).toThrow(
             /Expected `\(` immediately after the modifier name/,
         );
     });
 
     test("rejects consecutive number underscores", () => {
-        assert.throws(
-            () => parse("value = 1__000"),
+        expect(() => parse("value = 1__000")).toThrow(
             /Expected `\(` immediately after the modifier name/,
         );
     });
@@ -1176,8 +1185,8 @@ describe("Floats", () => {
     });
 
     test("rejects numeric literals that overflow", () => {
-        assert.throws(() => parse("value = 1e400"), /out of range/);
-        assert.throws(() => parse("value = -1e400"), /out of range/);
+        expect(() => parse("value = 1e400")).toThrow(/out of range/);
+        expect(() => parse("value = -1e400")).toThrow(/out of range/);
     });
 
     test("accepts numeric literals that underflow", () => {
@@ -1194,22 +1203,21 @@ describe("Floats", () => {
     });
 
     test("does not combine a decimal point separated by whitespace", () => {
-        assert.throws(() => parse("value = 1 . 5"), /Expected a newline or semicolon/);
+        expect(() => parse("value = 1 . 5")).toThrow(/Expected a newline or semicolon/);
     });
 
     test("rejects an exponent without a value", () => {
-        assert.throws(
-            () => parse("value = 4e"),
+        expect(() => parse("value = 4e")).toThrow(
             /Expected `\(` immediately after the modifier name/,
         );
     });
 
     test("rejects a trailing decimal point", () => {
-        assert.throws(() => parse("value = 1."), /Expected a newline or semicolon/);
+        expect(() => parse("value = 1.")).toThrow(/Expected a newline or semicolon/);
     });
 
     test("rejects a leading decimal point", () => {
-        assert.throws(() => parse("value = .5"), /Expected a value/);
+        expect(() => parse("value = .5")).toThrow(/Expected a value/);
     });
 });
 
@@ -1422,33 +1430,33 @@ describe("Strings", () => {
     });
 
     test("throws for an invalid escape sequence", () => {
-        assert.throws(() => parse(String.raw`value = "\q"`), /Invalid escape sequence/);
+        expect(() => parse(String.raw`value = "\q"`)).toThrow(/Invalid escape sequence/);
     });
 
     test("throws for an unterminated string", () => {
-        assert.throws(() => parse('value = "unterminated'), /Unclosed string/);
+        expect(() => parse('value = "unterminated')).toThrow(/Unclosed string/);
     });
 
     test("rejects an unescaped control character in a string", () => {
-        assert.throws(() => parse('value = "a\x01b"'), /Unexpected character .* in a string/);
+        expect(() => parse('value = "a\x01b"')).toThrow(/Unexpected character .* in a string/);
     });
 
     test("rejects an incomplete unicode escape", () => {
-        assert.throws(() => parse(String.raw`value = "\u"`), /Invalid escape sequence/);
+        expect(() => parse(String.raw`value = "\u"`)).toThrow(/Invalid escape sequence/);
     });
 
     test("rejects unicode escapes with too few digits", () => {
-        assert.throws(() => parse(String.raw`value = "\u00"`), /Invalid escape sequence/);
-        assert.throws(() => parse(String.raw`value = "\U001"`), /Invalid escape sequence/);
+        expect(() => parse(String.raw`value = "\u00"`)).toThrow(/Invalid escape sequence/);
+        expect(() => parse(String.raw`value = "\U001"`)).toThrow(/Invalid escape sequence/);
     });
 
     test("rejects unicode escapes for surrogate code points", () => {
-        assert.throws(() => parse(String.raw`value = "\uD800"`), /Invalid escape sequence/);
-        assert.throws(() => parse(String.raw`value = "\U0000DFFF"`), /Invalid escape sequence/);
+        expect(() => parse(String.raw`value = "\uD800"`)).toThrow(/Invalid escape sequence/);
+        expect(() => parse(String.raw`value = "\U0000DFFF"`)).toThrow(/Invalid escape sequence/);
     });
 
     test("rejects unicode escapes above the scalar range", () => {
-        assert.throws(() => parse(String.raw`value = "\U00110000"`), /Invalid escape sequence/);
+        expect(() => parse(String.raw`value = "\U00110000"`)).toThrow(/Invalid escape sequence/);
     });
 
     describe("Embedded values", () => {
@@ -1755,23 +1763,20 @@ describe("Strings", () => {
             );
         });
         test("rejects a block literal embedded in a string", () => {
-            assert.throws(
-                () => parse('value = "${{ a = 1 }}"'),
+            expect(() => parse('value = "${{ a = 1 }}"')).toThrow(
                 /Embedded values cannot contain block or array literals/,
             );
         });
         test("rejects an array literal embedded in a string", () => {
-            assert.throws(
-                () => parse('value = "${[1, 2]}"'),
+            expect(() => parse('value = "${[1, 2]}"')).toThrow(
                 /Embedded values cannot contain block or array literals/,
             );
         });
         test("rejects an empty embedded value", () => {
-            assert.throws(() => parse('value = "${}"'), /Expected a value/);
+            expect(() => parse('value = "${}"')).toThrow(/Expected a value/);
         });
         test("rejects an unclosed embedded value", () => {
-            assert.throws(
-                () => parse('value = "${$x"'),
+            expect(() => parse('value = "${$x"')).toThrow(
                 /Expected `\}` to close the embedded value/,
             );
         });
@@ -2005,11 +2010,11 @@ describe("Blocks", () => {
     });
 
     test("rejects an invalid block statement", () => {
-        assert.throws(() => parse("value = { = 1 }"), /Expected a statement/);
+        expect(() => parse("value = { = 1 }")).toThrow(/Expected a statement/);
     });
 
     test("throws when a block is not closed", () => {
-        assert.throws(() => parse("a {"), /Unclosed block/);
+        expect(() => parse("a {")).toThrow(/Unclosed block/);
     });
 });
 
@@ -2153,23 +2158,23 @@ describe("Arrays", () => {
     });
 
     test("rejects a missing comma between array items", () => {
-        assert.throws(() => parse("value = [1 2]"), /Expected `,` or `]`/);
+        expect(() => parse("value = [1 2]")).toThrow(/Expected `,` or `]`/);
     });
 
     test("rejects a leading array comma", () => {
-        assert.throws(() => parse("value = [, 1]"), /Expected a value/);
+        expect(() => parse("value = [, 1]")).toThrow(/Expected a value/);
     });
 
     test("rejects a doubled array comma", () => {
-        assert.throws(() => parse("value = [1,,2]"), /Expected a value/);
+        expect(() => parse("value = [1,,2]")).toThrow(/Expected a value/);
     });
 
     test("rejects a semicolon inside an array", () => {
-        assert.throws(() => parse("value = [1; 2]"), /Expected `,` or `]`/);
+        expect(() => parse("value = [1; 2]")).toThrow(/Expected `,` or `]`/);
     });
 
     test("throws when an array is not closed", () => {
-        assert.throws(() => parse("a = [1, 2"), /Unclosed array/);
+        expect(() => parse("a = [1, 2")).toThrow(/Unclosed array/);
     });
 });
 
@@ -2522,41 +2527,37 @@ describe("Modifiers", () => {
     });
 
     test("rejects an identifier as a modifier argument", () => {
-        assert.throws(
-            () => parse("value = trim(identifier)"),
+        expect(() => parse("value = trim(identifier)")).toThrow(
             /Expected `\(` immediately after the modifier name/,
         );
     });
 
     test("rejects whitespace between a modifier name and its arguments", () => {
-        assert.throws(
-            () => parse("value = trim (1)"),
+        expect(() => parse("value = trim (1)")).toThrow(
             /Expected `\(` immediately after the modifier name/,
         );
     });
 
     test("rejects a missing modifier call after an identifier", () => {
-        assert.throws(
-            () => parse("value = trim 1"),
+        expect(() => parse("value = trim 1")).toThrow(
             /Expected `\(` immediately after the modifier name/,
         );
     });
 
     test("rejects a missing comma between modifier arguments", () => {
-        assert.throws(() => parse("value = trim(1 2)"), /Expected `,` or `\)`/);
+        expect(() => parse("value = trim(1 2)")).toThrow(/Expected `,` or `\)`/);
     });
 
     test("rejects a missing modifier argument after a comma", () => {
-        assert.throws(() => parse("value = trim(1,,2)"), /Expected a value/);
+        expect(() => parse("value = trim(1,,2)")).toThrow(/Expected a value/);
     });
 
     test("throws when a modifier is not closed", () => {
-        assert.throws(() => parse("a = trim(1"), /Unclosed modifier arguments/);
+        expect(() => parse("a = trim(1")).toThrow(/Unclosed modifier arguments/);
     });
 
     test("throws when a bare identifier is used as a value", () => {
-        assert.throws(
-            () => parse("a = identifier"),
+        expect(() => parse("a = identifier")).toThrow(
             /Expected `\(` immediately after the modifier name/,
         );
     });
@@ -2946,49 +2947,44 @@ describe("Resolvers", () => {
     });
 
     test("rejects an empty resolver", () => {
-        assert.throws(() => parse("value = ()"), /Expected a value/);
+        expect(() => parse("value = ()")).toThrow(/Expected a value/);
     });
 
     test("rejects an empty resolver branch", () => {
-        assert.throws(() => parse('value = ("a" |)'), /Expected a value/);
+        expect(() => parse('value = ("a" |)')).toThrow(/Expected a value/);
     });
 
     test("rejects a conditional resolver branch without a value", () => {
-        assert.throws(() => parse("value = (true =>)"), /Expected a value/);
+        expect(() => parse("value = (true =>)")).toThrow(/Expected a value/);
     });
 
     test("rejects a resolver branch without a pipe", () => {
-        assert.throws(() => parse('value = (true "a")'), /Expected `\)`/);
+        expect(() => parse('value = (true "a")')).toThrow(/Expected `\)`/);
     });
 
     test("rejects primitive non-boolean resolver conditions", () => {
-        assert.throws(
-            () => parse('value = (1 => "a" | "b")'),
+        expect(() => parse('value = (1 => "a" | "b")')).toThrow(
             /Resolver conditions must be a boolean or dynamic value/,
         );
-        assert.throws(
-            () => parse('value = ("x" => "a" | "b")'),
+        expect(() => parse('value = ("x" => "a" | "b")')).toThrow(
             /Resolver conditions must be a boolean or dynamic value/,
         );
-        assert.throws(
-            () => parse('value = (null => "a" | "b")'),
+        expect(() => parse('value = (null => "a" | "b")')).toThrow(
             /Resolver conditions must be a boolean or dynamic value/,
         );
     });
 
     test("rejects block and array resolver conditions", () => {
-        assert.throws(
-            () => parse('value = ({ a = 1 } => "a" | "b")'),
+        expect(() => parse('value = ({ a = 1 } => "a" | "b")')).toThrow(
             /Resolver conditions must be a boolean or dynamic value/,
         );
-        assert.throws(
-            () => parse('value = ([1, 2] => "a" | "b")'),
+        expect(() => parse('value = ([1, 2] => "a" | "b")')).toThrow(
             /Resolver conditions must be a boolean or dynamic value/,
         );
     });
 
     test("throws when a resolver is not closed", () => {
-        assert.throws(() => parse("a = (1"), /Unclosed resolver/);
+        expect(() => parse("a = (1")).toThrow(/Unclosed resolver/);
     });
 });
 
@@ -3539,37 +3535,33 @@ describe("Directives", () => {
             );
         });
         test("rejects missing whitespace before a directive argument", () => {
-            assert.throws(
-                () => parse('@allow"a"'),
+            expect(() => parse('@allow"a"')).toThrow(
                 /Expected whitespace before the directive argument/,
             );
         });
         test("rejects missing whitespace between directive arguments", () => {
-            assert.throws(
-                () => parse('@allow "a""b"'),
+            expect(() => parse('@allow "a""b"')).toThrow(
                 /Expected whitespace before the directive argument/,
             );
         });
         test("rejects missing whitespace before a nested directive", () => {
-            assert.throws(
-                () => parse("@allow@nested"),
+            expect(() => parse("@allow@nested")).toThrow(
                 /Expected whitespace before the directive argument/,
             );
         });
         test("rejects missing whitespace before a resolver argument", () => {
-            assert.throws(
-                () => parse("@allow(1)"),
+            expect(() => parse("@allow(1)")).toThrow(
                 /Expected whitespace before the directive argument/,
             );
         });
         test("rejects an invalid directive argument", () => {
-            assert.throws(() => parse("@allow = 1"), /Expected a newline or semicolon/);
+            expect(() => parse("@allow = 1")).toThrow(/Expected a newline or semicolon/);
         });
         test("rejects a comma-separated directive argument list", () => {
-            assert.throws(() => parse("@allow one, two"), /Expected a newline or semicolon/);
+            expect(() => parse("@allow one, two")).toThrow(/Expected a newline or semicolon/);
         });
         test("rejects an unclosed resolver used as a directive argument", () => {
-            assert.throws(() => parse("@allow (true => 1"), /Unclosed resolver/);
+            expect(() => parse("@allow (true => 1")).toThrow(/Unclosed resolver/);
         });
     });
 });
@@ -3871,18 +3863,18 @@ describe("Spreads", () => {
     });
 
     test("rejects primitive spread sources", () => {
-        assert.throws(() => parse('value = [..."abc"]'), /Expected a value/);
-        assert.throws(() => parse("value = [...1]"), /Expected a value/);
-        assert.throws(() => parse("value = [...true]"), /Expected a value/);
-        assert.throws(() => parse("value = [...null]"), /Expected a value/);
+        expect(() => parse('value = [..."abc"]')).toThrow(/Expected a value/);
+        expect(() => parse("value = [...1]")).toThrow(/Expected a value/);
+        expect(() => parse("value = [...true]")).toThrow(/Expected a value/);
+        expect(() => parse("value = [...null]")).toThrow(/Expected a value/);
     });
 
     test("rejects whitespace between the spread operator and source", () => {
-        assert.throws(() => parse("value = [... $items]"), /Unexpected whitespace after `\.\.\.`/);
+        expect(() => parse("value = [... $items]")).toThrow(/Unexpected whitespace after `\.\.\.`/);
     });
 
     test("rejects a spread as a directive argument", () => {
-        assert.throws(() => parse("@allow ...$hosts"), /Expected a newline or semicolon/);
+        expect(() => parse("@allow ...$hosts")).toThrow(/Expected a newline or semicolon/);
     });
 });
 
@@ -3890,8 +3882,7 @@ describe("Comments", () => {
     test("consumes a document containing only comments", () => {
         const source = "// first\n// second\n";
 
-        assert.deepEqual(
-            parse(source),
+        expect(parse(source)).toStrictEqual(
             withComments(
                 createDocumentNode([], locate(source, 0)),
                 comment("// first", locate(source, 0)),
@@ -4004,7 +3995,7 @@ describe("Comments", () => {
     });
 
     test("throws for an illegal character in a comment without recovery", () => {
-        assert.throws(() => parse("// first\x7Fsecond\nkey = 1\n"), /in a comment/);
+        expect(() => parse("// first\x7Fsecond\nkey = 1\n")).toThrow(/in a comment/);
     });
 });
 
@@ -4012,8 +4003,7 @@ describe("Comment attachment", () => {
     test("attaches a document footer comment to the document", () => {
         const source = "key = 1\n// footer\n";
 
-        assert.deepEqual(
-            parse(source),
+        expect(parse(source)).toStrictEqual(
             withComments(
                 createDocumentNode(
                     [
@@ -4190,8 +4180,7 @@ describe("Comment attachment", () => {
     test("flushes a leading comment group after a blank line", () => {
         const source = "// one\n\nkey = 1\n";
 
-        assert.deepEqual(
-            parse(source),
+        expect(parse(source)).toStrictEqual(
             withComments(
                 createDocumentNode(
                     [
@@ -4212,8 +4201,7 @@ describe("Comment attachment", () => {
     test("splits comment groups separated by a blank line", () => {
         const source = "// one\n\n// two\nkey = 1\n";
 
-        assert.deepEqual(
-            parse(source),
+        expect(parse(source)).toStrictEqual(
             withComments(
                 createDocumentNode(
                     [
@@ -4263,8 +4251,7 @@ describe("Comment attachment", () => {
     test("flushes an own-line comment before a blank line", () => {
         const source = "foo = 1\n// note\n\nbar = 2\n";
 
-        assert.deepEqual(
-            parse(source),
+        expect(parse(source)).toStrictEqual(
             withComments(
                 createDocumentNode(
                     [
@@ -5124,43 +5111,35 @@ describe("Error recovery", () => {
 
 describe("Parser diagnostics", () => {
     test("throws a BconfError with structured location and found token", () => {
-        assert.throws(
-            () => parseSource("value = "),
-            (error) => {
-                const failure = error as BconfError<"syntax.expected-value">;
-                assert.ok(failure instanceof BconfError);
-                assert.equal(failure.code, "syntax.expected-value");
-                assert.deepEqual(failure.loc, { offset: 8, row: 1, col: 9 });
-                assert.equal(failure.params.found, "end of input");
-                assert.equal(failure.filename, undefined);
-                return true;
-            },
-        );
+        const error = getThrown(() => parseSource("value = "));
+        expect(error).toBeDefined();
+        const failure = error as BconfError<"syntax.expected-value">;
+        expect(failure).toBeInstanceOf(BconfError);
+        expect(failure.code).toBe("syntax.expected-value");
+        expect(failure.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+        expect(failure.params.found).toBe("end of input");
+        expect(failure.filename).toBe(undefined);
     });
 
     test("attaches an explicit filename", () => {
-        assert.throws(
-            () => parseSource("value = ", { filename: "main.bconf" }),
-            (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.filename, "main.bconf");
-                assert.match(error.message, /at main\.bconf:1:9$/);
-                return true;
-            },
-        );
+        const error = getThrown(() => parseSource("value = ", { filename: "main.bconf" }));
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.filename).toBe("main.bconf");
+        expect(error.message).toMatch(/at main\.bconf:1:9$/);
     });
 
     test("returns diagnostics from recovery mode", () => {
         const result = parseSource("value = ", { recover: true, filename: "main.bconf" });
 
-        assert.equal(result.diagnostics.length, 1);
+        expect(result.diagnostics.length).toBe(1);
 
         const [diagnostic] = result.diagnostics;
-        assert.ok(diagnostic);
-        assert.equal(diagnostic.severity, "error");
-        assert.equal(diagnostic.code, "syntax.expected-value");
-        assert.equal(diagnostic.filename, "main.bconf");
-        assert.deepEqual(diagnostic.loc, { offset: 8, row: 1, col: 9 });
+        expect(diagnostic).toBeDefined();
+        expect(diagnostic!.severity).toBe("error");
+        expect(diagnostic!.code).toBe("syntax.expected-value");
+        expect(diagnostic!.filename).toBe("main.bconf");
+        expect(diagnostic!.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
     });
 
     test("returns diagnostics in source order", () => {
@@ -5170,62 +5149,54 @@ describe("Parser diagnostics", () => {
         const sorted = [...offsets];
         sorted.sort((left, right) => (left ?? 0) - (right ?? 0));
 
-        assert.deepEqual(offsets, sorted);
+        expect(offsets).toStrictEqual(sorted);
     });
 
     test("prefers the lexer diagnostic for illegal characters", () => {
         const result = parseSource("// first\x7Fsecond\nkey = 1\n", { recover: true });
 
-        assert.equal(result.diagnostics.length, 1);
-        assert.equal(result.diagnostics[0]?.code, "syntax.unexpected-character");
+        expect(result.diagnostics.length).toBe(1);
+        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected-character");
     });
 
     test("returns every recovery diagnostic", () => {
         const result = parseSource("= 1\n= 2\n= 3", { recover: true });
 
-        assert.equal(result.diagnostics.length, 3);
+        expect(result.diagnostics.length).toBe(3);
     });
 
     test("reports illegal characters with a string context", () => {
         const result = parseSource('value = "a\x01b"', { recover: true });
 
-        assert.equal(result.diagnostics.length, 1);
-        assert.equal(result.diagnostics[0]?.code, "syntax.unexpected-character");
-        assert.match(result.diagnostics[0]?.reason ?? "", /in a string/);
+        expect(result.diagnostics.length).toBe(1);
+        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(result.diagnostics[0]?.reason ?? "").toMatch(/in a string/);
     });
 
     test("records related information for unclosed delimiters", () => {
         const result = parseSource("a = [1", { recover: true });
         const [diagnostic] = result.diagnostics;
 
-        assert.ok(diagnostic);
-        assert.equal(diagnostic.code, "syntax.unclosed");
-        assert.deepEqual(diagnostic.related, [
+        expect(diagnostic).toBeDefined();
+        expect(diagnostic!.code).toBe("syntax.unclosed");
+        expect(diagnostic!.related).toStrictEqual([
             { reason: "array opened here", loc: { offset: 4, row: 1, col: 5 } },
         ]);
     });
 
     test("reports missing whitespace before a directive argument", () => {
-        assert.throws(
-            () => parseSource('@allow"x"'),
-            (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, "syntax.missing-whitespace");
-                assert.deepEqual(error.params, {});
-                return true;
-            },
-        );
+        const error = getThrown(() => parseSource('@allow"x"'));
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("syntax.missing-whitespace");
+        expect(error.params).toStrictEqual({});
     });
 
     test("reports an unclosed embedded value", () => {
-        assert.throws(
-            () => parseSource('value = "a${1'),
-            (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, "syntax.unclosed");
-                assert.deepEqual(error.params, { construct: "embedded value", expected: "`}`" });
-                return true;
-            },
-        );
+        const error = getThrown(() => parseSource('value = "a${1'));
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("syntax.unclosed");
+        expect(error.params).toStrictEqual({ construct: "embedded value", expected: "`}`" });
     });
 });

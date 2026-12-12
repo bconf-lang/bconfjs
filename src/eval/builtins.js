@@ -705,7 +705,7 @@ async function directiveStringArg(argument, ctx, name) {
         });
     }
 
-    const value = await ctx.resolve(argument);
+    const value = await ctx.evaluate(argument);
     if (value.type !== "string") {
         return fail(ctx, "eval.argument-type", {
             name,

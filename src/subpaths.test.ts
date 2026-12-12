@@ -27,10 +27,13 @@ import {
     defaultFileLoader,
     type BuiltinDirective,
     type BuiltinModifier,
+    type DirectiveContext,
     type EvaluatorOpts,
     type FileEvaluation,
     type FileLoader,
+    type FunctionContext,
     type LoadedFile,
+    type ModifierContext,
     type ResolvedValue as EvalResolvedValue,
 } from "bconfjs/eval";
 import {
@@ -195,9 +198,14 @@ describe("subpath exports", () => {
         const document = bconf.parse("a = 1", { filename: "test.bconf" });
         const value: ResolvedValue = await bconf.evaluate(document, { filename: "test.bconf" });
         const modifiers: Record<string, ModifierFn> = {
-            one: (_args, ctx) => createIntLiteralNode(1, ctx.loc),
+            one: (args, ctx: ModifierContext) => {
+                const shared: FunctionContext = ctx;
+                return args.length + (shared.loc.col > 0 ? 1 : 0);
+            },
         };
-        const directives: Record<string, DirectiveFn> = { skip: () => undefined };
+        const directives: Record<string, DirectiveFn> = {
+            skip: (_args, _ctx: DirectiveContext) => undefined,
+        };
         const custom = bconf.parse("@skip\na = one()");
 
         expect(value).toStrictEqual({ a: 1 });

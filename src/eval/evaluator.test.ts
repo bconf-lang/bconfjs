@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
     BconfError,
+    formatDiagnostic,
     type Diagnostic,
     type ErrorCode,
     type ErrorParams,
@@ -694,6 +695,18 @@ describe("Variables", () => {
 
     test("rejects undefined variables", async () => {
         await expect(evalSource("value = $missing")).rejects.toThrow(/Undefined variable/);
+    });
+
+    test("uses the whole node range when the document has end positions", async () => {
+        const source = "value = $missing";
+        const { tokens } = new Lexer(source).tokenize();
+        const document = new Parser(tokens, { endPositions: true }).parseDocument();
+
+        const error = await getRejection(new Evaluator().evaluate(document));
+
+        expect(error.code).toBe("eval.undefined-variable");
+        expect(error.length).toBe("$missing".length);
+        expect(formatDiagnostic(error.toDiagnostic(), source)).toMatch(/\^{8}/);
     });
 });
 

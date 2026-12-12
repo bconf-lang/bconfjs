@@ -111,13 +111,17 @@ Use these for tooling that decides for itself how to lex, parse and evaluate. Th
 whether bad input throws or is collected. `recover` controls both stages and defaults to false, so
 both throw by default.
 
+Set `endPositions: true` on the parser to add an `end` offset to every node's `loc`, so
+`source.slice(loc.offset, loc.end)` is the node's full source text. Tokens are not changed: a token
+ends at `token.loc.offset + token.literal.length`.
+
 Lex, parse with recovery, and collect both sets of diagnostics:
 
 ```js
 import { Lexer } from "bconfjs/lexer";
 import { Parser } from "bconfjs/parser";
 
-const opts = { recover: true };
+const opts = { recover: true, endPositions: true };
 const lexer = new Lexer(source, opts);
 const { tokens } = lexer.tokenize();
 const parser = new Parser(tokens, opts);

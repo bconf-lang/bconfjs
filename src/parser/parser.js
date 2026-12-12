@@ -120,10 +120,12 @@ const EMBEDDED_STOP = new Set([TokenTypes.RightCurlyBrace]);
 export class Parser {
     /** @type {Token[]} */ #tokens;
     /** @type {boolean} */ #recover;
+    /** @type {boolean} */ #endPositions;
     /** @type {string | undefined} */ #filename;
     /** @type {Diagnostic[]} */ #diagnostics = [];
     /** @type {number} */ #pos = 0;
     /** @type {Token | null} */ #lastToken = null;
+    /** @type {number} */ #end = 0;
 
     /**
      * @param {Token[]} tokens
@@ -132,6 +134,7 @@ export class Parser {
     constructor(tokens, opts = {}) {
         this.#tokens = tokens;
         this.#recover = opts.recover ?? false;
+        this.#endPositions = opts.endPositions ?? false;
         this.#filename = opts.filename;
     }
 
@@ -155,13 +158,47 @@ export class Parser {
             this.#pos++;
         }
 
+        if (this.#endPositions) {
+            this.#trackEnd(token);
+        }
+
         this.#lastToken = token;
         return token;
+    }
+
+    /** @param {Token} token */
+    #trackEnd(token) {
+        if (token.type !== TokenTypes.Newline && token.type !== TokenTypes.EOF) {
+            this.#end = token.loc.offset + token.literal.length;
+        }
+    }
+
+    /**
+     * Location for a node that starts at `start` and whose tokens were all consumed. Without end
+     * positions this is `start` itself, so nothing extra is allocated.
+     *
+     * @param {SourceLocation} start
+     * @returns {SourceLocation}
+     */
+    #nodeLoc(start) {
+        return this.#endPositions ? this.#createRange(start) : start;
+    }
+
+    /**
+     * @param {SourceLocation} start
+     * @returns {SourceLocation}
+     */
+    #createRange(start) {
+        // A bad node that consumed nothing can start past the last token. Moving the end there
+        // keeps it inside its parents.
+        this.#end = Math.max(start.offset, this.#end);
+        return { offset: start.offset, row: start.row, col: start.col, end: this.#end };
     }
 
     /** @returns {CommentNode} */
     #parseComment() {
         const start = this.#peek();
+        const outerEnd = this.#end;
         this.#advance();
 
         let text = start.literal;
@@ -198,7 +235,9 @@ export class Parser {
             this.#advance();
         }
 
-        const comment = createCommentNode(text, start.loc);
+        const comment = createCommentNode(text, this.#nodeLoc(start.loc));
+        this.#end = outerEnd;
+
         if (invalid) {
             comment.invalid = true;
         }
@@ -432,6 +471,7 @@ export class Parser {
 
         const badNode = createNode(token.loc);
         this.#synchronize(stopAt, badNode);
+        badNode.loc = this.#nodeLoc(token.loc);
         return badNode;
     }
 
@@ -450,6 +490,7 @@ export class Parser {
         this.#raise(token, code, params, opts);
         const badNode = createNode(token.loc);
         this.#synchronize(stopAt, badNode);
+        badNode.loc = this.#nodeLoc(token.loc);
         return badNode;
     }
 
@@ -574,17 +615,19 @@ export class Parser {
         switch (token.type) {
             case TokenTypes.AssignOp:
                 this.#advance();
-                return createKeyValueNode(path, "=", this.#parseValue(), loc);
+                return createKeyValueNode(path, "=", this.#parseValue(), this.#nodeLoc(loc));
             case TokenTypes.ConditionalAssignmentOp:
                 this.#advance();
-                return createKeyValueNode(path, "?=", this.#parseValue(), loc);
+                return createKeyValueNode(path, "?=", this.#parseValue(), this.#nodeLoc(loc));
             case TokenTypes.AppendOp:
                 this.#advance();
-                return createKeyValueNode(path, "<<", this.#parseValue(), loc);
+                return createKeyValueNode(path, "<<", this.#parseValue(), this.#nodeLoc(loc));
             case TokenTypes.LeftCurlyBrace:
-                return createKeyValueNode(path, "=", this.#parseBlock(), loc);
-            default:
-                return createKeyValueNode(path, "=", createBooleanLiteralNode(true, loc), loc);
+                return createKeyValueNode(path, "=", this.#parseBlock(), this.#nodeLoc(loc));
+            default: {
+                const value = createBooleanLiteralNode(true, this.#nodeLoc(loc));
+                return createKeyValueNode(path, "=", value, this.#nodeLoc(loc));
+            }
         }
     }
 
@@ -650,7 +693,7 @@ export class Parser {
             break;
         }
 
-        return createKeyPathNode(segments, loc);
+        return createKeyPathNode(segments, this.#nodeLoc(loc));
     }
 
     /**
@@ -667,14 +710,14 @@ export class Parser {
             case TokenTypes.Boolean:
             case TokenTypes.Null:
                 this.#advance();
-                return createIdentifierNode(token.literal, token.loc);
+                return createIdentifierNode(token.literal, this.#nodeLoc(token.loc));
             case TokenTypes.MutableVar:
             case TokenTypes.ConstantVar:
                 this.#advance();
                 return createVariableKeyComponent(
                     token.literal,
                     token.type === TokenTypes.ConstantVar,
-                    token.loc,
+                    this.#nodeLoc(token.loc),
                 );
             case TokenTypes.LeftSquareBracket:
                 if (afterDot) {
@@ -692,7 +735,7 @@ export class Parser {
 
                 if (key.type === "string" && key.chunks.length === 0) {
                     this.#raise(token, "syntax.empty-key", {});
-                    return createBadExpression(token.loc);
+                    return createBadExpression(this.#nodeLoc(token.loc));
                 }
 
                 return key;
@@ -764,6 +807,7 @@ export class Parser {
         this.#flushPendingComments(comments);
         this.#attachInnerComments(component, comments.inner);
         this.#advance();
+        component.loc = this.#nodeLoc(open.loc);
         return component;
     }
 
@@ -803,10 +847,10 @@ export class Parser {
                 return this.#parseNumber();
             case TokenTypes.Boolean:
                 this.#advance();
-                return createBooleanLiteralNode(token.literal === "true", token.loc);
+                return createBooleanLiteralNode(token.literal === "true", this.#nodeLoc(token.loc));
             case TokenTypes.Null:
                 this.#advance();
-                return createNullLiteralNode(token.loc);
+                return createNullLiteralNode(this.#nodeLoc(token.loc));
             case TokenTypes.MutableVar:
             case TokenTypes.ConstantVar:
                 return this.#parseVariable();
@@ -888,8 +932,8 @@ export class Parser {
         }
 
         return isFloat
-            ? createFloatLiteralNode(value, token.loc)
-            : createIntLiteralNode(value, token.loc);
+            ? createFloatLiteralNode(value, this.#nodeLoc(token.loc))
+            : createIntLiteralNode(value, this.#nodeLoc(token.loc));
     }
 
     /** @returns {StringLiteralNode | BadExpression} */
@@ -909,7 +953,7 @@ export class Parser {
                 return createStringLiteralNode(
                     chunks,
                     open.type === TokenTypes.TripleQuote,
-                    open.loc,
+                    this.#nodeLoc(open.loc),
                 );
             }
 
@@ -929,7 +973,12 @@ export class Parser {
             switch (token.type) {
                 case TokenTypes.Text:
                     this.#advance();
-                    chunks.push(createTextChunk(token.literal.replaceAll("\r\n", "\n"), token.loc));
+                    chunks.push(
+                        createTextChunk(
+                            token.literal.replaceAll("\r\n", "\n"),
+                            this.#nodeLoc(token.loc),
+                        ),
+                    );
                     break;
                 case TokenTypes.EscapeSequence: {
                     this.#advance();
@@ -950,11 +999,11 @@ export class Parser {
                         }
 
                         this.#report(error.toDiagnostic());
-                        chunks.push(createBadExpression(token.loc));
+                        chunks.push(createBadExpression(this.#nodeLoc(token.loc)));
                         break;
                     }
 
-                    chunks.push(createEscapeSequenceChunk(decoded.value, token.loc));
+                    chunks.push(createEscapeSequenceChunk(decoded.value, this.#nodeLoc(token.loc)));
                     break;
                 }
                 case TokenTypes.DollarLeftCurlyBrace: {
@@ -1010,7 +1059,7 @@ export class Parser {
 
                     this.#flushPendingComments(comments);
                     this.#advance();
-                    const chunk = createEmbeddedValueChunk(embedded, token.loc);
+                    const chunk = createEmbeddedValueChunk(embedded, this.#nodeLoc(token.loc));
                     this.#attachInnerComments(chunk, comments.inner);
                     chunks.push(chunk);
                     break;
@@ -1021,8 +1070,8 @@ export class Parser {
                             this.#unexpectedCharacter(token, "string");
                         }
 
-                        chunks.push(createBadExpression(token.loc));
                         this.#advance();
+                        chunks.push(createBadExpression(this.#nodeLoc(token.loc)));
                         break;
                     }
 
@@ -1047,7 +1096,7 @@ export class Parser {
             createVariableKeyComponent(
                 token.literal,
                 token.type === TokenTypes.ConstantVar,
-                token.loc,
+                this.#nodeLoc(token.loc),
             ),
         ];
 
@@ -1107,7 +1156,7 @@ export class Parser {
             break;
         }
 
-        return createVariablePathNode(segments, token.loc);
+        return createVariablePathNode(segments, this.#nodeLoc(token.loc));
     }
 
     /** @returns {ModifierNode | BadExpression} */
@@ -1194,7 +1243,7 @@ export class Parser {
         }
 
         this.#advance();
-        const modifier = createModifierNode(name.literal, args, name.loc);
+        const modifier = createModifierNode(name.literal, args, this.#nodeLoc(name.loc));
         this.#attachInnerComments(modifier, comments.inner);
         return modifier;
     }
@@ -1276,7 +1325,7 @@ export class Parser {
         }
 
         this.#advance();
-        const resolver = createResolverNode(branches, open.loc);
+        const resolver = createResolverNode(branches, this.#nodeLoc(open.loc));
         this.#attachInnerComments(resolver, comments.inner);
         return resolver;
     }
@@ -1309,7 +1358,7 @@ export class Parser {
 
         if (this.#peek().type !== TokenTypes.Arrow) {
             this.#flushPendingComments(beforeArrow);
-            const branch = createResolverBranchNode(first, loc);
+            const branch = createResolverBranchNode(first, this.#nodeLoc(loc));
             this.#attachInnerComments(branch, beforeArrow.inner);
             return branch;
         }
@@ -1320,7 +1369,7 @@ export class Parser {
         if (!this.#isResolverCondition(first)) {
             this.#raise(firstToken, "syntax.invalid-resolver-condition", {});
 
-            const badCondition = createBadExpression(first.loc);
+            const badCondition = createBadExpression(this.#nodeLoc(first.loc));
             if (first.leadingComments) {
                 badCondition.leadingComments = first.leadingComments;
             }
@@ -1339,7 +1388,7 @@ export class Parser {
         this.#skipTrivia(beforeValue, value);
         this.#flushPendingComments(beforeValue);
 
-        const branch = createResolverBranchNode(value, loc, condition);
+        const branch = createResolverBranchNode(value, this.#nodeLoc(loc), condition);
         this.#attachInnerComments(branch, [...beforeArrow.inner, ...beforeValue.inner]);
         return branch;
     }
@@ -1430,7 +1479,7 @@ export class Parser {
         }
 
         this.#advance();
-        const array = createArrayLiteralNode(values, open.loc);
+        const array = createArrayLiteralNode(values, this.#nodeLoc(open.loc));
         this.#attachInnerComments(array, comments.inner);
         return array;
     }
@@ -1460,7 +1509,7 @@ export class Parser {
         }
 
         this.#advance();
-        const block = createBlockLiteralNode(body, open.loc);
+        const block = createBlockLiteralNode(body, this.#nodeLoc(open.loc));
         this.#attachInnerComments(block, innerComments);
         return block;
     }
@@ -1495,7 +1544,7 @@ export class Parser {
             case TokenTypes.LeftCurlyBrace:
             case TokenTypes.LeftSquareBracket:
             case TokenTypes.Directive:
-                return createSpreadNode(this.#parseValue(stopAt), token.loc);
+                return createSpreadNode(this.#parseValue(stopAt), this.#nodeLoc(token.loc));
             default:
                 return this.#errorAt(
                     source,
@@ -1523,7 +1572,7 @@ export class Parser {
             const arg = this.#peek();
 
             if (!isDirectiveArgStart(arg.type)) {
-                return createDirectiveNode(token.literal, args, token.loc);
+                return createDirectiveNode(token.literal, args, this.#nodeLoc(token.loc));
             }
 
             const previous = this.#lastToken;
@@ -1542,7 +1591,7 @@ export class Parser {
                         args.push(this.#parseModifier());
                     } else {
                         this.#advance();
-                        args.push(createIdentifierNode(arg.literal, arg.loc));
+                        args.push(createIdentifierNode(arg.literal, this.#nodeLoc(arg.loc)));
                     }
                     continue;
                 }
@@ -1560,7 +1609,7 @@ export class Parser {
                     args.push(this.#parseValue());
                     continue;
                 default:
-                    return createDirectiveNode(token.literal, args, token.loc);
+                    return createDirectiveNode(token.literal, args, this.#nodeLoc(token.loc));
             }
         }
     }
@@ -1568,7 +1617,11 @@ export class Parser {
     /** @returns {DocumentNode} */
     parseDocument() {
         const { body, innerComments } = this.#parseBlockBody(TokenTypes.EOF);
-        const document = createDocumentNode(body, { offset: 0, row: 1, col: 1 });
+        const document = createDocumentNode(body, this.#nodeLoc({ offset: 0, row: 1, col: 1 }));
+
+        if (this.#endPositions) {
+            document.loc.end = this.#peek().loc.offset;
+        }
 
         if (innerComments.length > 0) {
             document.comments = innerComments;

@@ -41,7 +41,9 @@ export class BconfError extends Error {
         this.loc = opts.loc;
         this.filename = opts.filename;
         this.related = opts.related;
-        this.length = opts.length;
+        this.length =
+            opts.length ??
+            (opts.loc?.end === undefined ? undefined : opts.loc.end - opts.loc.offset);
     }
 
     /** @returns {string} */

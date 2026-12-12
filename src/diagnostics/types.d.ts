@@ -66,6 +66,11 @@ export type SourceLocation = {
     row: number;
     /** 1-based column number, counted in code points. */
     col: number;
+    /**
+     * 0-based UTF-16 code unit offset just past the last character of the node. Only set on nodes
+     * parsed with the `endPositions` parser option.
+     */
+    end?: number;
 };
 
 export type RelatedInformation = {

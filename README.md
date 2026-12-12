@@ -129,6 +129,7 @@ const diagnostics = parser.diagnostics;
 
 `parser.diagnostics` holds the lexer's diagnostics followed by the parser's own.
 An error's `loc` is always the start of a token.
+`parser.tokens` holds the tokens of the last parse, for tools such as syntax highlighters.
 
 Read tokens one at a time:
 

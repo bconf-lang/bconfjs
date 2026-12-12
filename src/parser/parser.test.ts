@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
+import { Lexer } from "../lexer/index.js";
 import { Parser } from "./parser.js";
 import type { ParserOpts } from "./types.d.ts";
 import {
@@ -178,6 +179,17 @@ describe("Parsing", () => {
         expect(parser.diagnostics).toHaveLength(1);
         expect(parser.diagnostics[0]?.code).toBe("syntax.expected-value");
         expect(parser.diagnostics[0]?.filename).toBe("main.bconf");
+    });
+
+    test("exposes the tokens it parsed", () => {
+        const source = "a = [1, // one\n2] ?";
+        const parser = new Parser(source, { recover: true });
+
+        expect(parser.tokens).toStrictEqual([]);
+
+        parser.parseDocument();
+
+        expect(parser.tokens).toStrictEqual(new Lexer(source, { recover: true }).tokenize().tokens);
     });
 
     test("combines lexer and parser diagnostics with recover", () => {

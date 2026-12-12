@@ -146,6 +146,11 @@ export class Parser {
         return [...this.#diagnostics];
     }
 
+    /** @returns {readonly Token[]} */
+    get tokens() {
+        return this.#tokens;
+    }
+
     /**
      * @param {number} [offset]
      * @returns {Token}

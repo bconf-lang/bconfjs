@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { parseStrict } from "../parser/parser.js";
 import { Evaluator } from "./index.js";
-import type { EvaluatedValue, EvaluationContext, FileLoader, EvaluatorOpts } from "./types.d.ts";
+import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     const document = parseStrict(source);
@@ -1070,7 +1070,7 @@ describe("Evaluation error details", () => {
         const error = await getRejection(
             evalSource("value = fail()", {
                 modifiers: {
-                    fail(_args: EvaluatedValue[], ctx: EvaluationContext) {
+                    fail(_args, ctx) {
                         return ctx.fail("custom failure");
                     },
                 },
@@ -1122,7 +1122,7 @@ describe("Evaluation error details", () => {
         const error = await getRejection(
             evalSource("value = fail()", {
                 modifiers: {
-                    fail(_args: EvaluatedValue[], ctx: EvaluationContext) {
+                    fail(_args, ctx) {
                         return ctx.fail("custom failure");
                     },
                 },

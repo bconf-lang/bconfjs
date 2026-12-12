@@ -24,15 +24,15 @@ import {
     createVariableKeyComponent,
 } from "../ast/builders.js";
 import type {
+    DirectiveContext,
     DirectiveResult,
     EvaluatedValue,
-    EvaluationContext,
     EvaluatorOpts,
     FileLoader,
     LoadedFile,
     ResolvedValue,
 } from "./types.d.ts";
-import type { DocumentNode, Expression, IdentifierNode, KeyValueNode } from "../ast/index.d.ts";
+import type { DocumentNode, Expression, KeyValueNode } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 function delay(milliseconds: number): Promise<void> {
@@ -201,10 +201,7 @@ describe("File evaluation", () => {
                     await delay(5);
                     return undefined;
                 },
-                twice: async (
-                    _args: (IdentifierNode | Expression)[],
-                    ctx: EvaluationContext,
-                ): Promise<DirectiveResult> => {
+                twice: async (_args, ctx): Promise<DirectiveResult> => {
                     const path = createStringLiteralNode(
                         [createTextChunk("/shared", ctx.loc)],
                         false,
@@ -918,7 +915,7 @@ describe("Arrays", () => {
 
 describe("Modifiers", () => {
     describe("Custom modifiers", () => {
-        test("supports synchronous and asynchronous custom modifiers", async () => {
+        test("supports synchronous and asynchronous modifiers with plain values", async () => {
             expect(
                 await evalSource(
                     `
@@ -927,23 +924,21 @@ describe("Modifiers", () => {
                         `,
                     {
                         modifiers: {
-                            sync: (args, ctx) => {
-                                const value = args[0];
-                                expect(value).toBeDefined();
-                                return makeString(`sync:${value!.type}`, ctx.loc);
+                            sync: ([value]) => {
+                                expect(value).toBe("x");
+                                return `sync:${typeof value}`;
                             },
-                            async: async (args, ctx) => {
-                                const value = args[0];
-                                expect(value).toBeDefined();
-                                return makeString(`async:${value!.type}`, ctx.loc);
+                            async: async ([value]) => {
+                                expect(value).toBe(1);
+                                return `async:${typeof value}`;
                             },
                         },
                     },
                 ),
-            ).toStrictEqual({ a: "sync:string", b: "async:int" });
+            ).toStrictEqual({ a: "sync:string", b: "async:number" });
         });
 
-        test("supports structured modifier results and rejects invalid returns", async () => {
+        test("supports structured modifier results", async () => {
             expect(
                 await evalSource(
                     `
@@ -952,55 +947,255 @@ describe("Modifiers", () => {
                         `,
                     {
                         modifiers: {
-                            array: (_args, ctx) =>
-                                createArrayLiteralNode(
-                                    [
-                                        createIntLiteralNode(1, ctx.loc),
-                                        createIntLiteralNode(2, ctx.loc),
-                                    ],
-                                    ctx.loc,
-                                ),
-                            block: (_args, ctx) =>
-                                createBlockLiteralNode(
-                                    [
-                                        makeEntry(
-                                            "fromModifier",
-                                            createIntLiteralNode(6, ctx.loc),
-                                            ctx.loc,
-                                        ),
-                                    ],
-                                    ctx.loc,
-                                ),
+                            array: () => [1, 2],
+                            block: () => ({ fromModifier: 6 }),
                         },
                     },
                 ),
             ).toStrictEqual({ a: [1, 2], b: { fromModifier: 6 } });
+        });
 
-            await rejectSource("value = invalid()", /must return a value/, {
-                modifiers: {
-                    // @ts-expect-error intentionally forcing the incorrect type
-                    invalid: (_args, ctx) => createIdentifierNode("invalid", ctx.loc),
-                },
+        test("passes every argument type as a plain value", async () => {
+            let seen: unknown;
+
+            expect(
+                await evalSource(
+                    `
+                            $var = 7
+                            $cfg = { host = "localhost" }
+                            result = capture("text", 3, 2.5, true, null, [1, "a"], $cfg, $var)
+                        `,
+                    {
+                        modifiers: {
+                            capture: (args) => {
+                                seen = args;
+                                return "ok";
+                            },
+                        },
+                    },
+                ),
+            ).toStrictEqual({ result: "ok" });
+            expect(seen).toStrictEqual([
+                "text",
+                3,
+                2.5,
+                true,
+                null,
+                [1, "a"],
+                { host: "localhost" },
+                7,
+            ]);
+        });
+
+        test("returns every plain type, including nested values", async () => {
+            expect(
+                await evalSource(
+                    `
+                            s = echo("x")
+                            i = echo(3)
+                            f = echo(2.5)
+                            b = echo(true)
+                            n = echo(null)
+                            a = echo([1, [2]])
+                            o = echo({ nested = { list = [1, 2] } })
+                        `,
+                    { modifiers: { echo: ([value]) => value! } },
+                ),
+            ).toStrictEqual({
+                s: "x",
+                i: 3,
+                f: 2.5,
+                b: true,
+                n: null,
+                a: [1, [2]],
+                o: { nested: { list: [1, 2] } },
             });
         });
 
-        test("rejects null and undefined modifier results at the call location", async () => {
+        test("chooses int or float for returned numbers", async () => {
+            expect(
+                await evalSource(
+                    `
+                            a = string(echo(2))
+                            b = string(echo(2.5))
+                            c = string(negzero())
+                            d = string(huge())
+                        `,
+                    {
+                        modifiers: {
+                            echo: ([value]) => value!,
+                            negzero: () => -0,
+                            huge: () => 1e21,
+                        },
+                    },
+                ),
+            ).toStrictEqual({ a: "2", b: "2.5", c: "-0.0", d: "1e+21" });
+        });
+
+        test("rejects values that are not plain at the call location", async () => {
+            const circular: Record<string, unknown> = {};
+            circular.self = circular;
+
+            const cases: [string, unknown, string][] = [
+                ["undefined", undefined, "nothing"],
+                ["a function", (): number => 1, "a function"],
+                ["a symbol", Symbol("x"), "a symbol"],
+                ["a bigint", 1n, "a bigint"],
+                ["NaN", Number.NaN, "NaN"],
+                ["Infinity", Number.POSITIVE_INFINITY, "Infinity"],
+                ["-Infinity", Number.NEGATIVE_INFINITY, "-Infinity"],
+                ["a Date", new Date(0), "a Date"],
+                ["a Map", new Map(), "a Map"],
+                ["an empty key", { "": 1 }, "an empty key"],
+                ["a circular reference", circular, "a circular reference at `self`"],
+                [
+                    "a nested function",
+                    { server: { ports: [8080, (): number => 1] } },
+                    "a function at `server.ports[1]`",
+                ],
+                ["a nested undefined", [1, undefined], "nothing at `[1]`"],
+                ["an array hole", Object.assign([], { 1: "b" }), "nothing at `[0]`"],
+            ];
+
             await Promise.all(
-                [null, undefined].map(async (result) => {
+                cases.map(async ([label, value, actual]) => {
                     const error = await getRejection(
-                        evalSource("value = invalid()", {
-                            modifiers: {
-                                // @ts-expect-error intentionally forcing the incorrect type
-                                invalid: () => result,
-                            },
+                        evalSource("value = echo()", {
+                            modifiers: { echo: () => value as ResolvedValue },
                         }),
                     );
-                    expect(error).toBeDefined();
-                    expect(error).toBeInstanceOf(BconfError);
-                    expect(error.code).toBe("eval.invalid-result");
-                    expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+                    expect(error, label).toBeDefined();
+                    expect(error, label).toBeInstanceOf(BconfError);
+                    expect(error.code, label).toBe("eval.invalid-result");
+                    expect(error.params, label).toStrictEqual({
+                        kind: "modifier",
+                        name: "echo",
+                        expected: "a plain value",
+                        actual,
+                    });
+                    expect(error.message, label).toBe(
+                        `Modifier \`echo\` must return a plain value but returned ${actual} at 1:9`,
+                    );
+                    expect(error.loc, label).toStrictEqual({ offset: 8, row: 1, col: 9 });
                 }),
             );
+        });
+
+        test("accepts the same object twice without a cycle", async () => {
+            const shared = { id: 1 };
+
+            expect(
+                await evalSource("value = pair()", {
+                    modifiers: { pair: () => [shared, shared] },
+                }),
+            ).toStrictEqual({ value: [{ id: 1 }, { id: 1 }] });
+        });
+
+        test("returns blocks that behave like evaluated blocks", async () => {
+            expect(
+                await evalSource(
+                    `
+                            $cfg = build()
+                            port = $cfg.port
+                            host = $cfg.host
+                            wrap { ...$cfg; port = 9000 }
+                            $cfg.port = 8081
+                            modified = $cfg.port
+                            $cfg.list << 3
+                            appended = $cfg.list
+                            passed = echo($cfg)
+                        `,
+                    {
+                        modifiers: {
+                            build: () => ({ host: "localhost", port: 8080, list: [1, 2] }),
+                            echo: ([value]) => value!,
+                        },
+                    },
+                ),
+            ).toStrictEqual({
+                port: 8080,
+                host: "localhost",
+                wrap: { host: "localhost", port: 9000, list: [1, 2] },
+                modified: 8081,
+                appended: [1, 2, 3],
+                passed: { host: "localhost", port: 8081, list: [1, 2, 3] },
+            });
+        });
+
+        test("mutating arguments does not affect variables", async () => {
+            expect(
+                await evalSource(
+                    `
+                            $cfg = { host = "localhost"; list = [1] }
+                            $list = [1, 2]
+                            result = mutate($cfg, $list)
+                            after = $cfg
+                            afterList = $list
+                        `,
+                    {
+                        modifiers: {
+                            mutate: (args) => {
+                                const config = args[0];
+                                const list = args[1];
+                                if (
+                                    typeof config !== "object" ||
+                                    config === null ||
+                                    Array.isArray(config) ||
+                                    !Array.isArray(list)
+                                ) {
+                                    throw new Error("unexpected argument types");
+                                }
+                                config.host = "changed";
+                                if (!Array.isArray(config.list)) {
+                                    throw new Error("unexpected argument types");
+                                }
+                                config.list.push(2);
+                                list.push(3);
+                                return null;
+                            },
+                        },
+                    },
+                ),
+            ).toStrictEqual({
+                result: null,
+                after: { host: "localhost", list: [1] },
+                afterList: [1, 2],
+            });
+        });
+
+        test("overriding a built-in name uses the plain convention", async () => {
+            const calls: { plain: unknown; kind: string | undefined }[] = [];
+
+            expect(
+                await evalSource("value = trim(1)", {
+                    modifiers: {
+                        trim: (args, ctx) => {
+                            calls.push({ plain: args[0], kind: ctx.args[0]?.type });
+                            return 42;
+                        },
+                    },
+                }),
+            ).toStrictEqual({ value: 42 });
+            expect(calls).toStrictEqual([{ plain: 1, kind: "int" }]);
+        });
+
+        test("passes ctx.args as evaluated nodes", async () => {
+            let plain: unknown;
+            let kinds: string[] = [];
+
+            expect(
+                await evalSource("value = inspect(1, 2.5)", {
+                    modifiers: {
+                        inspect: (args, ctx) => {
+                            plain = args;
+                            kinds = ctx.args.map((arg) => arg.type);
+                            return (args[0] as number) + (args[1] as number);
+                        },
+                    },
+                }),
+            ).toStrictEqual({ value: 3.5 });
+            expect(plain).toStrictEqual([1, 2.5]);
+            expect(kinds).toStrictEqual(["int", "float"]);
         });
 
         test("throws for unknown modifiers", async () => {
@@ -1010,24 +1205,26 @@ describe("Modifiers", () => {
 });
 
 describe("Custom function context", () => {
-    const publicKeys = ["loc", "env", "state", "filename", "fail", "evaluate", "resolve", "lookup"];
+    const sharedKeys = ["loc", "env", "state", "filename", "fail", "lookup"];
+    const modifierKeys = [...sharedKeys, "args"];
+    const directiveKeys = [...sharedKeys, "evaluate", "resolve", "toNode"];
 
-    test("custom modifiers receive only the public members", async () => {
+    test("custom modifiers receive only the public modifier members", async () => {
         let keys: string[] = [];
 
         await evalSource("value = probe()", {
             modifiers: {
                 probe: (_args, ctx) => {
                     keys = Object.keys(ctx);
-                    return createIntLiteralNode(1, ctx.loc);
+                    return 1;
                 },
             },
         });
 
-        expect(keys).toStrictEqual(publicKeys);
+        expect(keys).toStrictEqual(modifierKeys);
     });
 
-    test("custom directives receive only the public members", async () => {
+    test("custom directives receive only the public directive members", async () => {
         let keys: string[] = [];
 
         await evalSource("@probe", {
@@ -1039,30 +1236,30 @@ describe("Custom function context", () => {
             },
         });
 
-        expect(keys).toStrictEqual(publicKeys);
+        expect(keys).toStrictEqual(directiveKeys);
     });
 
     test("overriding a built-in name receives only the public members", async () => {
-        const modifierKeys: string[] = [];
-        const directiveKeys: string[] = [];
+        const modifierSeen: string[] = [];
+        const directiveSeen: string[] = [];
 
         await evalSource("value = trim(1)\n@import", {
             modifiers: {
                 trim: (_args, ctx) => {
-                    modifierKeys.push(...Object.keys(ctx));
-                    return createIntLiteralNode(1, ctx.loc);
+                    modifierSeen.push(...Object.keys(ctx));
+                    return 1;
                 },
             },
             directives: {
                 import: (_args, ctx) => {
-                    directiveKeys.push(...Object.keys(ctx));
+                    directiveSeen.push(...Object.keys(ctx));
                     return undefined;
                 },
             },
         });
 
-        expect(modifierKeys).toStrictEqual(publicKeys);
-        expect(directiveKeys).toStrictEqual(publicKeys);
+        expect(modifierSeen).toStrictEqual(modifierKeys);
+        expect(directiveSeen).toStrictEqual(directiveKeys);
     });
 
     test("runs a built-in modifier registered under another name", async () => {
@@ -1093,7 +1290,7 @@ async function lookupWithModifier(
         modifiers: {
             probe: async (_args, ctx) => {
                 seen = await ctx.lookup(path);
-                return createNullLiteralNode(ctx.loc);
+                return null;
             },
         },
     });
@@ -1130,7 +1327,7 @@ describe("Evaluation context lookup", () => {
                 modifiers: {
                     probe: async (_args, ctx) => {
                         await ctx.lookup("x..y");
-                        return createNullLiteralNode(ctx.loc);
+                        return null;
                     },
                 },
             }),
@@ -1544,6 +1741,88 @@ describe("Directives", () => {
         });
     });
 
+    describe("Plain values in directive context", () => {
+        test("resolve returns a plain value and toNode converts it back", async () => {
+            expect(
+                await evalSource(
+                    `
+                            $value = "hello"
+                            result = @wrap $value
+                        `,
+                    {
+                        directives: {
+                            wrap: async (args, ctx) => {
+                                const node = args[0];
+                                if (node === undefined || node.type === "identifier") {
+                                    return undefined;
+                                }
+                                const plain = await ctx.resolve(node);
+                                return ctx.toNode({
+                                    value: plain,
+                                    upper: typeof plain === "string" ? plain.toUpperCase() : "",
+                                });
+                            },
+                        },
+                    },
+                ),
+            ).toStrictEqual({ result: { value: "hello", upper: "HELLO" } });
+        });
+
+        test("evaluate returns the evaluated node", async () => {
+            let kind: string | undefined;
+
+            expect(
+                await evalSource("value = @probe 1.5", {
+                    directives: {
+                        probe: async (args, ctx) => {
+                            const node = args[0];
+                            if (node === undefined || node.type === "identifier") {
+                                return undefined;
+                            }
+                            const evaluated = await ctx.evaluate(node);
+                            kind = evaluated.type;
+                            return evaluated;
+                        },
+                    },
+                }),
+            ).toStrictEqual({ value: 1.5 });
+            expect(kind).toBe("float");
+        });
+
+        test("merges and reads blocks converted with toNode", async () => {
+            const directives = {
+                config: (_args: unknown, ctx: DirectiveContext): EvaluatedValue =>
+                    ctx.toNode({ server: { host: "localhost" } }),
+            };
+
+            expect(await evalSource("@config", { directives })).toStrictEqual({
+                server: { host: "localhost" },
+            });
+            expect(
+                await evalSource("$cfg = @config\nhost = $cfg.server.host", { directives }),
+            ).toStrictEqual({ host: "localhost" });
+        });
+
+        test("rejects non-plain values passed to toNode", async () => {
+            const error = await getRejection(
+                evalSource("@bad", {
+                    directives: {
+                        bad: (_args, ctx) => ctx.toNode((() => 1) as unknown as ResolvedValue),
+                    },
+                }),
+            );
+            expect(error).toBeDefined();
+            expect(error).toBeInstanceOf(BconfError);
+            expect(expectParams(error, "eval.invalid-result")).toStrictEqual({
+                kind: "directive",
+                name: "@bad",
+                expected: "a plain value",
+                actual: "a function",
+            });
+            expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
+        });
+    });
+
     describe("Evaluation context", () => {
         test("shares decorated state with nested evaluation", async () => {
             const state: Record<string, unknown> = {};
@@ -1554,10 +1833,7 @@ describe("Directives", () => {
                     modifiers: {
                         readState: (_args, ctx) => {
                             const marker = ctx.state.marker;
-                            return makeString(
-                                typeof marker === "string" ? marker : "missing",
-                                ctx.loc,
-                            );
+                            return typeof marker === "string" ? marker : "missing";
                         },
                     },
                     directives: {
@@ -1595,14 +1871,7 @@ describe("Spreads", () => {
                         `,
                     {
                         modifiers: {
-                            array: (_args, ctx) =>
-                                createArrayLiteralNode(
-                                    [
-                                        createIntLiteralNode(1, ctx.loc),
-                                        createIntLiteralNode(2, ctx.loc),
-                                    ],
-                                    ctx.loc,
-                                ),
+                            array: () => [1, 2],
                         },
                         directives: {
                             array: (_args, ctx) =>
@@ -1646,17 +1915,7 @@ describe("Spreads", () => {
                         `,
                     {
                         modifiers: {
-                            block: (_args, ctx) =>
-                                createBlockLiteralNode(
-                                    [
-                                        makeEntry(
-                                            "fromModifier",
-                                            createIntLiteralNode(6, ctx.loc),
-                                            ctx.loc,
-                                        ),
-                                    ],
-                                    ctx.loc,
-                                ),
+                            block: () => ({ fromModifier: 6 }),
                         },
                         directives: {
                             block: (_args, ctx) =>

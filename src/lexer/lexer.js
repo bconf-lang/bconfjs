@@ -6,6 +6,7 @@
  * @import {
  *   LexerOpts,
  *   Token,
+ *   TokenizeResult,
  *   TokenType
  * } from "./types.d.ts"
  */
@@ -100,7 +101,7 @@ const Keyword = Object.freeze({
 
 /** @type {LexerOpts} */
 const defaultLexerOpts = {
-    throwOnIllegal: false,
+    recover: false,
     filename: undefined,
 };
 
@@ -121,6 +122,11 @@ export class Lexer {
         this.#input = input;
         this.#opts = { ...defaultLexerOpts, ...structuredClone(opts) };
         this.#skipByteOrderMark();
+    }
+
+    /** @returns {Diagnostic[]} */
+    get diagnostics() {
+        return [...this.#diagnostics];
     }
 
     /** Skips a single leading byte order mark without changing the original offsets. */
@@ -177,7 +183,7 @@ export class Lexer {
      * @throws {BconfError}
      */
     #illegalToken(error, literal, loc) {
-        if (this.#opts.throwOnIllegal) {
+        if (!this.#opts.recover) {
             throw error;
         }
 
@@ -610,24 +616,7 @@ export class Lexer {
         }
     }
 
-    /**
-     * @param {string} input
-     * @param {LexerOpts} [opts]
-     */
-    reset(input, opts) {
-        this.#input = input;
-        if (opts !== undefined) {
-            this.#opts = { ...defaultLexerOpts, ...structuredClone(opts) };
-        }
-        this.#offset = 0;
-        this.#row = 1;
-        this.#col = 1;
-        this.#skipByteOrderMark();
-        this.#contextStack.clear();
-        this.#diagnostics.length = 0;
-    }
-
-    /** @returns {{ tokens: Token[]; diagnostics: Diagnostic[] }} */
+    /** @returns {TokenizeResult} */
     tokenize() {
         /** @type {Token[]} */
         const tokens = [];
@@ -640,7 +629,7 @@ export class Lexer {
             }
         }
 
-        return { tokens, diagnostics: this.#diagnostics.splice(0) };
+        return { tokens, diagnostics: this.diagnostics };
     }
 }
 
@@ -686,10 +675,6 @@ class ContextStack {
 
     pop() {
         this.#stack.pop();
-    }
-
-    clear() {
-        this.#stack.length = 0;
     }
 }
 

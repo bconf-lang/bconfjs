@@ -26,7 +26,6 @@
  * } from "../ast/index.d.ts"
  * @import {
  *   Diagnostic,
- *   ParseResult,
  *   RelatedInformation,
  *   SourceLocation
  * } from "../diagnostics/index.d.ts"
@@ -81,9 +80,6 @@ import {
  * }} CommentState
  */
 
-/** @type {ParserOpts} */
-const defaultParserOptions = {};
-
 /** @type {Token} */
 const SYNTHETIC_EOF = {
     type: TokenTypes.EOF,
@@ -133,11 +129,10 @@ export class Parser {
      * @param {Token[]} tokens
      * @param {ParserOpts} [opts]
      */
-    constructor(tokens, opts) {
-        const options = { ...defaultParserOptions, ...structuredClone(opts) };
+    constructor(tokens, opts = {}) {
         this.#tokens = tokens;
-        this.#recover = options.recover ?? false;
-        this.#filename = options.filename;
+        this.#recover = opts.recover ?? false;
+        this.#filename = opts.filename;
     }
 
     /** @returns {Diagnostic[]} */
@@ -1570,20 +1565,6 @@ export class Parser {
         }
     }
 
-    /**
-     * @param {Token[]} tokens
-     * @param {ParserOpts} [opts]
-     */
-    reset(tokens, opts) {
-        const options = { ...defaultParserOptions, ...structuredClone(opts) };
-        this.#tokens = tokens;
-        this.#recover = options.recover ?? false;
-        this.#filename = options.filename;
-        this.#diagnostics.length = 0;
-        this.#pos = 0;
-        this.#lastToken = null;
-    }
-
     /** @returns {DocumentNode} */
     parseDocument() {
         const { body, innerComments } = this.#parseBlockBody(TokenTypes.EOF);
@@ -1598,20 +1579,15 @@ export class Parser {
 }
 
 /**
+ * Parses source text and throws a `BconfError` on the first error.
+ *
  * @param {string} input
- * @param {ParserOpts} [opts]
- * @returns {ParseResult}
+ * @param {{ filename?: string | undefined }} [opts]
+ * @returns {DocumentNode}
  */
-export function parse(input, opts) {
-    const lexer = new Lexer(input, { ...opts, throwOnIllegal: opts?.recover !== true });
-    const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
-    const parser = new Parser(tokens, opts);
-    const document = parser.parseDocument();
-
-    const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];
-    diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
-
-    return { document, diagnostics };
+export function parseStrict(input, opts) {
+    const { tokens } = new Lexer(input, opts).tokenize();
+    return new Parser(tokens, opts).parseDocument();
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { SourceLocation } from "../diagnostics/index.d.ts";
+import type { Diagnostic, SourceLocation } from "../diagnostics/index.d.ts";
 
 export type TokenType =
     | "Illegal"
@@ -46,13 +46,19 @@ export type Token = {
 
 export type LexerOpts = {
     /**
-     * Whether or not an error should be thrown when encountering an illegal token. By default,
-     * tokenization continues and illegal tokens are collected and returned
+     * Whether or not tokenization should continue after an illegal character. When true, illegal
+     * characters become `Illegal` tokens and the errors are collected as diagnostics. When false,
+     * the lexer throws a `BconfError` on the first illegal character.
      *
      * @default false
      */
-    throwOnIllegal?: boolean;
+    recover?: boolean;
 
     /** Optional filename attached to diagnostics produced by the lexer. */
     filename?: string | undefined;
+};
+
+export type TokenizeResult = {
+    tokens: Token[];
+    diagnostics: Diagnostic[];
 };

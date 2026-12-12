@@ -1,40 +1,37 @@
 import type { DocumentNode } from "../ast/index.d.ts";
-import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 import type {
-    DirectiveFn,
+    BuiltinDirective,
+    BuiltinModifier,
     EvaluatorOpts,
     ExportedVariable,
     FileEvaluation,
     FileLoader,
-    ModifierFn,
-    ResolvedValue,
+    ResolvedObject,
 } from "./types.d.ts";
 
 export type * from "./types.d.ts";
 
-export declare const builtinDirectives: Readonly<Record<string, DirectiveFn>>;
-export declare const builtinModifiers: Readonly<Record<string, ModifierFn>>;
+/** Built-in directives by name, without the `@`. */
+export declare const builtinDirectives: Readonly<Record<string, BuiltinDirective>>;
+/** Built-in modifiers by name. */
+export declare const builtinModifiers: Readonly<Record<string, BuiltinModifier>>;
+
+/** File loader used by `@import` when no `loadFile` option is given. */
 export declare const defaultFileLoader: FileLoader;
 
 export declare class Evaluator {
     constructor(opts?: EvaluatorOpts);
 
+    /** Exports of the most recent finished `evaluate` or `load` call. */
     readonly exports: ReadonlyMap<string, ExportedVariable>;
 
-    evaluate(document: DocumentNode): Promise<ResolvedValue>;
+    /** Evaluates a parsed document and returns a plain value. Starts from an empty scope. */
+    evaluate<T extends object = ResolvedObject>(document: DocumentNode): Promise<T>;
 
-    load<T extends Record<string, unknown>>(specifier: string): Promise<T>;
+    /** Loads a bconf file through the file loader, then evaluates it. Returns a plain value. */
+    load<T extends object = ResolvedObject>(specifier: string): Promise<T>;
 
-    evaluateFile(specifier: string, loc?: SourceLocation): Promise<FileEvaluation>;
+    /** Loads and parses a bconf file, then returns its evaluated root and exports. */
+    evaluateFile(specifier: string): Promise<FileEvaluation>;
 }
-
-export declare function evaluate(
-    document: DocumentNode,
-    opts?: EvaluatorOpts,
-): Promise<ResolvedValue>;
-
-export declare function load<T extends Record<string, unknown>>(
-    specifier: string,
-    opts?: EvaluatorOpts,
-): Promise<T>;

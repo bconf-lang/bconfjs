@@ -33,6 +33,7 @@ const sampleParams: { [C in ErrorCode]: ErrorParams[C] } = {
     "syntax.empty-key": {},
     "syntax.invalid-embedded-value": {},
     "syntax.invalid-resolver-condition": {},
+    "syntax.too-deep": { limit: 256 },
     "eval.invalid-syntax": {},
     "eval.invalid-node": { detail: "unexpected spread" },
     "eval.empty-key": {},
@@ -72,6 +73,7 @@ const sampleParams: { [C in ErrorCode]: ErrorParams[C] } = {
         message: "disk failure",
     },
     "eval.custom": { message: "custom failure" },
+    "eval.too-deep": {},
     "eval.internal": { message: "boom" },
 };
 

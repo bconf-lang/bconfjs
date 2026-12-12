@@ -1632,9 +1632,6 @@ export class Evaluator {
     }
 }
 
-/** Blocks with at most this many statements are searched linearly; larger blocks get an index. */
-const BLOCK_INDEX_THRESHOLD = 8;
-
 /**
  * @typedef {object} BlockEntryIndex
  * @property {Map<string, KeyValueNode>} entries First statement per key name
@@ -1682,25 +1679,6 @@ function buildBlockEntryIndex(block) {
  * @returns {KeyValueNode | undefined}
  */
 function findBlockEntry(block, name) {
-    if (block.body.length <= BLOCK_INDEX_THRESHOLD) {
-        for (const statement of block.body) {
-            if (statement.type !== "keyValue") {
-                continue;
-            }
-
-            const segment = statement.path.segments[0];
-            if (
-                segment !== undefined &&
-                segment.type !== "indexKey" &&
-                keyComponentName(segment) === name
-            ) {
-                return statement;
-            }
-        }
-
-        return undefined;
-    }
-
     let index = blockEntryIndexes.get(block);
     if (index === undefined || index.length !== block.body.length) {
         index = buildBlockEntryIndex(block);

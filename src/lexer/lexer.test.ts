@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BconfError, type Diagnostic } from "../diagnostics/index.js";
 import { Lexer, TokenTypes } from "./lexer.js";
-import type { Token, TokenType, LexerOpts } from "./types.d.ts";
+import type { Token, TokenType } from "./types.d.ts";
 
 function getThrown(run: () => unknown): BconfError {
     try {
@@ -43,7 +43,11 @@ function assertTokens(actual: Token[] | { tokens: Token[] }, expected: ExpectedT
     });
 }
 
-function expectTokens(input: string, expected: ExpectedToken[], opts?: LexerOpts): void {
+function expectTokens(
+    input: string,
+    expected: ExpectedToken[],
+    opts?: ConstructorParameters<typeof Lexer>[1],
+): void {
     assertTokens(new Lexer(input, opts).tokenize(), expected);
 }
 
@@ -2215,87 +2219,6 @@ describe("Lexer options", () => {
             [lexer.nextToken(), lexer.nextToken()],
             [t(TokenTypes.Illegal, "\x00", 0), t(TokenTypes.EOF, "", 1)],
         );
-    });
-});
-
-describe("Reset", () => {
-    test("tokenizes new input with reset position and row tracking", () => {
-        const lexer = new Lexer("line1\nline2");
-
-        lexer.tokenize();
-        lexer.reset("baz");
-
-        assertTokens(lexer.tokenize(), [
-            t(TokenTypes.Identifier, "baz", 0),
-            t(TokenTypes.EOF, "", 3),
-        ]);
-    });
-
-    test("skips a leading byte order mark after reset", () => {
-        const lexer = new Lexer("first");
-
-        lexer.tokenize();
-        lexer.reset("\uFEFFsecond");
-
-        assertTokens(lexer.tokenize(), [
-            t(TokenTypes.Identifier, "second", 1),
-            t(TokenTypes.EOF, "", 7),
-        ]);
-    });
-
-    test("clears any remaining context from the previous input", () => {
-        const lexer = new Lexer(`"unclosed`);
-
-        lexer.tokenize();
-        lexer.reset("= foo");
-
-        assertTokens(lexer.tokenize(), [
-            t(TokenTypes.AssignOp, "=", 0),
-            t(TokenTypes.Identifier, "foo", 2),
-            t(TokenTypes.EOF, "", 5),
-        ]);
-    });
-
-    test("keeps the lexer options", () => {
-        const lexer = new Lexer("ident", { throwOnIllegal: true });
-
-        lexer.tokenize();
-        lexer.reset("\x00");
-
-        expect(() => lexer.tokenize()).toThrow(/Unexpected character/);
-    });
-
-    test("still returns partial tokens after reset when throwOnIllegal is true", () => {
-        const lexer = new Lexer("ident", { throwOnIllegal: true });
-
-        lexer.tokenize();
-        lexer.reset("ident \x00");
-
-        assertTokens([lexer.nextToken()], [t(TokenTypes.Identifier, "ident", 0)]);
-        expect(() => lexer.nextToken()).toThrow(/Unexpected character/);
-    });
-
-    test("can be reset multiple times", () => {
-        const lexer = new Lexer("one");
-
-        lexer.tokenize();
-        lexer.reset("two");
-        lexer.tokenize();
-        lexer.reset("three");
-
-        assertTokens(lexer.tokenize(), [
-            t(TokenTypes.Identifier, "three", 0),
-            t(TokenTypes.EOF, "", 5),
-        ]);
-    });
-
-    test("can reset to empty input", () => {
-        const lexer = new Lexer("ident");
-
-        lexer.tokenize();
-        lexer.reset("");
-
-        assertTokens(lexer.tokenize(), [t(TokenTypes.EOF, "", 0)]);
     });
 });
 

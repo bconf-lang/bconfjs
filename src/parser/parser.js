@@ -26,7 +26,6 @@
  * } from "../ast/index.d.ts"
  * @import {
  *   Diagnostic,
- *   ParseResult,
  *   RelatedInformation,
  *   SourceLocation
  * } from "../diagnostics/index.d.ts"
@@ -38,7 +37,10 @@
  *   Token,
  *   TokenType
  * } from "../lexer/index.d.ts"
- * @import {ParserOpts} from "./types.d.ts"
+ * @import {
+ *   ParseResult,
+ *   ParserOpts
+ * } from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
@@ -80,9 +82,6 @@ import {
  *     newlines: number;
  * }} CommentState
  */
-
-/** @type {ParserOpts} */
-const defaultParserOptions = {};
 
 /** @type {Token} */
 const SYNTHETIC_EOF = {
@@ -131,13 +130,12 @@ export class Parser {
 
     /**
      * @param {Token[]} tokens
-     * @param {ParserOpts} [opts]
+     * @param {{ recover?: boolean; filename?: string | undefined }} [opts]
      */
-    constructor(tokens, opts) {
-        const options = { ...defaultParserOptions, ...structuredClone(opts) };
+    constructor(tokens, opts = {}) {
         this.#tokens = tokens;
-        this.#recover = options.recover ?? false;
-        this.#filename = options.filename;
+        this.#recover = opts.recover ?? false;
+        this.#filename = opts.filename;
     }
 
     /** @returns {Diagnostic[]} */
@@ -1570,20 +1568,6 @@ export class Parser {
         }
     }
 
-    /**
-     * @param {Token[]} tokens
-     * @param {ParserOpts} [opts]
-     */
-    reset(tokens, opts) {
-        const options = { ...defaultParserOptions, ...structuredClone(opts) };
-        this.#tokens = tokens;
-        this.#recover = options.recover ?? false;
-        this.#filename = options.filename;
-        this.#diagnostics.length = 0;
-        this.#pos = 0;
-        this.#lastToken = null;
-    }
-
     /** @returns {DocumentNode} */
     parseDocument() {
         const { body, innerComments } = this.#parseBlockBody(TokenTypes.EOF);
@@ -1598,14 +1582,38 @@ export class Parser {
 }
 
 /**
+ * Parses source text and recovers from every error. Bad statements and expressions are kept as
+ * placeholder nodes and the errors are returned as diagnostics.
+ *
  * @param {string} input
  * @param {ParserOpts} [opts]
  * @returns {ParseResult}
  */
 export function parse(input, opts) {
-    const lexer = new Lexer(input, { ...opts, throwOnIllegal: opts?.recover !== true });
+    return parseWith(input, opts, true);
+}
+
+/**
+ * Parses source text and throws a `BconfError` on the first error.
+ *
+ * @param {string} input
+ * @param {ParserOpts} [opts]
+ * @returns {DocumentNode}
+ */
+export function parseStrict(input, opts) {
+    return parseWith(input, opts, false).document;
+}
+
+/**
+ * @param {string} input
+ * @param {ParserOpts | undefined} opts
+ * @param {boolean} recover
+ * @returns {ParseResult}
+ */
+function parseWith(input, opts, recover) {
+    const lexer = new Lexer(input, { ...opts, throwOnIllegal: !recover });
     const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
-    const parser = new Parser(tokens, opts);
+    const parser = new Parser(tokens, { ...opts, recover });
     const document = parser.parseDocument();
 
     const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];

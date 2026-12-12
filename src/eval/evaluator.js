@@ -22,23 +22,29 @@
  *   RelatedInformation,
  *   SourceLocation
  * } from "../diagnostics/index.d.ts"
- * @import {ErrorParams} from "../diagnostics/types.d.ts"
+ * @import {
+ *   BuiltinContext,
+ *   BuiltinDirectiveFn,
+ *   BuiltinModifierFn,
+ *   FileEvaluation
+ * } from "./internal.d.ts"
  * @import {
  *   DirectiveFn,
  *   DirectiveResult,
  *   EvaluatedValue,
  *   EvaluationContext,
+ *   EvaluationResult,
  *   EvaluatorOpts,
  *   ExportedVariable,
- *   FileEvaluation,
  *   FileLoader,
  *   LoadedFile,
  *   ModifierFn,
+ *   ResolvedObject,
  *   ResolvedValue
  * } from "./types.d.ts"
  */
 
-import { parse } from "../parser/index.js";
+import { parseStrict } from "../parser/parser.js";
 import {
     createArrayLiteralNode,
     createBlockLiteralNode,
@@ -191,8 +197,8 @@ function isEvaluatedValue(value) {
 }
 
 class EvaluationRuntime {
-    /** @type {Record<string, ModifierFn>} */ #modifiers;
-    /** @type {Record<string, DirectiveFn>} */ #directives;
+    /** @type {Record<string, ModifierFn | BuiltinModifierFn>} */ #modifiers;
+    /** @type {Record<string, DirectiveFn | BuiltinDirectiveFn>} */ #directives;
     /** @type {FileLoader | null} */ #loadFile;
     /** @type {Record<string, string | undefined>} */ #env;
     /** @type {Record<string, unknown>} */ #state;
@@ -221,7 +227,7 @@ class EvaluationRuntime {
 
     /**
      * @param {string} name
-     * @returns {ModifierFn | undefined}
+     * @returns {ModifierFn | BuiltinModifierFn | undefined}
      */
     getModifier(name) {
         return this.#modifiers[name];
@@ -229,7 +235,7 @@ class EvaluationRuntime {
 
     /**
      * @param {string} name
-     * @returns {DirectiveFn | undefined}
+     * @returns {DirectiveFn | BuiltinDirectiveFn | undefined}
      */
     getDirective(name) {
         return this.#directives[name];
@@ -283,7 +289,7 @@ class EvaluationRuntime {
             return { file, document: cached.document };
         }
 
-        const document = parse(file.source, { filename: file.id }).document;
+        const document = parseStrict(file.source, { filename: file.id });
         this.#documentCache.set(file.id, { source: file.source, document });
         return { file, document };
     }
@@ -314,35 +320,33 @@ export class Evaluator {
         return this.#exports;
     }
 
-    /** Discards the root block, scope and exports so the next evaluation starts clean. */
-    #reset() {
-        this.#root = createRootBlock();
-        this.#scope = new Scope();
-        this.#exports = new Map();
-        this.#runtime.setBlockScope(this.#root, this.#scope);
-    }
-
     /**
-     * Evaluates a document parsed from source. Each call starts from an empty scope.
+     * Evaluates a document parsed from source.
      *
+     * @template {object} [T=ResolvedObject]
      * @param {DocumentNode} document
-     * @returns {Promise<ResolvedValue>}
+     * @returns {Promise<EvaluationResult<T>>}
      */
     async evaluate(document) {
-        this.#reset();
-        return toResolvedValue(await this.#evaluateDocument(document));
+        const root = await this.#evaluateDocument(document);
+        return /** @type {EvaluationResult<T>} */ (
+            /** @type {unknown} */ ({
+                value: toResolvedValue(root),
+                exports: this.#exports,
+            })
+        );
     }
 
     /**
      * Loads, parses and evaluates a file through the configured file loader.
      *
-     * @template {Record<string, unknown>} T
+     * @template {object} [T=ResolvedObject]
      * @param {string} specifier
-     * @returns {Promise<T>}
+     * @returns {Promise<EvaluationResult<T>>}
      */
     async load(specifier) {
-        const { root } = await this.evaluateFile(specifier);
-        return /** @type {T} */ (toResolvedValue(root));
+        const { root, exports } = await this.evaluateFile(specifier);
+        return /** @type {EvaluationResult<T>} */ ({ value: toResolvedValue(root), exports });
     }
 
     /**
@@ -913,7 +917,7 @@ export class Evaluator {
             }
         }
 
-        const context = this.#evaluationContext(node.loc, scope);
+        const context = this.#context(node.loc, scope, modifier === builtinModifiers[node.name]);
         let result;
         try {
             result = await modifier(args, context);
@@ -1041,26 +1045,32 @@ export class Evaluator {
             throw new BconfError("eval.unknown-directive", { name: node.name }, { loc: node.loc });
         }
 
+        const context = this.#context(node.loc, scope, directive === builtinDirectives[name]);
         try {
-            return await directive(node.args, this.#evaluationContext(node.loc, scope));
+            return await directive(node.args, context);
         } catch (error) {
             throw this.#wrapThrown("directive", node.name, node.loc, error);
         }
     }
 
     /**
+     * Builds the context passed to a function. Custom functions get only the public members;
+     * built-ins also get the evaluator internals.
+     *
      * @param {SourceLocation} loc
      * @param {Scope} scope
-     * @returns {EvaluationContext}
+     * @param {boolean} builtin
+     * @returns {BuiltinContext}
      */
-    #evaluationContext(loc, scope) {
+    #context(loc, scope, builtin) {
         /**
          * @param {Expression} node
          * @returns {Promise<EvaluatedValue>}
          */
-        const evaluateNode = (node) => this.#evaluateExpression(node, scope);
+        const evaluate = (node) => this.#evaluateExpression(node, scope);
 
-        return {
+        /** @type {EvaluationContext} */
+        const context = {
             loc,
             env: this.#runtime.env,
             state: this.#runtime.state,
@@ -1073,23 +1083,30 @@ export class Evaluator {
             fail: (message, opts) => {
                 throw new BconfError("eval.custom", { message }, { loc, ...opts });
             },
-            evaluate: evaluateNode,
-            resolve: evaluateNode,
-            resolveKeyPath: (path) => this.#resolveKeyPath(path, loc),
-            hasKeyPath: (path) => this.#hasKeyPath(path, loc),
-            loadFile: (specifier) =>
-                this.#runtime.loadAndParse(specifier, this.#filename, loc).then(({ file }) => file),
+            evaluate,
+            resolve: evaluate,
+            lookup: async (path) => {
+                const value = await this.#lookupNode(path, loc);
+                return value === undefined ? undefined : toResolvedValue(value);
+            },
+        };
+
+        if (!builtin) {
+            return /** @type {BuiltinContext} */ (context);
+        }
+
+        return {
+            ...context,
             evaluateFile: (specifier) =>
                 this.#evaluateFileIn(
                     this.#filename === undefined ? this.#chain : [...this.#chain, this.#filename],
                     specifier,
                     loc,
                 ),
-            runVariableDeclarations: (block) => this.#evaluateVariableDeclarations(block, scope),
-            getVariable: (name) => scope.get(name),
             exportVariable: (name, exportLoc) =>
                 this.#exportVariable(name, scope, exportLoc ?? loc),
-            getExportedVariables: () => this.exports,
+            runVariableDeclarations: (block) => this.#evaluateVariableDeclarations(block, scope),
+            lookupNode: (path) => this.#lookupNode(path, loc),
         };
     }
 
@@ -1135,33 +1152,14 @@ export class Evaluator {
     }
 
     /**
-     * @param {string | KeyPathNode} path
+     * @param {string} path
      * @param {SourceLocation} [loc]
-     * @returns {Promise<EvaluatedValue>}
+     * @returns {Promise<EvaluatedValue | undefined>}
      */
-    async #resolveKeyPath(path, loc) {
-        const keyPath = typeof path === "string" ? parseKeyPath(path, loc) : path;
+    async #lookupNode(path, loc) {
+        const keyPath = parseKeyPath(path, loc);
         const value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
-        if (value === undefined) {
-            throw new BconfError(
-                "eval.undefined-key",
-                { path: describeKeyPath(path) },
-                {
-                    loc: typeof path === "string" ? (loc ?? keyPath.loc) : keyPath.loc,
-                },
-            );
-        }
-        return this.#cloneValue(value);
-    }
-
-    /**
-     * @param {string | KeyPathNode} path
-     * @param {SourceLocation} [loc]
-     * @returns {Promise<boolean>}
-     */
-    async #hasKeyPath(path, loc) {
-        const keyPath = typeof path === "string" ? parseKeyPath(path, loc) : path;
-        return (await this.#findPathValue(this.#root, keyPath.segments, this.#scope)) !== undefined;
+        return value === undefined ? undefined : this.#cloneValue(value);
     }
 
     /**
@@ -1802,7 +1800,7 @@ function getOrCreateContainer(existing, nextSegment, loc) {
 function parseKeyPath(source, loc) {
     let document;
     try {
-        document = parse(`${source} = null`).document;
+        document = parseStrict(`${source} = null`);
     } catch (error) {
         throw new BconfError(
             "eval.invalid-key-path",
@@ -1830,28 +1828,4 @@ function parseKeyPath(source, loc) {
     }
 
     return statement.path;
-}
-
-/**
- * @param {string | KeyPathNode} path
- * @returns {string}
- */
-function describeKeyPath(path) {
-    if (typeof path === "string") {
-        return path;
-    }
-
-    return path.segments
-        .map((segment) => {
-            if (segment.type === "indexKey") {
-                return `[${segment.index}]`;
-            }
-
-            if (segment.type === "string" || segment.type === "badExpression") {
-                return "?";
-            }
-
-            return segment.name;
-        })
-        .join(".");
 }

@@ -1,4 +1,4 @@
-import type { SourceLocation } from "../diagnostics/index.d.ts";
+import type { Diagnostic, SourceLocation } from "../diagnostics/index.d.ts";
 
 export type TokenType =
     | "Illegal"
@@ -44,15 +44,12 @@ export type Token = {
     loc: SourceLocation;
 };
 
-export type LexerOpts = {
-    /**
-     * Whether or not an error should be thrown when encountering an illegal token. By default,
-     * tokenization continues and illegal tokens are collected and returned
-     *
-     * @default false
-     */
-    throwOnIllegal?: boolean;
-
+export type TokenizeOpts = {
     /** Optional filename attached to diagnostics produced by the lexer. */
     filename?: string | undefined;
+};
+
+export type TokenizeResult = {
+    tokens: Token[];
+    diagnostics: Diagnostic[];
 };

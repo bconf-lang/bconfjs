@@ -1,19 +1,9 @@
-import type { DocumentNode } from "../ast/index.d.ts";
-import type { Diagnostic, ParseResult } from "../diagnostics/index.d.ts";
-import type { Token } from "../lexer/index.d.ts";
-
-import type { ParserOpts } from "./types.d.ts";
+import type { ParseResult, ParserOpts } from "./types.d.ts";
 
 export type * from "./types.d.ts";
 
-export declare class Parser {
-    constructor(tokens: Token[], opts?: ParserOpts);
-
-    readonly diagnostics: Diagnostic[];
-
-    reset(tokens: Token[], opts?: ParserOpts): void;
-
-    parseDocument(): DocumentNode;
-}
-
+/**
+ * Parses source text. Never throws for bad source: the document keeps placeholder nodes for the bad
+ * parts and the errors are returned as diagnostics.
+ */
 export declare function parse(input: string, opts?: ParserOpts): ParseResult;

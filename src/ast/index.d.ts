@@ -138,34 +138,3 @@ export declare function createIndexKeyComponent(
 export declare function createBadStatement(loc: SourceLocation): BadStatement;
 
 export declare function createBadExpression(loc: SourceLocation): BadExpression;
-
-/** AST builder functions */
-declare const ast: {
-    document: typeof createDocumentNode;
-    comment: typeof createCommentNode;
-    keyValue: typeof createKeyValueNode;
-    directive: typeof createDirectiveNode;
-    spread: typeof createSpreadNode;
-    keyPath: typeof createKeyPathNode;
-    block: typeof createBlockLiteralNode;
-    array: typeof createArrayLiteralNode;
-    int: typeof createIntLiteralNode;
-    float: typeof createFloatLiteralNode;
-    boolean: typeof createBooleanLiteralNode;
-    null: typeof createNullLiteralNode;
-    string: typeof createStringLiteralNode;
-    text: typeof createTextChunk;
-    embeddedValue: typeof createEmbeddedValueChunk;
-    escapeSequence: typeof createEscapeSequenceChunk;
-    variablePath: typeof createVariablePathNode;
-    modifier: typeof createModifierNode;
-    resolver: typeof createResolverNode;
-    resolverBranch: typeof createResolverBranchNode;
-    identifier: typeof createIdentifierNode;
-    variableKeyComponent: typeof createVariableKeyComponent;
-    indexKeyComponent: typeof createIndexKeyComponent;
-    badStatement: typeof createBadStatement;
-    badExpression: typeof createBadExpression;
-};
-
-export default ast;

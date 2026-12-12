@@ -677,6 +677,18 @@ describe("Variables", () => {
         await rejectSource("$c = { $$K = 1 }; $c.$$K = 2", /Cannot modify constant/);
     });
 
+    test("a path does not reach variables outside the block it leads to", async () => {
+        const source = "$x = 1\n$block = { $own = 2 }\nblock = { key = 3 }\n";
+
+        await rejectSource(`${source}value = $block.$x`, /Undefined variable `\$x`/);
+        await rejectSource(`${source}block.$x ?= 4`, /Undefined variable `\$x`/);
+        await rejectSource(`${source}block.$x = 4`, /Undefined variable `\$x`/);
+        expect(await evalSource(`${source}value = $block.$own`)).toStrictEqual({
+            block: { key: 3 },
+            value: 2,
+        });
+    });
+
     test("assigns through mutable variable paths", async () => {
         expect(
             await evalSource(`

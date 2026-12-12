@@ -865,7 +865,7 @@ export class Evaluator {
 
         if (segment.type === "variableKey") {
             const blockScope = this.#runtime.getBlockScope(value);
-            const entry = blockScope?.get(segment.name);
+            const entry = blockScope?.variables.get(segment.name);
             if (entry === undefined) {
                 throw new BconfError(
                     "eval.undefined-variable",
@@ -1240,7 +1240,7 @@ export class Evaluator {
 
             if (segment.type === "variableKey") {
                 const blockScope = this.#runtime.getBlockScope(current);
-                const entry = blockScope?.get(segment.name);
+                const entry = blockScope?.variables.get(segment.name);
                 if (entry === undefined) {
                     return undefined;
                 }

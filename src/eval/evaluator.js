@@ -154,11 +154,15 @@ function toResolvedValue(value) {
 }
 
 /**
- * @param {Expression} value
+ * @param {unknown} value
  * @returns {value is EvaluatedValue}
  */
 function isEvaluatedValue(value) {
-    switch (value.type) {
+    if (typeof value !== "object" || value === null) {
+        return false;
+    }
+
+    switch (/** @type {{ type?: string }} */ (value).type) {
         case "string":
         case "int":
         case "float":
@@ -179,8 +183,8 @@ class EvaluationRuntime {
     /** @type {Record<string, string | undefined>} */ #env;
     /** @type {Record<string, unknown>} */ #state;
     /** @type {WeakMap<BlockLiteralNode, Scope>} */ #blockScopes = new WeakMap();
-    /** @type {Map<string, DocumentNode>} */ #documentCache = new Map();
-    /** @type {string[]} */ #evaluationStack = [];
+    /** @type {Map<string, { source: string; document: DocumentNode }>} */ #documentCache =
+        new Map();
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
@@ -263,42 +267,22 @@ class EvaluationRuntime {
             );
         }
 
-        let document = this.#documentCache.get(file.id);
+        const cached = this.#documentCache.get(file.id);
 
-        if (document === undefined) {
-            document = parse(file.source, { filename: file.id }).document;
-            this.#documentCache.set(file.id, document);
+        if (cached !== undefined && cached.source === file.source) {
+            return { file, document: cached.document };
         }
 
+        const document = parse(file.source, { filename: file.id }).document;
+        this.#documentCache.set(file.id, { source: file.source, document });
         return { file, document };
-    }
-
-    /** @returns {string[]} */
-    get evaluationStack() {
-        return this.#evaluationStack;
-    }
-
-    /**
-     * @param {string} id
-     * @returns {boolean}
-     */
-    isEvaluating(id) {
-        return this.#evaluationStack.includes(id);
-    }
-
-    /** @param {string} id */
-    enterFile(id) {
-        this.#evaluationStack.push(id);
-    }
-
-    leaveFile() {
-        this.#evaluationStack.pop();
     }
 }
 
 export class Evaluator {
     /** @type {EvaluationRuntime} */ #runtime;
     /** @type {string | undefined} */ #filename;
+    /** @type {readonly string[]} */ #chain;
     /** @type {BlockLiteralNode} */ #root = createRootBlock();
     /** @type {Scope} */ #scope = new Scope();
     /** @type {Map<string, ExportedVariable>} */ #exports = new Map();
@@ -306,10 +290,12 @@ export class Evaluator {
     /**
      * @param {EvaluatorOpts} [opts]
      * @param {EvaluationRuntime} [runtime] Runtime shared with the importing evaluator
+     * @param {readonly string[]} [chain] File ids being evaluated above this evaluator
      */
-    constructor(opts = {}, runtime = new EvaluationRuntime(opts)) {
+    constructor(opts = {}, runtime = new EvaluationRuntime(opts), chain = []) {
         this.#runtime = runtime;
         this.#filename = opts.filename;
+        this.#chain = chain;
         this.#runtime.setBlockScope(this.#root, this.#scope);
     }
 
@@ -356,16 +342,12 @@ export class Evaluator {
     async #evaluateDocument(document) {
         const id = this.#filename;
 
-        if (id !== undefined) {
-            if (this.#runtime.isEvaluating(id)) {
-                throw new BconfError(
-                    ErrorCode.EVAL_CIRCULAR_FILE,
-                    { chain: [...this.#runtime.evaluationStack, id].join(" -> ") },
-                    { filename: id },
-                );
-            }
-
-            this.#runtime.enterFile(id);
+        if (id !== undefined && this.#chain.includes(id)) {
+            throw new BconfError(
+                ErrorCode.EVAL_CIRCULAR_FILE,
+                { chain: [...this.#chain, id].join(" -> ") },
+                { filename: id },
+            );
         }
 
         try {
@@ -373,10 +355,6 @@ export class Evaluator {
             return this.#root;
         } catch (error) {
             throw this.#attributeError(error);
-        } finally {
-            if (id !== undefined) {
-                this.#runtime.leaveFile();
-            }
         }
     }
 
@@ -427,8 +405,18 @@ export class Evaluator {
      * @returns {Promise<FileEvaluation>}
      */
     async evaluateFile(specifier, loc) {
+        return this.#evaluateFileIn(this.#chain, specifier, loc);
+    }
+
+    /**
+     * @param {readonly string[]} chain File ids being evaluated above the loaded file
+     * @param {string} specifier
+     * @param {SourceLocation} [loc]
+     * @returns {Promise<FileEvaluation>}
+     */
+    async #evaluateFileIn(chain, specifier, loc) {
         const { file, document } = await this.#runtime.loadAndParse(specifier, this.#filename, loc);
-        const evaluator = new Evaluator({ filename: file.id }, this.#runtime);
+        const evaluator = new Evaluator({ filename: file.id }, this.#runtime, chain);
         const root = await evaluator.#evaluateDocument(document);
         return { root, exports: evaluator.exports };
     }
@@ -595,11 +583,21 @@ export class Evaluator {
      * @returns {Promise<void>}
      */
     async #evaluateDirectiveStatement(statement, output, scope) {
-        const result = await this.#callDirective(statement, scope);
+        const rawResult = /** @type {unknown} */ (await this.#callDirective(statement, scope));
 
-        if (result === undefined) {
+        if (rawResult === undefined) {
             return;
         }
+
+        if (rawResult === null || typeof rawResult !== "object") {
+            throw new BconfError(
+                ErrorCode.EVAL_DIRECTIVE_INVALID_STATEMENT_RESULT,
+                { name: statement.name },
+                { loc: statement.loc, filename: this.#filename },
+            );
+        }
+
+        const result = /** @type {NonNullable<DirectiveResult>} */ (rawResult);
 
         if (result.type === "doc") {
             await this.#evaluateStatements(result.body, output, scope);
@@ -970,11 +968,21 @@ export class Evaluator {
      * @returns {Promise<EvaluatedValue>}
      */
     async #evaluateDirectiveValue(node, scope) {
-        const result = await this.#callDirective(node, scope);
+        const rawResult = /** @type {unknown} */ (await this.#callDirective(node, scope));
 
-        if (result === undefined) {
+        if (rawResult === undefined) {
             return createNullLiteralNode(node.loc);
         }
+
+        if (rawResult === null || typeof rawResult !== "object") {
+            throw new BconfError(
+                ErrorCode.EVAL_DIRECTIVE_INVALID_VALUE_RESULT,
+                { name: node.name },
+                { loc: node.loc, filename: this.#filename },
+            );
+        }
+
+        const result = /** @type {NonNullable<DirectiveResult>} */ (rawResult);
 
         if (result.type === "doc") {
             return this.#evaluateBlockValue(createBlockLiteralNode(result.body, result.loc), scope);
@@ -1070,7 +1078,12 @@ export class Evaluator {
             hasKeyPath: (path) => this.#hasKeyPath(path, loc),
             loadFile: (specifier) =>
                 this.#runtime.loadAndParse(specifier, this.#filename, loc).then(({ file }) => file),
-            evaluateFile: (specifier) => this.evaluateFile(specifier, loc),
+            evaluateFile: (specifier) =>
+                this.#evaluateFileIn(
+                    this.#filename === undefined ? this.#chain : [...this.#chain, this.#filename],
+                    specifier,
+                    loc,
+                ),
             runVariableDeclarations: (block) => this.#evaluateVariableDeclarations(block, scope),
             getVariable: (name) => scope.get(name),
             exportVariable: (name, exportLoc) =>
@@ -1525,6 +1538,14 @@ export class Evaluator {
             );
         }
 
+        if (segment.type === "badExpression") {
+            throw new BconfError(
+                ErrorCode.EVAL_INVALID_SYNTAX,
+                {},
+                { loc: segment.loc, filename: this.#filename },
+            );
+        }
+
         throw new BconfError(
             ErrorCode.EVAL_INVALID_KEY_COMPONENT,
             { type: segment.type },
@@ -1811,7 +1832,12 @@ function parseKeyPath(source, loc) {
             ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID,
             {
                 path: source,
-                detail: error instanceof Error ? error.message : String(error),
+                detail:
+                    error instanceof BconfError
+                        ? error.reason
+                        : error instanceof Error
+                          ? error.message
+                          : String(error),
             },
             { loc, cause: error },
         );

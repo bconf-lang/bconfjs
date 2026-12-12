@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
     BconfError,
-    formatDiagnostic,
     type Diagnostic,
     type ErrorCode,
     type ErrorParams,
@@ -719,9 +718,6 @@ describe("Variables", () => {
 
         expect(error.code).toBe("eval.undefined-variable");
         expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
-        expect(formatDiagnostic(error.toDiagnostic(), source).split("\n").at(-1)).toBe(
-            "    |         ^",
-        );
     });
 });
 

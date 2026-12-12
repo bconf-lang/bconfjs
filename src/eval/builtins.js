@@ -1081,3 +1081,17 @@ export const builtinDirectives = {
         return undefined;
     },
 };
+
+/** @type {ReadonlySet<unknown>} */
+const builtins = new Set([...Object.values(builtinModifiers), ...Object.values(builtinDirectives)]);
+
+/**
+ * Built-ins are recognised by the function itself, so one registered under another name still
+ * works.
+ *
+ * @param {unknown} fn
+ * @returns {boolean}
+ */
+export function isBuiltin(fn) {
+    return builtins.has(fn);
+}

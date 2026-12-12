@@ -37,10 +37,7 @@
  *   Token,
  *   TokenType
  * } from "../lexer/index.d.ts"
- * @import {
- *   ParseResult,
- *   ParserOpts
- * } from "./types.d.ts"
+ * @import {ParserOpts} from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
@@ -130,7 +127,7 @@ export class Parser {
 
     /**
      * @param {Token[]} tokens
-     * @param {{ recover?: boolean; filename?: string | undefined }} [opts]
+     * @param {ParserOpts} [opts]
      */
     constructor(tokens, opts = {}) {
         this.#tokens = tokens;
@@ -1582,44 +1579,15 @@ export class Parser {
 }
 
 /**
- * Parses source text and recovers from every error. Bad statements and expressions are kept as
- * placeholder nodes and the errors are returned as diagnostics.
- *
- * @param {string} input
- * @param {ParserOpts} [opts]
- * @returns {ParseResult}
- */
-export function parse(input, opts) {
-    return parseWith(input, opts, true);
-}
-
-/**
  * Parses source text and throws a `BconfError` on the first error.
  *
  * @param {string} input
- * @param {ParserOpts} [opts]
+ * @param {{ filename?: string | undefined }} [opts]
  * @returns {DocumentNode}
  */
 export function parseStrict(input, opts) {
-    return parseWith(input, opts, false).document;
-}
-
-/**
- * @param {string} input
- * @param {ParserOpts | undefined} opts
- * @param {boolean} recover
- * @returns {ParseResult}
- */
-function parseWith(input, opts, recover) {
-    const lexer = new Lexer(input, { ...opts, throwOnIllegal: !recover });
-    const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
-    const parser = new Parser(tokens, { ...opts, recover });
-    const document = parser.parseDocument();
-
-    const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];
-    diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
-
-    return { document, diagnostics };
+    const { tokens } = new Lexer(input, opts).tokenize();
+    return new Parser(tokens, opts).parseDocument();
 }
 
 /**

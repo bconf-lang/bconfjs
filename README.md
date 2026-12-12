@@ -72,30 +72,50 @@ Custom functions receive a context with these members:
 
 ### Subpath API
 
-Each stage of the pipeline is exposed as its own entrypoint:
+Each stage of the pipeline is exposed on its own subpath:
 
+- `bconfjs`: the default export with `parse`, `evaluate` and `load`, plus `BconfError`.
 - `bconfjs/ast`: AST node types and builder functions.
-- `bconfjs/diagnostics`: error classes, error codes, diagnostic types, and `formatDiagnostic`.
-- `bconfjs/eval`: `evaluate`, `load`, the default file loader, and types. `evaluate` and `load`
-  return `{ value, exports }`, where `exports` holds the variables exported with `@export`.
-- `bconfjs/lexer`: token types and the `tokenize` helper, which returns `{ tokens, diagnostics }`.
-- `bconfjs/parser`: the recovering `parse` function, parser options, and parse results.
+- `bconfjs/diagnostics`: `BconfError`, error codes, diagnostic types and `formatDiagnostic`.
+- `bconfjs/eval`: `Evaluator`, `builtinModifiers`, `builtinDirectives`, `defaultFileLoader` and
+  types. Built-ins can be registered under another name, such as
+  `modifiers: { strip: builtinModifiers.trim }`, but not called directly.
+- `bconfjs/lexer`: `Lexer`, `TokenTypes` and token types.
+- `bconfjs/parser`: `Parser` and parser options.
 
-Use these for custom tooling, such as editor integrations that need diagnostics and error
-recovery:
+Use these for tooling that decides for itself how to lex, parse and evaluate. The caller chooses
+whether bad input throws or is collected. `recover` controls both stages and defaults to false, so
+both throw by default.
+
+Lex, parse with recovery, and collect both sets of diagnostics:
 
 ```js
-import { parse } from "bconfjs/parser";
+import { Lexer } from "bconfjs/lexer";
+import { Parser } from "bconfjs/parser";
 
-const { document, diagnostics } = parse(source);
+const opts = { recover: true };
+const lexer = new Lexer(source, opts);
+const { tokens } = lexer.tokenize();
+const parser = new Parser(tokens, opts);
+const document = parser.parseDocument();
+const diagnostics = [...lexer.diagnostics, ...parser.diagnostics];
 ```
 
-Tokenize directly when needed:
+Read tokens one at a time:
 
 ```js
-import { tokenize } from "bconfjs/lexer";
+import { Lexer, TokenTypes } from "bconfjs/lexer";
 
-const { tokens, diagnostics } = tokenize(source);
+const lexer = new Lexer(source);
+
+while (true) {
+    const token = lexer.nextToken();
+    if (token.type === TokenTypes.EOF) {
+        break;
+    }
+
+    console.log(token.literal);
+}
 ```
 
 ## Benchmarks

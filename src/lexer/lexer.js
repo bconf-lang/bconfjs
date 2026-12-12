@@ -4,8 +4,8 @@
  *   SourceLocation
  * } from "../diagnostics/index.js"
  * @import {
+ *   LexerOpts,
  *   Token,
- *   TokenizeOpts,
  *   TokenizeResult,
  *   TokenType
  * } from "./types.d.ts"
@@ -13,13 +13,6 @@
 
 import { BconfError } from "../diagnostics/errors.js";
 import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
-
-/**
- * @typedef {object} LexerOpts
- * @property {boolean} [throwOnIllegal] Whether to throw on an illegal token instead of collecting
- *   it
- * @property {string | undefined} [filename] Optional filename attached to diagnostics
- */
 
 const EOF = -1;
 const UNICODE_SHORT_ESCAPE_LENGTH = 4;
@@ -108,7 +101,7 @@ const Keyword = Object.freeze({
 
 /** @type {LexerOpts} */
 const defaultLexerOpts = {
-    throwOnIllegal: false,
+    recover: false,
     filename: undefined,
 };
 
@@ -129,6 +122,11 @@ export class Lexer {
         this.#input = input;
         this.#opts = { ...defaultLexerOpts, ...structuredClone(opts) };
         this.#skipByteOrderMark();
+    }
+
+    /** @returns {Diagnostic[]} */
+    get diagnostics() {
+        return [...this.#diagnostics];
     }
 
     /** Skips a single leading byte order mark without changing the original offsets. */
@@ -185,7 +183,7 @@ export class Lexer {
      * @throws {BconfError}
      */
     #illegalToken(error, literal, loc) {
-        if (this.#opts.throwOnIllegal) {
+        if (!this.#opts.recover) {
             throw error;
         }
 
@@ -631,7 +629,7 @@ export class Lexer {
             }
         }
 
-        return { tokens, diagnostics: this.#diagnostics.splice(0) };
+        return { tokens, diagnostics: this.diagnostics };
     }
 }
 
@@ -678,15 +676,6 @@ class ContextStack {
     pop() {
         this.#stack.pop();
     }
-}
-
-/**
- * @param {string} input
- * @param {TokenizeOpts} [opts]
- * @returns {TokenizeResult}
- */
-export function tokenize(input, opts) {
-    return new Lexer(input, opts).tokenize();
 }
 
 /**

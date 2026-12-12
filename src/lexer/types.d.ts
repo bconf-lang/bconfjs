@@ -44,7 +44,16 @@ export type Token = {
     loc: SourceLocation;
 };
 
-export type TokenizeOpts = {
+export type LexerOpts = {
+    /**
+     * Whether or not tokenization should continue after an illegal character. When true, illegal
+     * characters become `Illegal` tokens and the errors are collected as diagnostics. When false,
+     * the lexer throws a `BconfError` on the first illegal character.
+     *
+     * @default false
+     */
+    recover?: boolean;
+
     /** Optional filename attached to diagnostics produced by the lexer. */
     filename?: string | undefined;
 };

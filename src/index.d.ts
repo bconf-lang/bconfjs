@@ -1,6 +1,5 @@
 import type { DocumentNode } from "./ast/index.d.ts";
 import type { EvaluatorOpts, ResolvedObject } from "./eval/index.d.ts";
-import type { ParserOpts } from "./parser/index.d.ts";
 
 export { BconfError } from "./diagnostics/index.js";
 export type {
@@ -22,11 +21,16 @@ export type {
     ResolvedValue,
     EvaluatorOpts,
 } from "./eval/index.d.ts";
-export type { ParserOpts } from "./parser/index.d.ts";
+
+/** Options for `bconf.parse`. */
+export type ParseOpts = {
+    /** Attached to the locations of errors thrown while parsing. */
+    filename?: string | undefined;
+};
 
 export interface Bconf {
     /** Parses source text into a document. Throws a `BconfError` on the first syntax error. */
-    parse(source: string, opts?: ParserOpts): DocumentNode;
+    parse(source: string, opts?: ParseOpts): DocumentNode;
 
     /**
      * Evaluates a parsed document and returns a plain value. `@import` uses `opts.loadFile`, or the

@@ -59,6 +59,12 @@ export type ExportedVariable = {
     isConstant: boolean;
 };
 
+/** An evaluated file, before conversion to plain values. */
+export type FileEvaluation = {
+    root: BlockLiteralNode;
+    exports: ReadonlyMap<string, ExportedVariable>;
+};
+
 export type ModifierFn = (
     args: EvaluatedValue[],
     ctx: EvaluationContext,
@@ -71,10 +77,19 @@ export type DirectiveFn = (
     ctx: EvaluationContext,
 ) => MaybePromise<DirectiveResult>;
 
-export type EvaluationResult<T extends object = ResolvedObject> = {
-    value: T;
-    exports: ReadonlyMap<string, ExportedVariable>;
-};
+declare const builtin: unique symbol;
+
+/**
+ * A built-in modifier. It can be registered under another name, but not called directly, because it
+ * depends on evaluator internals.
+ */
+export type BuiltinModifier = { readonly [builtin]: "modifier" };
+
+/**
+ * A built-in directive. It can be registered under another name, but not called directly, because
+ * it depends on evaluator internals.
+ */
+export type BuiltinDirective = { readonly [builtin]: "directive" };
 
 export type EvaluatorOpts = {
     filename?: string;
@@ -85,6 +100,6 @@ export type EvaluatorOpts = {
      * current environment, or pass `null` to disallow file access entirely.
      */
     loadFile?: FileLoader | null;
-    modifiers?: Record<string, ModifierFn>;
-    directives?: Record<string, DirectiveFn>;
+    modifiers?: Record<string, ModifierFn | BuiltinModifier>;
+    directives?: Record<string, DirectiveFn | BuiltinDirective>;
 };

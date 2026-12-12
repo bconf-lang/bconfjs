@@ -1,9 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
-import { parse as parseRecovering } from "./index.js";
 import { Parser, parseStrict } from "./parser.js";
-import { type TokenType, type Token, TokenTypes } from "../lexer/index.js";
-import { Lexer } from "../lexer/lexer.js";
+import { Lexer, TokenTypes, type Token, type TokenType } from "../lexer/index.js";
 import {
     createArrayLiteralNode as array,
     createBadExpression,
@@ -31,8 +29,8 @@ import {
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
 } from "../ast/builders.js";
-import type { CommentNode, Statement } from "../ast/index.d.ts";
-import type { SourceLocation } from "../diagnostics/index.d.ts";
+import type { CommentNode, DocumentNode, Statement } from "../ast/index.d.ts";
+import type { Diagnostic, SourceLocation } from "../diagnostics/index.d.ts";
 
 function getThrown(run: () => unknown): BconfError {
     try {
@@ -63,6 +61,19 @@ function parse(
     opts?: Parameters<typeof parseStrict>[1],
 ): ReturnType<typeof parseStrict> {
     return parseStrict(source, opts);
+}
+
+function parseRecovering(
+    input: string,
+    opts?: { filename?: string | undefined },
+): { document: DocumentNode; diagnostics: Diagnostic[] } {
+    const lexer = new Lexer(input, { ...opts, recover: true });
+    const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
+    const parser = new Parser(tokens, { ...opts, recover: true });
+    const document = parser.parseDocument();
+    const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];
+    diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
+    return { document, diagnostics };
 }
 
 function loc(offset: number, row = 1, col = offset + 1): SourceLocation {
@@ -212,6 +223,19 @@ describe("Token streams", () => {
         expect(new Parser(new Lexer(source).tokenize().tokens).parseDocument()).toStrictEqual(
             parse(source),
         );
+    });
+
+    test("throws by default and collects diagnostics with recover", () => {
+        const { tokens } = new Lexer("value = ").tokenize();
+
+        expect(() => new Parser(tokens).parseDocument()).toThrow(/Expected a value/);
+
+        const parser = new Parser(tokens, { recover: true, filename: "main.bconf" });
+
+        expect(parser.parseDocument().type).toBe("doc");
+        expect(parser.diagnostics).toHaveLength(1);
+        expect(parser.diagnostics[0]?.code).toBe("syntax.expected-value");
+        expect(parser.diagnostics[0]?.filename).toBe("main.bconf");
     });
 
     test("parses a token stream that does not end with an explicit EOF token", () => {

@@ -7,7 +7,6 @@ import { evaluate, load } from "./eval/index.js";
 import { parse as _parse } from "./parser/index.js";
 
 export { BconfError } from "./diagnostics/errors.js";
-export { ErrorCode } from "./diagnostics/constants.js";
 
 /**
  * @param {string} source

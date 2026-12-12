@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, BconfError } from "../diagnostics/index.js";
+import { BconfError } from "../diagnostics/index.js";
 import { Parser, parse as parseSource } from "./index.js";
 import { type TokenType, type Token, Lexer, TokenTypes } from "../lexer/index.js";
 import {
@@ -280,7 +280,7 @@ describe("Token streams", () => {
     test("reports a missing spread source at the end of a token stream", () => {
         const parser = new Parser([token(TokenTypes.Spread, "...", 0)]);
 
-        assert.throws(() => parser.parseDocument(), /Expected a spread source/);
+        assert.throws(() => parser.parseDocument(), /Unexpected whitespace after `\.\.\.`/);
     });
 
     test("reports a missing array spread source", () => {
@@ -292,7 +292,7 @@ describe("Token streams", () => {
             token(TokenTypes.RightSquareBracket, "]", 10),
         ]);
 
-        assert.throws(() => parser.parseDocument(), /Expected a spread source/);
+        assert.throws(() => parser.parseDocument(), /Expected a value/);
     });
 
     test("reports an unterminated string at the end of a token stream", () => {
@@ -736,23 +736,23 @@ describe("Keys", () => {
     });
 
     test("rejects an index after a dot in a key path", () => {
-        assert.throws(() => parse("value.[0] = 1"), /Expected a key after `\.`/);
+        assert.throws(() => parse("value.[0] = 1"), /Expected a key but found/);
     });
 
     test("rejects a parenthesized value after a dot in a key path", () => {
-        assert.throws(() => parse("value.(a) = 1"), /Expected a key after `\.` but found/);
+        assert.throws(() => parse("value.(a) = 1"), /Expected a key but found/);
     });
 
     test("rejects a multi-line string after a dot in a key path", () => {
-        assert.throws(() => parse('value."""a""" = 1'), /Expected a key after `\.` but found/);
+        assert.throws(() => parse('value."""a""" = 1'), /Expected a key but found/);
     });
 
     test("rejects a dot after a dot in a key path", () => {
-        assert.throws(() => parse("value..a = 1"), /Expected a key after `\.` but found/);
+        assert.throws(() => parse("value..a = 1"), /Expected a key but found/);
     });
 
     test("rejects a missing key after a dot at the end of input", () => {
-        assert.throws(() => parse("value."), /Expected a key after `\.` but found end of input/);
+        assert.throws(() => parse("value."), /Expected a key but found end of input/);
     });
 
     test("rejects an empty quoted key", () => {
@@ -768,19 +768,19 @@ describe("Keys", () => {
     });
 
     test("rejects whitespace before a dot in a key path", () => {
-        assert.throws(() => parse("a . b = 1"), /Expected `\.` immediately after the key/);
+        assert.throws(() => parse("a . b = 1"), /Unexpected whitespace before `\.`/);
     });
 
     test("rejects whitespace after a dot in a key path", () => {
-        assert.throws(() => parse("a. b = 1"), /Expected a key immediately after `\.`/);
+        assert.throws(() => parse("a. b = 1"), /Unexpected whitespace after `\.`/);
     });
 
     test("rejects whitespace before an index in a key path", () => {
-        assert.throws(() => parse("a [0] = 1"), /Expected `\[` immediately after the key/);
+        assert.throws(() => parse("a [0] = 1"), /Unexpected whitespace before `\[`/);
     });
 
     test("rejects whitespace between an index and a dot", () => {
-        assert.throws(() => parse("a[0] . b = 1"), /Expected `\.` immediately after the key/);
+        assert.throws(() => parse("a[0] . b = 1"), /Unexpected whitespace before `\.`/);
     });
 
     test("rejects a multi-line string as a key", () => {
@@ -931,30 +931,27 @@ describe("Variables", () => {
     });
 
     test("rejects an index after a dot in a variable path", () => {
-        assert.throws(() => parse("value = $config.[0]"), /Expected a key after `\.`/);
+        assert.throws(() => parse("value = $config.[0]"), /Expected a key but found/);
     });
 
     test("rejects whitespace before a dot in a variable path", () => {
-        assert.throws(() => parse("value = $a . b"), /Expected `\.` immediately after the key/);
+        assert.throws(() => parse("value = $a . b"), /Unexpected whitespace before `\.`/);
     });
 
     test("rejects whitespace after a dot in a variable path", () => {
-        assert.throws(() => parse("value = $a. b"), /Expected a key immediately after `\.`/);
+        assert.throws(() => parse("value = $a. b"), /Unexpected whitespace after `\.`/);
     });
 
     test("rejects whitespace before an index in a variable path", () => {
-        assert.throws(() => parse("value = $a [0]"), /Expected `\[` immediately after the key/);
+        assert.throws(() => parse("value = $a [0]"), /Unexpected whitespace before `\[`/);
     });
 
     test("rejects a parenthesized value after a dot in a variable path", () => {
-        assert.throws(() => parse("value = $config.(a)"), /Expected a key after `\.` but found/);
+        assert.throws(() => parse("value = $config.(a)"), /Expected a key but found/);
     });
 
     test("rejects a multi-line string after a dot in a variable path", () => {
-        assert.throws(
-            () => parse('value = $config."""a"""'),
-            /Expected a key after `\.` but found/,
-        );
+        assert.throws(() => parse('value = $config."""a"""'), /Expected a key but found/);
     });
 });
 
@@ -1433,7 +1430,7 @@ describe("Strings", () => {
     });
 
     test("rejects an unescaped control character in a string", () => {
-        assert.throws(() => parse('value = "a\x01b"'), /Unexpected .* in a string/);
+        assert.throws(() => parse('value = "a\x01b"'), /Unexpected character .* in a string/);
     });
 
     test("rejects an incomplete unicode escape", () => {
@@ -3874,17 +3871,14 @@ describe("Spreads", () => {
     });
 
     test("rejects primitive spread sources", () => {
-        assert.throws(() => parse('value = [..."abc"]'), /Expected a spread source/);
-        assert.throws(() => parse("value = [...1]"), /Expected a spread source/);
-        assert.throws(() => parse("value = [...true]"), /Expected a spread source/);
-        assert.throws(() => parse("value = [...null]"), /Expected a spread source/);
+        assert.throws(() => parse('value = [..."abc"]'), /Expected a value/);
+        assert.throws(() => parse("value = [...1]"), /Expected a value/);
+        assert.throws(() => parse("value = [...true]"), /Expected a value/);
+        assert.throws(() => parse("value = [...null]"), /Expected a value/);
     });
 
     test("rejects whitespace between the spread operator and source", () => {
-        assert.throws(
-            () => parse("value = [... $items]"),
-            /Expected a spread source immediately after `\.\.\.`/,
-        );
+        assert.throws(() => parse("value = [... $items]"), /Unexpected whitespace after `\.\.\.`/);
     });
 
     test("rejects a spread as a directive argument", () => {
@@ -5133,11 +5127,12 @@ describe("Parser diagnostics", () => {
         assert.throws(
             () => parseSource("value = "),
             (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, ErrorCode.PARSE_EXPECTED_VALUE);
-                assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
-                assert.equal(error.params.found?.type, "EOF");
-                assert.equal(error.filename, undefined);
+                const failure = error as BconfError<"syntax.expected-value">;
+                assert.ok(failure instanceof BconfError);
+                assert.equal(failure.code, "syntax.expected-value");
+                assert.deepEqual(failure.loc, { offset: 8, row: 1, col: 9 });
+                assert.equal(failure.params.found, "end of input");
+                assert.equal(failure.filename, undefined);
                 return true;
             },
         );
@@ -5163,7 +5158,7 @@ describe("Parser diagnostics", () => {
         const [diagnostic] = result.diagnostics;
         assert.ok(diagnostic);
         assert.equal(diagnostic.severity, "error");
-        assert.equal(diagnostic.code, ErrorCode.PARSE_EXPECTED_VALUE);
+        assert.equal(diagnostic.code, "syntax.expected-value");
         assert.equal(diagnostic.filename, "main.bconf");
         assert.deepEqual(diagnostic.loc, { offset: 8, row: 1, col: 9 });
     });
@@ -5182,7 +5177,7 @@ describe("Parser diagnostics", () => {
         const result = parseSource("// first\x7Fsecond\nkey = 1\n", { recover: true });
 
         assert.equal(result.diagnostics.length, 1);
-        assert.equal(result.diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT);
+        assert.equal(result.diagnostics[0]?.code, "syntax.unexpected-character");
     });
 
     test("returns every recovery diagnostic", () => {
@@ -5195,7 +5190,7 @@ describe("Parser diagnostics", () => {
         const result = parseSource('value = "a\x01b"', { recover: true });
 
         assert.equal(result.diagnostics.length, 1);
-        assert.equal(result.diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_STRING);
+        assert.equal(result.diagnostics[0]?.code, "syntax.unexpected-character");
         assert.match(result.diagnostics[0]?.reason ?? "", /in a string/);
     });
 
@@ -5204,9 +5199,33 @@ describe("Parser diagnostics", () => {
         const [diagnostic] = result.diagnostics;
 
         assert.ok(diagnostic);
-        assert.equal(diagnostic.code, ErrorCode.PARSE_UNTERMINATED_ARRAY);
+        assert.equal(diagnostic.code, "syntax.unclosed");
         assert.deepEqual(diagnostic.related, [
             { reason: "array opened here", loc: { offset: 4, row: 1, col: 5 } },
         ]);
+    });
+
+    test("reports missing whitespace before a directive argument", () => {
+        assert.throws(
+            () => parseSource('@allow"x"'),
+            (error) => {
+                assert.ok(error instanceof BconfError);
+                assert.equal(error.code, "syntax.missing-whitespace");
+                assert.deepEqual(error.params, {});
+                return true;
+            },
+        );
+    });
+
+    test("reports an unclosed embedded value", () => {
+        assert.throws(
+            () => parseSource('value = "a${1'),
+            (error) => {
+                assert.ok(error instanceof BconfError);
+                assert.equal(error.code, "syntax.unclosed");
+                assert.deepEqual(error.params, { construct: "embedded value", expected: "`}`" });
+                return true;
+            },
+        );
     });
 });

@@ -1,3 +1,2 @@
-export * from "./errors.js";
-export * from "./format.js";
-export { ErrorCode } from "./constants.js";
+export { BconfError } from "./errors.js";
+export { formatDiagnostic } from "./format.js";

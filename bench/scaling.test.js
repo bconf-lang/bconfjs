@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import bconf from "../src/index.js";
+import { Evaluator } from "../src/eval/index.js";
 import { Parser } from "../src/parser/parser.js";
 import { cases } from "./cases.js";
 
@@ -84,5 +85,58 @@ describe("scaling", () => {
         );
 
         expect(ratio, `recover slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
+    });
+});
+
+describe("imports", () => {
+    const LAYERS = 25;
+
+    test("evaluates each file once when layers share imports", async () => {
+        /** @type {Map<string, string>} */
+        const files = new Map();
+
+        for (let layer = 0; layer < LAYERS; layer++) {
+            const next =
+                layer + 1 === LAYERS
+                    ? ""
+                    : `@import "/${layer + 1}left"\n@import "/${layer + 1}right"\n`;
+
+            for (const side of ["left", "right"]) {
+                files.set(`/${layer}${side}`, `${next}value${layer}${side} = once()`);
+            }
+        }
+
+        let loads = 0;
+        let evaluations = 0;
+        const evaluator = new Evaluator({
+            loadFile: (specifier) => {
+                loads += 1;
+
+                // Re-evaluating a shared file grows exponentially, so stop before it hangs.
+                if (loads > LAYERS * 4) {
+                    throw new Error("The loader was called more than a linear number of times");
+                }
+
+                const source = files.get(specifier);
+
+                if (source === undefined) {
+                    throw new Error(`Missing test file ${specifier}`);
+                }
+
+                return { id: specifier, source };
+            },
+            modifiers: {
+                once: () => {
+                    evaluations += 1;
+                    return true;
+                },
+            },
+        });
+
+        const result = await evaluator.load("/0left");
+
+        expect(Object.keys(result)).toHaveLength(LAYERS * 2 - 1);
+        expect(evaluations).toBe(LAYERS * 2 - 1);
+        expect(loads).toBeLessThanOrEqual(LAYERS * 4);
     });
 });

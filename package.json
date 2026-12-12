@@ -62,6 +62,8 @@
         "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json && tsc -p tsconfig.public.json",
         "test": "vitest run --project node",
         "test:browser": "vitest run --project browser",
+        "bench": "vitest bench --run --project \"node*\"",
+        "bench:browser": "vitest bench --run --project \"browser*\"",
         "lint": "oxlint",
         "format": "oxfmt"
     },

@@ -4,14 +4,9 @@ import type {
     DirectiveResult,
     EvaluatedValue,
     EvaluationContext,
-    ExportedVariable,
+    FileEvaluation,
     MaybePromise,
 } from "./types.d.ts";
-
-export type FileEvaluation = {
-    root: BlockLiteralNode;
-    exports: ReadonlyMap<string, ExportedVariable>;
-};
 
 /** Context passed to the built-in modifiers and directives, which need evaluator internals. */
 export type BuiltinContext = EvaluationContext & {

@@ -21,17 +21,27 @@ import {
     type SourceLocation,
 } from "bconfjs/diagnostics";
 import {
+    Evaluator,
+    builtinDirectives,
+    builtinModifiers,
     defaultFileLoader,
-    evaluate,
-    load,
-    type EvaluationResult,
+    type BuiltinDirective,
+    type BuiltinModifier,
     type EvaluatorOpts,
+    type FileEvaluation,
     type FileLoader,
     type LoadedFile,
     type ResolvedValue as EvalResolvedValue,
 } from "bconfjs/eval";
-import { TokenTypes, tokenize, type TokenizeOpts, type TokenizeResult } from "bconfjs/lexer";
-import { parse, type ParserOpts, type ParseResult } from "bconfjs/parser";
+import {
+    Lexer,
+    TokenTypes,
+    type LexerOpts,
+    type Token,
+    type TokenizeResult,
+    type TokenType,
+} from "bconfjs/lexer";
+import { Parser, type ParserOpts } from "bconfjs/parser";
 
 const loc: SourceLocation = { offset: 0, row: 1, col: 1 };
 
@@ -70,15 +80,13 @@ describe("subpath exports", () => {
             "formatDiagnostic",
         ]);
         expect(Object.keys(await import("bconfjs/eval"))).toStrictEqual([
+            "Evaluator",
+            "builtinDirectives",
+            "builtinModifiers",
             "defaultFileLoader",
-            "evaluate",
-            "load",
         ]);
-        expect(Object.keys(await import("bconfjs/lexer"))).toStrictEqual([
-            "TokenTypes",
-            "tokenize",
-        ]);
-        expect(Object.keys(await import("bconfjs/parser"))).toStrictEqual(["parse"]);
+        expect(Object.keys(await import("bconfjs/lexer"))).toStrictEqual(["Lexer", "TokenTypes"]);
+        expect(Object.keys(await import("bconfjs/parser"))).toStrictEqual(["Parser"]);
     });
 
     test("ast exposes supporting types and builder functions", () => {
@@ -102,36 +110,85 @@ describe("subpath exports", () => {
         expect(error).toBeInstanceOf(BconfError);
     });
 
-    test("eval exposes evaluate, load, and the default loader", async () => {
-        const document = parse("a = 1").document;
+    test("lexer exposes the class, token types, and diagnostics", () => {
+        const opts: LexerOpts = { recover: true, filename: "test.bconf" };
+        const lexer = new Lexer("a = 1", opts);
+        const first: Token = lexer.nextToken();
+        const result: TokenizeResult = lexer.tokenize();
+        const tokenType: TokenType = TokenTypes.EOF;
+
+        expect(first.type).toBe(TokenTypes.Identifier);
+        expect(result.tokens.map((token) => token.type)).toStrictEqual([
+            TokenTypes.AssignOp,
+            TokenTypes.Integer,
+            TokenTypes.EOF,
+        ]);
+        expect(result.diagnostics).toStrictEqual([]);
+        expect(lexer.diagnostics).toStrictEqual([]);
+        expect(tokenType).toBe("EOF");
+    });
+
+    test("lexer collects diagnostics when recovering", () => {
+        const opts: LexerOpts = { recover: true, filename: "test.bconf" };
+        const lexer = new Lexer("value = $", opts);
+        const diagnostics: Diagnostic[] = lexer.tokenize().diagnostics;
+
+        expect(diagnostics.length).toBe(1);
+        expect(diagnostics[0]?.code).toBe("syntax.missing-name");
+        expect(diagnostics[0]?.filename).toBe("test.bconf");
+    });
+
+    test("parser exposes the class and its options", () => {
+        const opts: ParserOpts = { recover: true, filename: "test.bconf" };
+        const { tokens } = new Lexer("value = ", opts).tokenize();
+        const parser = new Parser(tokens, opts);
+        const document: DocumentNode = parser.parseDocument();
+
+        expect(document.type).toBe("doc");
+        expect(parser.diagnostics).toHaveLength(1);
+        expect(parser.diagnostics[0]?.code).toBe("syntax.expected-value");
+        expect(parser.diagnostics[0]?.filename).toBe("test.bconf");
+    });
+
+    test("eval exposes the evaluator, built-in tables, and the default loader", async () => {
+        const document = createDocumentNode(
+            [
+                createKeyValueNode(
+                    createKeyPathNode([createIdentifierNode("a", loc)], loc),
+                    "=",
+                    createIntLiteralNode(1, loc),
+                    loc,
+                ),
+            ],
+            loc,
+        );
         const opts: EvaluatorOpts = { filename: "test.bconf" };
-        const result: EvaluationResult = await evaluate(document, opts);
-        const value: EvalResolvedValue = result.value;
+        const evaluator = new Evaluator(opts);
+        const value: EvalResolvedValue = await evaluator.evaluate(document);
+
+        expect(value).toStrictEqual({ a: 1 });
+        expect(evaluator.exports.size).toBe(0);
+
+        const modifiers: Readonly<Record<string, BuiltinModifier>> = builtinModifiers;
+        const directives: Readonly<Record<string, BuiltinDirective>> = builtinDirectives;
         const loader: FileLoader = defaultFileLoader;
         const loaded: LoadedFile = { id: "test.bconf", source: "" };
 
-        expect(value).toStrictEqual({ a: 1 });
-        expect(result.exports.size).toBe(0);
-        expect((await load("test.bconf", { loadFile: () => loaded })).value).toStrictEqual({});
+        expect(Object.keys(modifiers)).toContain("trim");
+        expect(Object.keys(directives)).toContain("import");
         expect(typeof loader).toBe("function");
+        expect(loaded.id).toBe("test.bconf");
     });
 
-    test("lexer exposes token types and tokenize", () => {
-        const opts: TokenizeOpts = { filename: "test.bconf" };
-        const result: TokenizeResult = tokenize("a = 1", opts);
+    test("eval exposes file evaluation and loading", async () => {
+        const evaluator = new Evaluator({
+            loadFile: (): LoadedFile => ({ id: "entry", source: "a = 1" }),
+        });
+        const file: FileEvaluation = await evaluator.evaluateFile("entry");
 
-        expect(result.tokens[0]?.type).toBe(TokenTypes.Identifier);
-        expect(TokenTypes.EOF).toBe("EOF");
-        expect(result.diagnostics).toStrictEqual([]);
-    });
-
-    test("parser exposes a recovering parse", () => {
-        const opts: ParserOpts = { filename: "test.bconf" };
-        const result: ParseResult = parse("a = 1", opts);
-
-        expect(result.document.type).toBe("doc");
-        expect(result.diagnostics).toStrictEqual([]);
-        expect(parse("value = ").diagnostics).toHaveLength(1);
+        expect(file.root.type).toBe("block");
+        expect(file.exports.size).toBe(0);
+        expect(await evaluator.load("entry")).toStrictEqual({ a: 1 });
     });
 
     test("root exports remain available alongside subpaths", async () => {

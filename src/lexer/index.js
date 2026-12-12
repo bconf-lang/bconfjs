@@ -1,1 +1,1 @@
-export { TokenTypes, tokenize } from "./lexer.js";
+export { Lexer, TokenTypes } from "./lexer.js";

@@ -25,17 +25,16 @@
  * @import {
  *   BuiltinContext,
  *   BuiltinDirectiveFn,
- *   BuiltinModifierFn,
- *   FileEvaluation
+ *   BuiltinModifierFn
  * } from "./internal.d.ts"
  * @import {
  *   DirectiveFn,
  *   DirectiveResult,
  *   EvaluatedValue,
  *   EvaluationContext,
- *   EvaluationResult,
  *   EvaluatorOpts,
  *   ExportedVariable,
+ *   FileEvaluation,
  *   FileLoader,
  *   LoadedFile,
  *   ModifierFn,
@@ -55,7 +54,7 @@ import {
     createStringLiteralNode,
     createTextChunk,
 } from "../ast/builders.js";
-import { builtinDirectives, builtinModifiers } from "./builtins.js";
+import { builtinDirectives, builtinModifiers, isBuiltin } from "./builtins.js";
 import { defaultFileLoader } from "#default-loader";
 import { BconfError, attachFilename } from "../diagnostics/errors.js";
 import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
@@ -208,8 +207,14 @@ class EvaluationRuntime {
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
-        this.#modifiers = { ...builtinModifiers, ...opts.modifiers };
-        this.#directives = { ...builtinDirectives, ...opts.directives };
+        this.#modifiers = {
+            ...builtinModifiers,
+            .../** @type {Record<string, ModifierFn>} */ (opts.modifiers),
+        };
+        this.#directives = {
+            ...builtinDirectives,
+            .../** @type {Record<string, DirectiveFn>} */ (opts.directives),
+        };
         this.#loadFile = opts.loadFile === undefined ? defaultFileLoader : opts.loadFile;
         this.#env = opts.env ?? {};
         this.#state = opts.state ?? {};
@@ -320,21 +325,25 @@ export class Evaluator {
         return this.#exports;
     }
 
+    /** Discards the root block, scope and exports so the next evaluation starts clean. */
+    #reset() {
+        this.#root = createRootBlock();
+        this.#scope = new Scope();
+        this.#exports = new Map();
+        this.#runtime.setBlockScope(this.#root, this.#scope);
+    }
+
     /**
-     * Evaluates a document parsed from source.
+     * Evaluates a document parsed from source. Each call starts from an empty scope.
      *
      * @template {object} [T=ResolvedObject]
      * @param {DocumentNode} document
-     * @returns {Promise<EvaluationResult<T>>}
+     * @returns {Promise<T>}
      */
     async evaluate(document) {
+        this.#reset();
         const root = await this.#evaluateDocument(document);
-        return /** @type {EvaluationResult<T>} */ (
-            /** @type {unknown} */ ({
-                value: toResolvedValue(root),
-                exports: this.#exports,
-            })
-        );
+        return /** @type {T} */ (/** @type {unknown} */ (toResolvedValue(root)));
     }
 
     /**
@@ -342,11 +351,12 @@ export class Evaluator {
      *
      * @template {object} [T=ResolvedObject]
      * @param {string} specifier
-     * @returns {Promise<EvaluationResult<T>>}
+     * @returns {Promise<T>}
      */
     async load(specifier) {
         const { root, exports } = await this.evaluateFile(specifier);
-        return /** @type {EvaluationResult<T>} */ ({ value: toResolvedValue(root), exports });
+        this.#exports = new Map(exports);
+        return /** @type {T} */ (/** @type {unknown} */ (toResolvedValue(root)));
     }
 
     /**
@@ -415,11 +425,10 @@ export class Evaluator {
 
     /**
      * @param {string} specifier
-     * @param {SourceLocation} [loc]
      * @returns {Promise<FileEvaluation>}
      */
-    async evaluateFile(specifier, loc) {
-        return this.#evaluateFileIn(this.#chain, specifier, loc);
+    async evaluateFile(specifier) {
+        return this.#evaluateFileIn(this.#chain, specifier);
     }
 
     /**
@@ -917,7 +926,7 @@ export class Evaluator {
             }
         }
 
-        const context = this.#context(node.loc, scope, modifier === builtinModifiers[node.name]);
+        const context = this.#context(node.loc, scope, isBuiltin(modifier));
         let result;
         try {
             result = await modifier(args, context);
@@ -1045,7 +1054,7 @@ export class Evaluator {
             throw new BconfError("eval.unknown-directive", { name: node.name }, { loc: node.loc });
         }
 
-        const context = this.#context(node.loc, scope, directive === builtinDirectives[name]);
+        const context = this.#context(node.loc, scope, isBuiltin(directive));
         try {
             return await directive(node.args, context);
         } catch (error) {

@@ -4,17 +4,16 @@
  *   EvaluatorOpts,
  *   ResolvedObject
  * } from "./eval/index.d.ts"
- * @import {ParserOpts} from "./parser/index.d.ts"
  */
 
-import { evaluate as evaluateDocument, load as loadFile } from "./eval/index.js";
+import { Evaluator } from "./eval/evaluator.js";
 import { parseStrict } from "./parser/parser.js";
 
 export { BconfError } from "./diagnostics/errors.js";
 
 /**
  * @param {string} source
- * @param {ParserOpts} [opts]
+ * @param {{ filename?: string | undefined }} [opts]
  * @returns {DocumentNode}
  */
 function parse(source, opts) {
@@ -28,9 +27,7 @@ function parse(source, opts) {
  * @returns {Promise<T>}
  */
 async function evaluate(document, opts) {
-    return /** @type {T} */ (
-        /** @type {unknown} */ ((await evaluateDocument(document, opts)).value)
-    );
+    return new Evaluator(opts).evaluate(document);
 }
 
 /**
@@ -40,7 +37,7 @@ async function evaluate(document, opts) {
  * @returns {Promise<T>}
  */
 async function load(specifier, opts) {
-    return /** @type {T} */ (/** @type {unknown} */ ((await loadFile(specifier, opts)).value));
+    return new Evaluator(opts).load(specifier);
 }
 
 export default Object.freeze({ parse, evaluate, load });

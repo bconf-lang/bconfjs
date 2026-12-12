@@ -18,11 +18,10 @@ type ExpectedToken = {
     type: TokenType;
     literal: string;
     offset: number;
-    row: number;
 };
 
-function t(type: TokenType, literal: string, offset: number, row = 1): ExpectedToken {
-    return { type, literal, offset, row };
+function t(type: TokenType, literal: string, offset: number): ExpectedToken {
+    return { type, literal, offset };
 }
 
 function assertTokens(actual: Token[] | { tokens: Token[] }, expected: ExpectedToken[]): void {
@@ -38,8 +37,7 @@ function assertTokens(actual: Token[] | { tokens: Token[] }, expected: ExpectedT
         expect(got, `missing token #${tokenNum}`).toBeDefined();
         expect(got!.type, `mismatch between token #${tokenNum} type`).toBe(want.type);
         expect(got!.literal, `mismatch between token #${tokenNum} literal`).toBe(want.literal);
-        expect(got!.loc.offset, `mismatch between token #${tokenNum} offset`).toBe(want.offset);
-        expect(got!.loc.row, `mismatch between token #${tokenNum} row`).toBe(want.row);
+        expect(got!.offset, `mismatch between token #${tokenNum} offset`).toBe(want.offset);
     });
 }
 
@@ -57,11 +55,11 @@ describe("Basic tokens", () => {
     });
 
     test("tokenizes newlines (LF)", () => {
-        expectTokens("\n", [t(TokenTypes.Newline, "\n", 0), t(TokenTypes.EOF, "", 1, 2)]);
+        expectTokens("\n", [t(TokenTypes.Newline, "\n", 0), t(TokenTypes.EOF, "", 1)]);
     });
 
     test("tokenizes newlines (CRLF)", () => {
-        expectTokens("\r\n", [t(TokenTypes.Newline, "\r\n", 0), t(TokenTypes.EOF, "", 2, 2)]);
+        expectTokens("\r\n", [t(TokenTypes.Newline, "\r\n", 0), t(TokenTypes.EOF, "", 2)]);
     });
 
     test("tokenizes symbols and operators", () => {
@@ -250,26 +248,26 @@ describe("Identifiers", () => {
             [
                 t(TokenTypes.Identifier, "ident1", 0),
                 t(TokenTypes.Newline, "\n", 6),
-                t(TokenTypes.Identifier, "ident2", 7, 2),
-                t(TokenTypes.Newline, "\n", 13, 2),
-                t(TokenTypes.Newline, "\n", 14, 3),
-                t(TokenTypes.Newline, "\n", 15, 4),
-                t(TokenTypes.Newline, "\n", 16, 5),
-                t(TokenTypes.Newline, "\n", 17, 6),
-                t(TokenTypes.Newline, "\n", 18, 7),
-                t(TokenTypes.Newline, "\n", 19, 8),
-                t(TokenTypes.Newline, "\n", 20, 9),
-                t(TokenTypes.Identifier, "ident3", 49, 10),
-                t(TokenTypes.Newline, "\n", 63, 10),
-                t(TokenTypes.Newline, "\n", 64, 11),
-                t(TokenTypes.Newline, "\n", 65, 12),
-                t(TokenTypes.Newline, "\n", 66, 13),
-                t(TokenTypes.Identifier, "ident4", 67, 14),
-                t(TokenTypes.Newline, "\n", 73, 14),
-                t(TokenTypes.Newline, "\n", 74, 15),
-                t(TokenTypes.Newline, "\n", 75, 16),
-                t(TokenTypes.Newline, "\n", 76, 17),
-                t(TokenTypes.EOF, "", 77, 18),
+                t(TokenTypes.Identifier, "ident2", 7),
+                t(TokenTypes.Newline, "\n", 13),
+                t(TokenTypes.Newline, "\n", 14),
+                t(TokenTypes.Newline, "\n", 15),
+                t(TokenTypes.Newline, "\n", 16),
+                t(TokenTypes.Newline, "\n", 17),
+                t(TokenTypes.Newline, "\n", 18),
+                t(TokenTypes.Newline, "\n", 19),
+                t(TokenTypes.Newline, "\n", 20),
+                t(TokenTypes.Identifier, "ident3", 49),
+                t(TokenTypes.Newline, "\n", 63),
+                t(TokenTypes.Newline, "\n", 64),
+                t(TokenTypes.Newline, "\n", 65),
+                t(TokenTypes.Newline, "\n", 66),
+                t(TokenTypes.Identifier, "ident4", 67),
+                t(TokenTypes.Newline, "\n", 73),
+                t(TokenTypes.Newline, "\n", 74),
+                t(TokenTypes.Newline, "\n", 75),
+                t(TokenTypes.Newline, "\n", 76),
+                t(TokenTypes.EOF, "", 77),
             ],
         );
     });
@@ -768,11 +766,11 @@ describe("Comments", () => {
         expectTokens("foo\n// comment \nbar", [
             t(TokenTypes.Identifier, "foo", 0),
             t(TokenTypes.Newline, "\n", 3),
-            t(TokenTypes.Comment, "//", 4, 2),
-            t(TokenTypes.Text, " comment ", 6, 2),
-            t(TokenTypes.Newline, "\n", 15, 2),
-            t(TokenTypes.Identifier, "bar", 16, 3),
-            t(TokenTypes.EOF, "", 19, 3),
+            t(TokenTypes.Comment, "//", 4),
+            t(TokenTypes.Text, " comment ", 6),
+            t(TokenTypes.Newline, "\n", 15),
+            t(TokenTypes.Identifier, "bar", 16),
+            t(TokenTypes.EOF, "", 19),
         ]);
     });
 
@@ -780,11 +778,11 @@ describe("Comments", () => {
         expectTokens("foo\r\n// comment \r\nbar", [
             t(TokenTypes.Identifier, "foo", 0),
             t(TokenTypes.Newline, "\r\n", 3),
-            t(TokenTypes.Comment, "//", 5, 2),
-            t(TokenTypes.Text, " comment ", 7, 2),
-            t(TokenTypes.Newline, "\r\n", 16, 2),
-            t(TokenTypes.Identifier, "bar", 18, 3),
-            t(TokenTypes.EOF, "", 21, 3),
+            t(TokenTypes.Comment, "//", 5),
+            t(TokenTypes.Text, " comment ", 7),
+            t(TokenTypes.Newline, "\r\n", 16),
+            t(TokenTypes.Identifier, "bar", 18),
+            t(TokenTypes.EOF, "", 21),
         ]);
     });
 
@@ -977,8 +975,8 @@ describe("Strings", () => {
         expectTokens('"""line one\r\nline two"""', [
             t(TokenTypes.TripleQuote, '"""', 0),
             t(TokenTypes.Text, "line one\r\nline two", 3),
-            t(TokenTypes.TripleQuote, '"""', 21, 2),
-            t(TokenTypes.EOF, "", 24, 2),
+            t(TokenTypes.TripleQuote, '"""', 21),
+            t(TokenTypes.EOF, "", 24),
         ]);
     });
 
@@ -987,9 +985,9 @@ describe("Strings", () => {
             t(TokenTypes.DoubleQuote, '"', 0),
             t(TokenTypes.Text, "line", 1),
             t(TokenTypes.Illegal, "\r\n", 5),
-            t(TokenTypes.Text, "break", 7, 2),
-            t(TokenTypes.DoubleQuote, '"', 12, 2),
-            t(TokenTypes.EOF, "", 13, 2),
+            t(TokenTypes.Text, "break", 7),
+            t(TokenTypes.DoubleQuote, '"', 12),
+            t(TokenTypes.EOF, "", 13),
         ]);
     });
 
@@ -1053,12 +1051,12 @@ describe("Strings", () => {
             const literal = String.fromCodePoint(code);
 
             input += literal;
-            expected.push(t(TokenTypes.Illegal, literal, 1 + code, code <= 0x0a ? 1 : 2));
+            expected.push(t(TokenTypes.Illegal, literal, 1 + code));
         }
 
         input += '"';
-        expected.push(t(TokenTypes.DoubleQuote, '"', 33, 2));
-        expected.push(t(TokenTypes.EOF, "", 34, 2));
+        expected.push(t(TokenTypes.DoubleQuote, '"', 33));
+        expected.push(t(TokenTypes.EOF, "", 34));
         expectTokens(input, expected);
     });
 
@@ -1070,23 +1068,23 @@ describe("Strings", () => {
             const literal = String.fromCodePoint(code);
 
             input += literal;
-            expected.push(t(TokenTypes.Illegal, literal, 3 + code, 1));
+            expected.push(t(TokenTypes.Illegal, literal, 3 + code));
         }
 
         // Tab and newline are collected into a single `Text` token.
         input += "\t\n";
-        expected.push(t(TokenTypes.Text, "\t\n", 12, 1));
+        expected.push(t(TokenTypes.Text, "\t\n", 12));
 
         for (let code = 0x0b; code <= 0x1f; code++) {
             const literal = String.fromCodePoint(code);
 
             input += literal;
-            expected.push(t(TokenTypes.Illegal, literal, 3 + code, 2));
+            expected.push(t(TokenTypes.Illegal, literal, 3 + code));
         }
 
         input += '"""';
-        expected.push(t(TokenTypes.TripleQuote, '"""', 35, 2));
-        expected.push(t(TokenTypes.EOF, "", 38, 2));
+        expected.push(t(TokenTypes.TripleQuote, '"""', 35));
+        expected.push(t(TokenTypes.EOF, "", 38));
         expectTokens(input, expected);
     });
 
@@ -2115,8 +2113,8 @@ describe("Position tracking", () => {
         expectTokens("line1\nline2", [
             t(TokenTypes.Identifier, "line1", 0),
             t(TokenTypes.Newline, "\n", 5),
-            t(TokenTypes.Identifier, "line2", 6, 2),
-            t(TokenTypes.EOF, "", 11, 2),
+            t(TokenTypes.Identifier, "line2", 6),
+            t(TokenTypes.EOF, "", 11),
         ]);
     });
 
@@ -2124,8 +2122,8 @@ describe("Position tracking", () => {
         expectTokens("abc\ndef", [
             t(TokenTypes.Identifier, "abc", 0),
             t(TokenTypes.Newline, "\n", 3),
-            t(TokenTypes.Identifier, "def", 4, 2),
-            t(TokenTypes.EOF, "", 7, 2),
+            t(TokenTypes.Identifier, "def", 4),
+            t(TokenTypes.EOF, "", 7),
         ]);
     });
 
@@ -2133,8 +2131,8 @@ describe("Position tracking", () => {
         expectTokens("line1\r\nline2", [
             t(TokenTypes.Identifier, "line1", 0),
             t(TokenTypes.Newline, "\r\n", 5),
-            t(TokenTypes.Identifier, "line2", 7, 2),
-            t(TokenTypes.EOF, "", 12, 2),
+            t(TokenTypes.Identifier, "line2", 7),
+            t(TokenTypes.EOF, "", 12),
         ]);
     });
 });
@@ -2181,9 +2179,9 @@ describe("Edge cases", () => {
             t(TokenTypes.Comment, "//", 0),
             t(TokenTypes.Text, " just a comment", 2),
             t(TokenTypes.Newline, "\n", 17),
-            t(TokenTypes.Comment, "//", 18, 2),
-            t(TokenTypes.Text, " and another comment", 20, 2),
-            t(TokenTypes.EOF, "", 40, 2),
+            t(TokenTypes.Comment, "//", 18),
+            t(TokenTypes.Text, " and another comment", 20),
+            t(TokenTypes.EOF, "", 40),
         ]);
     });
 });
@@ -2218,12 +2216,12 @@ describe("Lexer options", () => {
 });
 
 describe("Lexer diagnostics", () => {
-    test("uses 1-based columns", () => {
+    test("reports token offsets", () => {
         const { tokens } = new Lexer("a = 1").tokenize();
 
-        expect(tokens[0]?.loc.col).toBe(1);
-        expect(tokens[1]?.loc.col).toBe(3);
-        expect(tokens[2]?.loc.col).toBe(5);
+        expect(tokens[0]?.offset).toBe(0);
+        expect(tokens[1]?.offset).toBe(2);
+        expect(tokens[2]?.offset).toBe(4);
     });
 
     test("throws a BconfError with structured location and filename", () => {

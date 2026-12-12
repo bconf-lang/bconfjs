@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import bconf from "../src/index.js";
+import { Parser } from "../src/parser/parser.js";
 import { cases } from "./cases.js";
 
 const SMALL = 1000;
@@ -62,5 +63,14 @@ describe("scaling", () => {
 
         expect(parse, `parse slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
         expect(evaluate, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
+    });
+
+    test("recovering many errors on one line is linear", async () => {
+        const ratio = await slowdown(
+            () => new Parser("]; ".repeat(SMALL), { recover: true }).parseDocument(),
+            () => new Parser("]; ".repeat(SMALL * GROWTH), { recover: true }).parseDocument(),
+        );
+
+        expect(ratio, `recover slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
     });
 });

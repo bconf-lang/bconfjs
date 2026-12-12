@@ -7,7 +7,7 @@
  */
 
 import { Evaluator } from "./eval/evaluator.js";
-import { parseStrict } from "./parser/parser.js";
+import { Parser } from "./parser/parser.js";
 
 export { BconfError } from "./diagnostics/errors.js";
 
@@ -17,7 +17,7 @@ export { BconfError } from "./diagnostics/errors.js";
  * @returns {DocumentNode}
  */
 function parse(source, opts) {
-    return parseStrict(source, { filename: opts?.filename });
+    return new Parser(source, { filename: opts?.filename }).parseDocument();
 }
 
 /**

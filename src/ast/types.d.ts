@@ -1,10 +1,21 @@
-import type { SourceLocation } from "../diagnostics/index.d.ts";
-
-export type DocumentNode = {
+export type DocumentNode = NodeRange & {
     type: "doc";
     body: Statement[];
     comments?: CommentNode[];
-    loc: SourceLocation;
+    /** The source text the offsets refer to. */
+    source: string;
+};
+
+/**
+ * Source offsets of a node.
+ *
+ * `start` is the 0-based UTF-16 code unit offset of the first character. `end` is the offset just
+ * past the last character and is only present on nodes parsed with the `endPositions` parser
+ * option.
+ */
+export type NodeRange = {
+    start: number;
+    end?: number;
 };
 
 export type Node = Statement | Expression;
@@ -44,199 +55,175 @@ export type InnerCommentableNode =
 
 export type StringChunk = TextChunk | EmbeddedValueChunk | EscapeSequenceChunk | BadExpression;
 
-export type CommentNode = {
+export type CommentNode = NodeRange & {
     type: "comment";
     text: string;
     /** Whether the comment contained characters that are not allowed in comments. */
     invalid?: boolean;
-    loc: SourceLocation;
 };
 
 export type AssignmentOperator = "=" | "?=" | "<<";
 
-export type KeyValueNode = {
+export type KeyValueNode = NodeRange & {
     type: "keyValue";
     path: KeyPathNode;
     op: AssignmentOperator;
     value: Expression;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type DirectiveNode = {
+export type DirectiveNode = NodeRange & {
     type: "directive";
     name: string;
     args: (IdentifierNode | Expression)[];
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type SpreadNode = {
+export type SpreadNode = NodeRange & {
     type: "spread";
     source: Expression;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type KeyPathNode = {
+export type KeyPathNode = NodeRange & {
     type: "keyPath";
     segments: KeyComponent[];
-    loc: SourceLocation;
 };
 
-export type BlockLiteralNode = {
+export type BlockLiteralNode = NodeRange & {
     type: "block";
     body: Statement[];
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type ArrayLiteralNode = {
+export type ArrayLiteralNode = NodeRange & {
     type: "array";
     values: Expression[];
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type IntLiteralNode = {
+export type IntLiteralNode = NodeRange & {
     type: "int";
     value: number;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type FloatLiteralNode = {
+export type FloatLiteralNode = NodeRange & {
     type: "float";
     value: number;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type BooleanLiteralNode = {
+export type BooleanLiteralNode = NodeRange & {
     type: "boolean";
     value: boolean;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type NullLiteralNode = {
+export type NullLiteralNode = NodeRange & {
     type: "null";
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type StringLiteralNode = {
+export type StringLiteralNode = NodeRange & {
     type: "string";
     chunks: StringChunk[];
     isMulti: boolean;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type TextChunk = {
+export type TextChunk = NodeRange & {
     type: "textChunk";
     text: string;
-    loc: SourceLocation;
 };
 
-export type EmbeddedValueChunk = {
+export type EmbeddedValueChunk = NodeRange & {
     type: "embeddedValueChunk";
     value: Expression;
     innerComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type EscapeSequenceChunk = {
+export type EscapeSequenceChunk = NodeRange & {
     type: "escapeSequenceChunk";
     value: string;
-    loc: SourceLocation;
 };
 
-export type VariablePathNode = {
+export type VariablePathNode = NodeRange & {
     type: "variable";
     segments: KeyComponent[];
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type ModifierNode = {
+export type ModifierNode = NodeRange & {
     type: "modifier";
     name: string;
     args: Expression[];
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type ResolverNode = {
+export type ResolverNode = NodeRange & {
     type: "resolver";
     branches: ResolverBranchNode[];
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type ResolverBranchNode = {
+export type ResolverBranchNode = NodeRange & {
     type: "resolverBranch";
     condition?: ResolverBranchNode | Expression;
     value: ResolverBranchNode | Expression;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type IdentifierNode = {
+export type IdentifierNode = NodeRange & {
     type: "identifier";
     name: string;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type VariableKeyComponent = {
+export type VariableKeyComponent = NodeRange & {
     type: "variableKey";
     name: string;
     isConstant: boolean;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type IndexKeyComponent = {
+export type IndexKeyComponent = NodeRange & {
     type: "indexKey";
     index: number;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type BadStatement = {
+export type BadStatement = NodeRange & {
     type: "badStatement";
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };
 
-export type BadExpression = {
+export type BadExpression = NodeRange & {
     type: "badExpression";
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
-    loc: SourceLocation;
 };

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
     BconfError,
+    formatDiagnostic,
     type Diagnostic,
     type ErrorCode,
     type ErrorParams,
 } from "../diagnostics/index.js";
-import { Lexer } from "../lexer/lexer.js";
-import { Parser, parseStrict } from "../parser/parser.js";
+import { Parser } from "../parser/parser.js";
 import { Evaluator, builtinDirectives, builtinModifiers } from "./index.js";
 import {
     createArrayLiteralNode,
@@ -33,7 +33,6 @@ import type {
     ResolvedValue,
 } from "./types.d.ts";
 import type { DocumentNode, Expression, KeyValueNode } from "../ast/index.d.ts";
-import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 function delay(milliseconds: number): Promise<void> {
     return new Promise((resolve) => {
@@ -41,8 +40,12 @@ function delay(milliseconds: number): Promise<void> {
     });
 }
 
+function parse(source: string): DocumentNode {
+    return new Parser(source).parseDocument();
+}
+
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    const document = parseStrict(source);
+    const document = parse(source);
     return new Evaluator(opts).evaluate(document);
 }
 
@@ -51,11 +54,9 @@ function parseRecovering(input: string): {
     document: DocumentNode;
     diagnostics: Diagnostic[];
 } {
-    const lexer = new Lexer(input, { recover: true });
-    const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
-    const parser = new Parser(tokens, { recover: true });
+    const parser = new Parser(input, { recover: true });
     const document = parser.parseDocument();
-    const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];
+    const diagnostics = parser.diagnostics;
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
     return { document, diagnostics };
 }
@@ -130,16 +131,16 @@ function expectParams<C extends ErrorCode>(error: unknown, code: C): ErrorParams
     return failure.params;
 }
 
-function makeString(value: string, loc: SourceLocation): EvaluatedValue {
-    return createStringLiteralNode([createTextChunk(value, loc)], false, loc);
+function makeString(value: string, start: number): EvaluatedValue {
+    return createStringLiteralNode([createTextChunk(value, start)], false, start);
 }
 
-function makeEntry(name: string, value: EvaluatedValue, loc: SourceLocation): KeyValueNode {
+function makeEntry(name: string, value: EvaluatedValue, start: number): KeyValueNode {
     return createKeyValueNode(
-        createKeyPathNode([createIdentifierNode(name, loc)], loc),
+        createKeyPathNode([createIdentifierNode(name, start)], start),
         "=",
         value,
-        loc,
+        start,
     );
 }
 
@@ -160,13 +161,27 @@ describe("File evaluation", () => {
     });
 
     test("reparses a file imported twice in one document", async () => {
-        const document = parseStrict('first = @import "/v"\nsecond = @import "/v"');
+        const document = parse('first = @import "/v"\nsecond = @import "/v"');
         const loadFile = makeSequenceLoader(["v = 1", "v = 2"]);
 
         expect(await new Evaluator({ loadFile }).evaluate(document)).toStrictEqual({
             first: { v: 1 },
             second: { v: 2 },
         });
+    });
+
+    test("locates evaluation errors in an imported file", async () => {
+        const evaluator = new Evaluator({
+            filename: "/main",
+            loadFile: makeLoader({ "/bad": "a = 1\nb = $missing" }),
+        });
+
+        const error = await getRejection(evaluator.evaluate(parse('@import "/bad"')));
+
+        expect(error.code).toBe("eval.undefined-variable");
+        expect(error.filename).toBe("/bad");
+        expect(error.loc).toStrictEqual({ offset: 10, row: 2, col: 5 });
+        expect(error.message).toBe("Undefined variable `$missing` at /bad:2:5");
     });
 
     test("evaluates a shared file concurrently without a false circular error", async () => {
@@ -203,21 +218,21 @@ describe("File evaluation", () => {
                 },
                 twice: async (_args, ctx): Promise<DirectiveResult> => {
                     const path = createStringLiteralNode(
-                        [createTextChunk("/shared", ctx.loc)],
+                        [createTextChunk("/shared", ctx.loc.offset)],
                         false,
-                        ctx.loc,
+                        ctx.loc.offset,
                     );
-                    const statement = createDirectiveNode("@import", [path], ctx.loc);
+                    const statement = createDirectiveNode("@import", [path], ctx.loc.offset);
                     const results = await Promise.all([
                         ctx.evaluate(statement),
                         ctx.evaluate(statement),
                     ]);
-                    return createIntLiteralNode(results.length, ctx.loc);
+                    return createIntLiteralNode(results.length, ctx.loc.offset);
                 },
             },
         };
 
-        expect(await new Evaluator(opts).evaluate(parseStrict("value = @twice"))).toStrictEqual({
+        expect(await new Evaluator(opts).evaluate(parse("value = @twice"))).toStrictEqual({
             value: 2,
         });
     });
@@ -246,7 +261,7 @@ describe("File evaluation", () => {
     });
 
     test("exposes the variables exported with @export after evaluate", async () => {
-        const document = parseStrict('$$host = "localhost"\n@export { $$host }');
+        const document = parse('$$host = "localhost"\n@export { $$host }');
         const evaluator = new Evaluator();
 
         expect(await evaluator.evaluate(document)).toStrictEqual({});
@@ -269,21 +284,21 @@ describe("File evaluation", () => {
     test("clears the exports on the next evaluate", async () => {
         const evaluator = new Evaluator();
 
-        await evaluator.evaluate(parseStrict('$$host = "localhost"\n@export { $$host }'));
+        await evaluator.evaluate(parse('$$host = "localhost"\n@export { $$host }'));
         expect(evaluator.exports.size).toBe(1);
 
-        await evaluator.evaluate(parseStrict("a = 1"));
+        await evaluator.evaluate(parse("a = 1"));
         expect(evaluator.exports.size).toBe(0);
     });
 });
 
 describe("Malformed nodes from custom functions", () => {
-    const loc = { offset: 0, row: 1, col: 1 };
-    const unknown = { type: "unknown", loc } as unknown as Expression;
+    const start = 0;
+    const unknown = { type: "unknown", start } as unknown as Expression;
 
     for (const [name, result] of [
         ["an unknown node", unknown],
-        ["an array containing an unknown node", createArrayLiteralNode([unknown], loc)],
+        ["an array containing an unknown node", createArrayLiteralNode([unknown], start)],
     ] as const) {
         test(`rejects ${name} returned by a directive`, async () => {
             const error = await getRejection(
@@ -292,7 +307,7 @@ describe("Malformed nodes from custom functions", () => {
             expect(error).toBeDefined();
             expect(error).toBeInstanceOf(BconfError);
             expect(error.code).toBe("eval.invalid-node");
-            expect(error.loc).toStrictEqual(loc);
+            expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
         });
     }
 });
@@ -694,6 +709,19 @@ describe("Variables", () => {
 
     test("rejects undefined variables", async () => {
         await expect(evalSource("value = $missing")).rejects.toThrow(/Undefined variable/);
+    });
+
+    test("locates an undefined variable at its start with end positions on", async () => {
+        const source = "value = $missing";
+        const document = new Parser(source, { endPositions: true }).parseDocument();
+
+        const error = await getRejection(new Evaluator().evaluate(document));
+
+        expect(error.code).toBe("eval.undefined-variable");
+        expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+        expect(formatDiagnostic(error.toDiagnostic(), source).split("\n").at(-1)).toBe(
+            "    |         ^",
+        );
     });
 });
 
@@ -1239,6 +1267,31 @@ describe("Custom function context", () => {
         expect(keys).toStrictEqual(directiveKeys);
     });
 
+    test("ctx.loc is the call location for modifiers and directives", async () => {
+        /** @type {{ offset: number; row: number; col: number } | undefined} */
+        let modifierLoc;
+        /** @type {{ offset: number; row: number; col: number } | undefined} */
+        let directiveLoc;
+
+        await evalSource("value = probe()\n@mark", {
+            modifiers: {
+                probe: (_args, ctx) => {
+                    modifierLoc = ctx.loc;
+                    return 1;
+                },
+            },
+            directives: {
+                mark: (_args, ctx) => {
+                    directiveLoc = ctx.loc;
+                    return undefined;
+                },
+            },
+        });
+
+        expect(modifierLoc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+        expect(directiveLoc).toStrictEqual({ offset: 16, row: 2, col: 1 });
+    });
+
     test("overriding a built-in name receives only the public members", async () => {
         const modifierSeen: string[] = [];
         const directiveSeen: string[] = [];
@@ -1264,7 +1317,7 @@ describe("Custom function context", () => {
 
     test("runs a built-in modifier registered under another name", async () => {
         const evaluator = new Evaluator({ modifiers: { alias: builtinModifiers.ref! } });
-        const value = await evaluator.evaluate(parseStrict('source = 1\nvalue = alias("source")'));
+        const value = await evaluator.evaluate(parse('source = 1\nvalue = alias("source")'));
 
         expect(value).toStrictEqual({ source: 1, value: 1 });
     });
@@ -1274,7 +1327,7 @@ describe("Custom function context", () => {
             directives: { include: builtinDirectives.import! },
             loadFile: makeLoader({ "/v": "v = 1" }),
         });
-        const value = await evaluator.evaluate(parseStrict('@include "/v"\nvalue = 1'));
+        const value = await evaluator.evaluate(parse('@include "/v"\nvalue = 1'));
 
         expect(value).toStrictEqual({ v: 1, value: 1 });
     });
@@ -1432,8 +1485,14 @@ describe("Directives", () => {
                     directives: {
                         add: (_args, ctx) =>
                             createBlockLiteralNode(
-                                [makeEntry("added", createIntLiteralNode(42, ctx.loc), ctx.loc)],
-                                ctx.loc,
+                                [
+                                    makeEntry(
+                                        "added",
+                                        createIntLiteralNode(42, ctx.loc.offset),
+                                        ctx.loc.offset,
+                                    ),
+                                ],
+                                ctx.loc.offset,
                             ),
                     },
                 }),
@@ -1446,8 +1505,15 @@ describe("Directives", () => {
                     directives: {
                         doc: (_args, ctx) =>
                             createDocumentNode(
-                                [makeEntry("fromDoc", createIntLiteralNode(7, ctx.loc), ctx.loc)],
-                                ctx.loc,
+                                [
+                                    makeEntry(
+                                        "fromDoc",
+                                        createIntLiteralNode(7, ctx.loc.offset),
+                                        ctx.loc.offset,
+                                    ),
+                                ],
+                                "",
+                                ctx.loc.offset,
                             ),
                     },
                 }),
@@ -1458,7 +1524,7 @@ describe("Directives", () => {
             expect(
                 await evalSource("value = @answer", {
                     directives: {
-                        answer: (_args, ctx) => createIntLiteralNode(9, ctx.loc),
+                        answer: (_args, ctx) => createIntLiteralNode(9, ctx.loc.offset),
                     },
                 }),
             ).toStrictEqual({ value: 9 });
@@ -1490,16 +1556,16 @@ describe("Directives", () => {
                             array: (_args, ctx) =>
                                 createArrayLiteralNode(
                                     [
-                                        createIntLiteralNode(3, ctx.loc),
-                                        createIntLiteralNode(4, ctx.loc),
+                                        createIntLiteralNode(3, ctx.loc.offset),
+                                        createIntLiteralNode(4, ctx.loc.offset),
                                     ],
-                                    ctx.loc,
+                                    ctx.loc.offset,
                                 ),
                             keyValue: (_args, ctx) =>
                                 makeEntry(
                                     "fromKeyValue",
-                                    createIntLiteralNode(3, ctx.loc),
-                                    ctx.loc,
+                                    createIntLiteralNode(3, ctx.loc.offset),
+                                    ctx.loc.offset,
                                 ),
                             spread: (_args, ctx) =>
                                 createSpreadNode(
@@ -1507,13 +1573,13 @@ describe("Directives", () => {
                                         [
                                             makeEntry(
                                                 "fromSpread",
-                                                createIntLiteralNode(4, ctx.loc),
-                                                ctx.loc,
+                                                createIntLiteralNode(4, ctx.loc.offset),
+                                                ctx.loc.offset,
                                             ),
                                         ],
-                                        ctx.loc,
+                                        ctx.loc.offset,
                                     ),
-                                    ctx.loc,
+                                    ctx.loc.offset,
                                 ),
                             none: () => undefined,
                         },
@@ -1527,13 +1593,13 @@ describe("Directives", () => {
                         array: (_args, ctx) =>
                             createArrayLiteralNode(
                                 [
-                                    createIntLiteralNode(3, ctx.loc),
-                                    createIntLiteralNode(4, ctx.loc),
+                                    createIntLiteralNode(3, ctx.loc.offset),
+                                    createIntLiteralNode(4, ctx.loc.offset),
                                 ],
-                                ctx.loc,
+                                ctx.loc.offset,
                             ),
                         none: () => undefined,
-                        null: (_args, ctx) => createNullLiteralNode(ctx.loc),
+                        null: (_args, ctx) => createNullLiteralNode(ctx.loc.offset),
                     },
                 }),
             ).toStrictEqual({ arr: [null, [3, 4], null] });
@@ -1546,11 +1612,11 @@ describe("Directives", () => {
                                 [
                                     makeEntry(
                                         "fromDirective",
-                                        createIntLiteralNode(5, ctx.loc),
-                                        ctx.loc,
+                                        createIntLiteralNode(5, ctx.loc.offset),
+                                        ctx.loc.offset,
                                     ),
                                 ],
-                                ctx.loc,
+                                ctx.loc.offset,
                             ),
                     },
                 }),
@@ -1558,7 +1624,7 @@ describe("Directives", () => {
 
             expect(
                 await evalSource("value = @null", {
-                    directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc) },
+                    directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc.offset) },
                 }),
             ).toStrictEqual({ value: null });
 
@@ -1566,18 +1632,25 @@ describe("Directives", () => {
                 directives: {
                     array: (_args, ctx) =>
                         createArrayLiteralNode(
-                            [createIntLiteralNode(3, ctx.loc), createIntLiteralNode(4, ctx.loc)],
-                            ctx.loc,
+                            [
+                                createIntLiteralNode(3, ctx.loc.offset),
+                                createIntLiteralNode(4, ctx.loc.offset),
+                            ],
+                            ctx.loc.offset,
                         ),
                 },
             });
             await rejectSource("@null", /must return a statement/, {
-                directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc) },
+                directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc.offset) },
             });
             await rejectSource("value = @keyValue", /must return a value node/, {
                 directives: {
                     keyValue: (_args, ctx) =>
-                        makeEntry("fromKeyValue", createIntLiteralNode(3, ctx.loc), ctx.loc),
+                        makeEntry(
+                            "fromKeyValue",
+                            createIntLiteralNode(3, ctx.loc.offset),
+                            ctx.loc.offset,
+                        ),
                 },
             });
         });
@@ -1650,17 +1723,17 @@ describe("Directives", () => {
                                                     createVariableKeyComponent(
                                                         "$fromDirective",
                                                         false,
-                                                        ctx.loc,
+                                                        ctx.loc.offset,
                                                     ),
                                                 ],
-                                                ctx.loc,
+                                                ctx.loc.offset,
                                             ),
                                             "=",
-                                            makeString("merged", ctx.loc),
-                                            ctx.loc,
+                                            makeString("merged", ctx.loc.offset),
+                                            ctx.loc.offset,
                                         ),
                                     ],
-                                    ctx.loc,
+                                    ctx.loc.offset,
                                 ),
                         },
                     },
@@ -1686,17 +1759,17 @@ describe("Directives", () => {
                                                     createVariableKeyComponent(
                                                         "$fromDirective",
                                                         false,
-                                                        ctx.loc,
+                                                        ctx.loc.offset,
                                                     ),
                                                 ],
-                                                ctx.loc,
+                                                ctx.loc.offset,
                                             ),
                                             "=",
-                                            makeString("merged", ctx.loc),
-                                            ctx.loc,
+                                            makeString("merged", ctx.loc.offset),
+                                            ctx.loc.offset,
                                         ),
                                     ],
-                                    ctx.loc,
+                                    ctx.loc.offset,
                                 ),
                         },
                     },
@@ -1723,17 +1796,17 @@ describe("Directives", () => {
                                                 createVariableKeyComponent(
                                                     "$fromDirective",
                                                     false,
-                                                    ctx.loc,
+                                                    ctx.loc.offset,
                                                 ),
                                             ],
-                                            ctx.loc,
+                                            ctx.loc.offset,
                                         ),
                                         "=",
-                                        makeString("merged", ctx.loc),
-                                        ctx.loc,
+                                        makeString("merged", ctx.loc.offset),
+                                        ctx.loc.offset,
                                     ),
                                 ],
-                                ctx.loc,
+                                ctx.loc.offset,
                             ),
                     },
                 },
@@ -1877,10 +1950,10 @@ describe("Spreads", () => {
                             array: (_args, ctx) =>
                                 createArrayLiteralNode(
                                     [
-                                        createIntLiteralNode(3, ctx.loc),
-                                        createIntLiteralNode(4, ctx.loc),
+                                        createIntLiteralNode(3, ctx.loc.offset),
+                                        createIntLiteralNode(4, ctx.loc.offset),
                                     ],
-                                    ctx.loc,
+                                    ctx.loc.offset,
                                 ),
                         },
                     },
@@ -1923,11 +1996,11 @@ describe("Spreads", () => {
                                     [
                                         makeEntry(
                                             "fromDirective",
-                                            createIntLiteralNode(5, ctx.loc),
-                                            ctx.loc,
+                                            createIntLiteralNode(5, ctx.loc.offset),
+                                            ctx.loc.offset,
                                         ),
                                     ],
-                                    ctx.loc,
+                                    ctx.loc.offset,
                                 ),
                         },
                     },
@@ -2096,10 +2169,12 @@ describe("Error handling", () => {
         expect(error.message).toBe("Invalid key path `x..y`: Expected a key but found `.` at 1:9");
     });
 
-    test("rejects bad syntax in key segments with the segment location", async () => {
+    test("rejects bad syntax in keys and strings with its own location", async () => {
         const cases = [
             { source: "a. = 1", offset: 3 },
             { source: '"a${}" = 1', offset: 4 },
+            { source: String.raw`"a\q" = 1`, offset: 2 },
+            { source: String.raw`a = "b\q"`, offset: 6 },
         ];
 
         await Promise.all(

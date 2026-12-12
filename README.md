@@ -86,13 +86,14 @@ const config = await bconf.evaluate(document, {
 
 Contexts have these members:
 
-- Shared: `loc`, `env`, `state`, `filename`, `fail(message, opts?)`, `lookup(path)`. `fail` throws
-  a `BconfError` with code `"eval.custom"`. `lookup` reads a key path from the document root and
+- Shared: `loc` (the source location of the call), `env`, `state`, `filename`,
+  `fail(message, opts?)`, `lookup(path)`. `loc` is computed only when it is read. `fail` throws a
+  `BconfError` with code `"eval.custom"`. `lookup` reads a key path from the document root and
   returns a plain value, or `undefined` when the key does not exist.
 - Modifiers: `args`, the evaluated argument nodes. Use it when a modifier needs the int/float
   distinction or argument locations.
 - Directives: `evaluate(node)` returns the evaluated node, `resolve(node)` returns the plain value,
-  and `toNode(value)` converts a plain value to a node located at `loc`.
+  and `toNode(value)` converts a plain value to a node that starts at the call's location.
 
 ### Subpath API
 
@@ -100,7 +101,8 @@ Each stage of the pipeline is exposed on its own subpath:
 
 - `bconfjs`: the default export with `parse`, `evaluate` and `load`, plus `BconfError`.
 - `bconfjs/ast`: AST node types and builder functions.
-- `bconfjs/diagnostics`: `BconfError`, error codes, diagnostic types and `formatDiagnostic`.
+- `bconfjs/diagnostics`: `BconfError`, `LineIndex`, error codes, diagnostic types and
+  `formatDiagnostic`.
 - `bconfjs/eval`: `Evaluator`, `builtinModifiers`, `builtinDirectives`, `defaultFileLoader` and
   types. Built-ins can be registered under another name, such as
   `modifiers: { strip: builtinModifiers.trim }`, but not called directly.
@@ -111,19 +113,23 @@ Use these for tooling that decides for itself how to lex, parse and evaluate. Th
 whether bad input throws or is collected. `recover` controls both stages and defaults to false, so
 both throw by default.
 
-Lex, parse with recovery, and collect both sets of diagnostics:
+Set `endPositions: true` on the parser to add an `end` offset to every node, so
+`source.slice(node.start, node.end)` is the node's full source text. Without it nodes carry only
+`start`. A token ends at `token.offset + token.literal.length`.
+
+Parse with recovery and collect every diagnostic:
 
 ```js
-import { Lexer } from "bconfjs/lexer";
 import { Parser } from "bconfjs/parser";
 
-const opts = { recover: true };
-const lexer = new Lexer(source, opts);
-const { tokens } = lexer.tokenize();
-const parser = new Parser(tokens, opts);
+const parser = new Parser(source, { recover: true, endPositions: true });
 const document = parser.parseDocument();
-const diagnostics = [...lexer.diagnostics, ...parser.diagnostics];
+const diagnostics = parser.diagnostics;
 ```
+
+`parser.diagnostics` holds the lexer's diagnostics followed by the parser's own.
+An error's `loc` is always the start of a token.
+`parser.tokens` holds the tokens of the last parse, for tools such as syntax highlighters.
 
 Read tokens one at a time:
 
@@ -141,6 +147,19 @@ while (true) {
     console.log(token.literal);
 }
 ```
+
+### Locating offsets
+
+Nodes carry plain source offsets. To turn one into a line and column, use `LineIndex`:
+
+```js
+import { LineIndex } from "bconfjs/diagnostics";
+
+const lines = new LineIndex(source);
+lines.locationAt(document.body[0].start); // { offset, row, col }
+```
+
+The first lookup collects the line starts; later lookups are binary searches.
 
 ## Benchmarks
 

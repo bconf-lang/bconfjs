@@ -7,9 +7,11 @@ import type { ParserOpts } from "./types.d.ts";
 export type * from "./types.d.ts";
 
 export declare class Parser {
-    constructor(tokens: Token[], opts?: ParserOpts);
+    constructor(source: string, opts?: ParserOpts);
 
-    /** Diagnostics collected so far, in source order. */
+    /** Every token in the source, in order. Empty until `parseDocument` has been called. */
+    readonly tokens: readonly Token[];
+    /** Lexer diagnostics followed by parser diagnostics. */
     readonly diagnostics: Diagnostic[];
 
     parseDocument(): DocumentNode;

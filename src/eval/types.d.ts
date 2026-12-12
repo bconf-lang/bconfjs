@@ -71,14 +71,15 @@ export type ModifierContext = FunctionContext & {
  * Context passed to custom directives.
  *
  * Directives receive raw argument nodes and return nodes. `evaluate` and `resolve` evaluate a node
- * in the calling scope; `toNode` converts a plain value to a node located at `loc`.
+ * in the calling scope; `toNode` converts a plain value to a node that starts at the call
+ * location.
  */
 export type DirectiveContext = FunctionContext & {
     /** Evaluates an expression in the calling scope and returns the evaluated node. */
     evaluate(node: Expression): Promise<EvaluatedValue>;
     /** Evaluates an expression in the calling scope and returns the plain value. */
     resolve(node: Expression): Promise<ResolvedValue>;
-    /** Converts a plain value to an evaluated node located at `loc`. */
+    /** Converts a plain value to an evaluated node that starts at the call location. */
     toNode(value: ResolvedValue): EvaluatedValue;
 };
 

@@ -47,15 +47,12 @@ function renderSourceFrame(diagnostic, source) {
     const column = Math.min(Math.max(offset - lineStart, 0), line.length);
     const displayLine = expandTabs(line);
     const caretIndent = expandTabs(line.slice(0, column)).length;
-    const available = Math.max(line.length - column, 0);
-    const width = Math.max(1, Math.min(diagnostic.length ?? 1, available));
     const rowLabel = String(loc.row);
     const gutter = " ".repeat(rowLabel.length);
 
-    return [
-        `  ${rowLabel} | ${displayLine}`,
-        `  ${gutter} | ${" ".repeat(caretIndent)}${"^".repeat(width)}`,
-    ].join("\n");
+    return [`  ${rowLabel} | ${displayLine}`, `  ${gutter} | ${" ".repeat(caretIndent)}^`].join(
+        "\n",
+    );
 }
 
 /**

@@ -10,4 +10,12 @@ export type ParserOpts = {
 
     /** Optional filename attached to diagnostics produced by the parser. */
     filename?: string | undefined;
+
+    /**
+     * Whether or not every node should have the offset just past its last character in `end`. This
+     * uses more memory, so only turn it on when the full source range of a node is needed.
+     *
+     * @default false
+     */
+    endPositions?: boolean;
 };

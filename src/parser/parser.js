@@ -26,8 +26,7 @@
  * } from "../ast/index.d.ts"
  * @import {
  *   Diagnostic,
- *   RelatedInformation,
- *   SourceLocation
+ *   RelatedInformation
  * } from "../diagnostics/index.d.ts"
  * @import {
  *   ErrorCode,
@@ -41,6 +40,7 @@
  */
 
 import { BconfError } from "../diagnostics/errors.js";
+import { LineIndex } from "../diagnostics/lines.js";
 import { describeToken } from "../diagnostics/utils.js";
 import { Char, Lexer, TokenTypes } from "../lexer/lexer.js";
 import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
@@ -84,7 +84,7 @@ import {
 const SYNTHETIC_EOF = {
     type: TokenTypes.EOF,
     literal: "",
-    loc: { offset: 0, row: 1, col: 1 },
+    offset: 0,
 };
 
 /** @type {ReadonlyMap<TokenType, TokenType>} */
@@ -118,26 +118,37 @@ const INDEX_STOP = new Set([TokenTypes.RightSquareBracket]);
 const EMBEDDED_STOP = new Set([TokenTypes.RightCurlyBrace]);
 
 export class Parser {
-    /** @type {Token[]} */ #tokens;
+    /** @type {string} */ #source;
+    /** @type {LineIndex} */ #lines;
     /** @type {boolean} */ #recover;
+    /** @type {boolean} */ #endPositions;
     /** @type {string | undefined} */ #filename;
+    /** @type {Token[]} */ #tokens = [];
     /** @type {Diagnostic[]} */ #diagnostics = [];
     /** @type {number} */ #pos = 0;
     /** @type {Token | null} */ #lastToken = null;
+    /** @type {number} */ #end = 0;
 
     /**
-     * @param {Token[]} tokens
+     * @param {string} source
      * @param {ParserOpts} [opts]
      */
-    constructor(tokens, opts = {}) {
-        this.#tokens = tokens;
+    constructor(source, opts = {}) {
+        this.#source = source;
+        this.#lines = new LineIndex(source);
         this.#recover = opts.recover ?? false;
+        this.#endPositions = opts.endPositions ?? false;
         this.#filename = opts.filename;
     }
 
     /** @returns {Diagnostic[]} */
     get diagnostics() {
         return [...this.#diagnostics];
+    }
+
+    /** @returns {readonly Token[]} */
+    get tokens() {
+        return this.#tokens;
     }
 
     /**
@@ -155,13 +166,59 @@ export class Parser {
             this.#pos++;
         }
 
+        if (this.#endPositions) {
+            this.#trackEnd(token);
+        }
+
         this.#lastToken = token;
         return token;
+    }
+
+    /** @param {Token} token */
+    #trackEnd(token) {
+        if (token.type !== TokenTypes.Newline && token.type !== TokenTypes.EOF) {
+            this.#end = token.offset + token.literal.length;
+        }
+    }
+
+    /**
+     * End offset for a node whose tokens were all consumed. Returns `undefined` when end positions
+     * are off, so builders can omit the key.
+     *
+     * @param {number} start
+     * @returns {number | undefined}
+     */
+    #endAt(start) {
+        if (!this.#endPositions) {
+            return undefined;
+        }
+
+        // A bad node that consumed nothing can start past the last token. Moving the end there
+        // keeps it inside its parents.
+        this.#end = Math.max(start, this.#end);
+        return this.#end;
+    }
+
+    /**
+     * Adds an end offset to a node that was built before its last token was consumed.
+     *
+     * @template {{ end?: number }} T
+     * @param {T} node
+     * @param {number} start
+     * @returns {T}
+     */
+    #withEnd(node, start) {
+        const end = this.#endAt(start);
+        if (end !== undefined) {
+            node.end = end;
+        }
+        return node;
     }
 
     /** @returns {CommentNode} */
     #parseComment() {
         const start = this.#peek();
+        const outerEnd = this.#end;
         this.#advance();
 
         let text = start.literal;
@@ -181,10 +238,6 @@ export class Parser {
             }
 
             if (token.type === TokenTypes.Illegal) {
-                if (!this.#recover) {
-                    this.#unexpectedCharacter(token, "comment");
-                }
-
                 invalid = true;
                 text += token.literal;
                 this.#advance();
@@ -198,7 +251,9 @@ export class Parser {
             this.#advance();
         }
 
-        const comment = createCommentNode(text, start.loc);
+        const comment = createCommentNode(text, start.offset, this.#endAt(start.offset));
+        this.#end = outerEnd;
+
         if (invalid) {
             comment.invalid = true;
         }
@@ -226,11 +281,10 @@ export class Parser {
      * @returns {CommentNode}
      */
     #collectComment(state, previous) {
-        const token = this.#peek();
         const inline =
             previous !== null &&
             this.#lastToken !== null &&
-            this.#lastToken.loc.row === token.loc.row;
+            !this.#lastToken.literal.includes("\n");
         const comment = this.#parseComment();
 
         if (inline && previous !== null) {
@@ -381,8 +435,7 @@ export class Parser {
      */
     #raise(token, code, params, opts = {}) {
         const error = new BconfError(code, params, {
-            loc: token.loc,
-            length: token.literal.length,
+            loc: this.#lines.locationAt(token.offset),
             filename: this.#filename,
             ...opts,
         });
@@ -393,21 +446,6 @@ export class Parser {
 
         this.#report(error.toDiagnostic());
         return error;
-    }
-
-    /**
-     * Reports an illegal token the lexer created and the parser was handed directly.
-     *
-     * @param {Token} token
-     * @param {"string" | "comment"} [context]
-     * @returns {never}
-     */
-    #unexpectedCharacter(token, context) {
-        throw new BconfError(
-            "syntax.unexpected-character",
-            { character: token.literal, context },
-            { loc: token.loc, length: token.literal.length, filename: this.#filename },
-        );
     }
 
     /** @param {Diagnostic} diagnostic */
@@ -421,18 +459,14 @@ export class Parser {
      *
      * @template {BadExpression | BadStatement} T
      * @param {Token} token
-     * @param {(loc: SourceLocation) => T} createNode
+     * @param {(start: number) => T} createNode
      * @param {ReadonlySet<TokenType>} [stopAt]
      * @returns {T}
      */
     #illegalAt(token, createNode, stopAt = STATEMENT_STOP) {
-        if (!this.#recover) {
-            this.#unexpectedCharacter(token);
-        }
-
-        const badNode = createNode(token.loc);
+        const badNode = createNode(token.offset);
         this.#synchronize(stopAt, badNode);
-        return badNode;
+        return this.#withEnd(badNode, token.offset);
     }
 
     /**
@@ -441,16 +475,16 @@ export class Parser {
      * @param {Token} token
      * @param {C} code
      * @param {ErrorParams[C]} params
-     * @param {(loc: SourceLocation) => T} createNode
+     * @param {(start: number) => T} createNode
      * @param {ReadonlySet<TokenType>} [stopAt]
      * @param {{ related?: RelatedInformation[] }} [opts]
      * @returns {T}
      */
     #errorAt(token, code, params, createNode, stopAt = STATEMENT_STOP, opts = {}) {
         this.#raise(token, code, params, opts);
-        const badNode = createNode(token.loc);
+        const badNode = createNode(token.offset);
         this.#synchronize(stopAt, badNode);
-        return badNode;
+        return this.#withEnd(badNode, token.offset);
     }
 
     /**
@@ -567,30 +601,44 @@ export class Parser {
 
     /** @returns {KeyValueNode} */
     #parseKeyValue() {
-        const loc = this.#peek().loc;
+        const start = this.#peek().offset;
         const path = this.#parseKeyPath();
         const token = this.#peek();
 
         switch (token.type) {
             case TokenTypes.AssignOp:
                 this.#advance();
-                return createKeyValueNode(path, "=", this.#parseValue(), loc);
+                return createKeyValueNode(path, "=", this.#parseValue(), start, this.#endAt(start));
             case TokenTypes.ConditionalAssignmentOp:
                 this.#advance();
-                return createKeyValueNode(path, "?=", this.#parseValue(), loc);
+                return createKeyValueNode(
+                    path,
+                    "?=",
+                    this.#parseValue(),
+                    start,
+                    this.#endAt(start),
+                );
             case TokenTypes.AppendOp:
                 this.#advance();
-                return createKeyValueNode(path, "<<", this.#parseValue(), loc);
+                return createKeyValueNode(
+                    path,
+                    "<<",
+                    this.#parseValue(),
+                    start,
+                    this.#endAt(start),
+                );
             case TokenTypes.LeftCurlyBrace:
-                return createKeyValueNode(path, "=", this.#parseBlock(), loc);
-            default:
-                return createKeyValueNode(path, "=", createBooleanLiteralNode(true, loc), loc);
+                return createKeyValueNode(path, "=", this.#parseBlock(), start, this.#endAt(start));
+            default: {
+                const value = createBooleanLiteralNode(true, start, this.#endAt(start));
+                return createKeyValueNode(path, "=", value, start, this.#endAt(start));
+            }
         }
     }
 
     /** @returns {KeyPathNode} */
     #parseKeyPath() {
-        const loc = this.#peek().loc;
+        const start = this.#peek().offset;
         /** @type {KeyComponent[]} */
         const segments = [this.#parseKeyComponent()];
 
@@ -650,7 +698,7 @@ export class Parser {
             break;
         }
 
-        return createKeyPathNode(segments, loc);
+        return createKeyPathNode(segments, start, this.#endAt(start));
     }
 
     /**
@@ -667,14 +715,15 @@ export class Parser {
             case TokenTypes.Boolean:
             case TokenTypes.Null:
                 this.#advance();
-                return createIdentifierNode(token.literal, token.loc);
+                return createIdentifierNode(token.literal, token.offset, this.#endAt(token.offset));
             case TokenTypes.MutableVar:
             case TokenTypes.ConstantVar:
                 this.#advance();
                 return createVariableKeyComponent(
                     token.literal,
                     token.type === TokenTypes.ConstantVar,
-                    token.loc,
+                    token.offset,
+                    this.#endAt(token.offset),
                 );
             case TokenTypes.LeftSquareBracket:
                 if (afterDot) {
@@ -692,7 +741,7 @@ export class Parser {
 
                 if (key.type === "string" && key.chunks.length === 0) {
                     this.#raise(token, "syntax.empty-key", {});
-                    return createBadExpression(token.loc);
+                    return createBadExpression(token.offset, this.#endAt(token.offset));
                 }
 
                 return key;
@@ -737,7 +786,7 @@ export class Parser {
 
         this.#advance();
         const index = parseNumericLiteral(token.literal);
-        const component = createIndexKeyComponent(index, open.loc);
+        const component = createIndexKeyComponent(index, open.offset);
         this.#attachLeadingComments(component, comments);
 
         this.#skipTrivia(comments, component);
@@ -764,7 +813,7 @@ export class Parser {
         this.#flushPendingComments(comments);
         this.#attachInnerComments(component, comments.inner);
         this.#advance();
-        return component;
+        return this.#withEnd(component, open.offset);
     }
 
     /** @returns {Expression} */
@@ -803,10 +852,14 @@ export class Parser {
                 return this.#parseNumber();
             case TokenTypes.Boolean:
                 this.#advance();
-                return createBooleanLiteralNode(token.literal === "true", token.loc);
+                return createBooleanLiteralNode(
+                    token.literal === "true",
+                    token.offset,
+                    this.#endAt(token.offset),
+                );
             case TokenTypes.Null:
                 this.#advance();
-                return createNullLiteralNode(token.loc);
+                return createNullLiteralNode(token.offset, this.#endAt(token.offset));
             case TokenTypes.MutableVar:
             case TokenTypes.ConstantVar:
                 return this.#parseVariable();
@@ -888,8 +941,8 @@ export class Parser {
         }
 
         return isFloat
-            ? createFloatLiteralNode(value, token.loc)
-            : createIntLiteralNode(value, token.loc);
+            ? createFloatLiteralNode(value, token.offset, this.#endAt(token.offset))
+            : createIntLiteralNode(value, token.offset, this.#endAt(token.offset));
     }
 
     /** @returns {StringLiteralNode | BadExpression} */
@@ -909,7 +962,8 @@ export class Parser {
                 return createStringLiteralNode(
                     chunks,
                     open.type === TokenTypes.TripleQuote,
-                    open.loc,
+                    open.offset,
+                    this.#endAt(open.offset),
                 );
             }
 
@@ -921,7 +975,12 @@ export class Parser {
                     createBadExpression,
                     stringStop,
                     {
-                        related: [{ reason: "string opened here", loc: open.loc }],
+                        related: [
+                            {
+                                reason: "string opened here",
+                                loc: this.#lines.locationAt(open.offset),
+                            },
+                        ],
                     },
                 );
             }
@@ -929,7 +988,13 @@ export class Parser {
             switch (token.type) {
                 case TokenTypes.Text:
                     this.#advance();
-                    chunks.push(createTextChunk(token.literal.replaceAll("\r\n", "\n"), token.loc));
+                    chunks.push(
+                        createTextChunk(
+                            token.literal.replaceAll("\r\n", "\n"),
+                            token.offset,
+                            this.#endAt(token.offset),
+                        ),
+                    );
                     break;
                 case TokenTypes.EscapeSequence: {
                     this.#advance();
@@ -939,9 +1004,8 @@ export class Parser {
                             "syntax.invalid-escape",
                             { sequence: token.literal, detail: decoded.error },
                             {
-                                loc: token.loc,
+                                loc: this.#lines.locationAt(token.offset),
                                 filename: this.#filename,
-                                length: token.literal.length,
                             },
                         );
 
@@ -950,11 +1014,17 @@ export class Parser {
                         }
 
                         this.#report(error.toDiagnostic());
-                        chunks.push(createBadExpression(token.loc));
+                        chunks.push(createBadExpression(token.offset, this.#endAt(token.offset)));
                         break;
                     }
 
-                    chunks.push(createEscapeSequenceChunk(decoded.value, token.loc));
+                    chunks.push(
+                        createEscapeSequenceChunk(
+                            decoded.value,
+                            token.offset,
+                            this.#endAt(token.offset),
+                        ),
+                    );
                     break;
                 }
                 case TokenTypes.DollarLeftCurlyBrace: {
@@ -981,7 +1051,7 @@ export class Parser {
                                           related: [
                                               {
                                                   reason: "embedded value opened here",
-                                                  loc: token.loc,
+                                                  loc: this.#lines.locationAt(token.offset),
                                               },
                                           ],
                                       },
@@ -999,7 +1069,7 @@ export class Parser {
                                           related: [
                                               {
                                                   reason: "embedded value opened here",
-                                                  loc: token.loc,
+                                                  loc: this.#lines.locationAt(token.offset),
                                               },
                                           ],
                                       },
@@ -1010,19 +1080,19 @@ export class Parser {
 
                     this.#flushPendingComments(comments);
                     this.#advance();
-                    const chunk = createEmbeddedValueChunk(embedded, token.loc);
+                    const chunk = createEmbeddedValueChunk(
+                        embedded,
+                        token.offset,
+                        this.#endAt(token.offset),
+                    );
                     this.#attachInnerComments(chunk, comments.inner);
                     chunks.push(chunk);
                     break;
                 }
                 default:
                     if (token.type === TokenTypes.Illegal) {
-                        if (!this.#recover) {
-                            this.#unexpectedCharacter(token, "string");
-                        }
-
-                        chunks.push(createBadExpression(token.loc));
                         this.#advance();
+                        chunks.push(createBadExpression(token.offset, this.#endAt(token.offset)));
                         break;
                     }
 
@@ -1047,7 +1117,8 @@ export class Parser {
             createVariableKeyComponent(
                 token.literal,
                 token.type === TokenTypes.ConstantVar,
-                token.loc,
+                token.offset,
+                this.#endAt(token.offset),
             ),
         ];
 
@@ -1107,7 +1178,7 @@ export class Parser {
             break;
         }
 
-        return createVariablePathNode(segments, token.loc);
+        return createVariablePathNode(segments, token.offset, this.#endAt(token.offset));
     }
 
     /** @returns {ModifierNode | BadExpression} */
@@ -1175,7 +1246,12 @@ export class Parser {
                     createBadExpression,
                     MODIFIER_STOP,
                     {
-                        related: [{ reason: "modifier arguments opened here", loc: open.loc }],
+                        related: [
+                            {
+                                reason: "modifier arguments opened here",
+                                loc: this.#lines.locationAt(open.offset),
+                            },
+                        ],
                     },
                 );
                 this.#attachTrailingComments(bad, comments.inner);
@@ -1194,7 +1270,12 @@ export class Parser {
         }
 
         this.#advance();
-        const modifier = createModifierNode(name.literal, args, name.loc);
+        const modifier = createModifierNode(
+            name.literal,
+            args,
+            name.offset,
+            this.#endAt(name.offset),
+        );
         this.#attachInnerComments(modifier, comments.inner);
         return modifier;
     }
@@ -1252,7 +1333,9 @@ export class Parser {
 
         const close = this.#peek();
         if (close.type !== TokenTypes.RightParen) {
-            const related = [{ reason: "resolver opened here", loc: open.loc }];
+            const related = [
+                { reason: "resolver opened here", loc: this.#lines.locationAt(open.offset) },
+            ];
             const bad =
                 close.type === TokenTypes.EOF
                     ? this.#errorAt(
@@ -1276,7 +1359,7 @@ export class Parser {
         }
 
         this.#advance();
-        const resolver = createResolverNode(branches, open.loc);
+        const resolver = createResolverNode(branches, open.offset, this.#endAt(open.offset));
         this.#attachInnerComments(resolver, comments.inner);
         return resolver;
     }
@@ -1302,14 +1385,14 @@ export class Parser {
     /** @returns {ResolverBranchNode} */
     #parseResolverBranch() {
         const firstToken = this.#peek();
-        const loc = firstToken.loc;
+        const start = firstToken.offset;
         const first = this.#parseValue(RESOLVER_STOP);
         const beforeArrow = this.#createCommentState();
         this.#skipTrivia(beforeArrow, first);
 
         if (this.#peek().type !== TokenTypes.Arrow) {
             this.#flushPendingComments(beforeArrow);
-            const branch = createResolverBranchNode(first, loc);
+            const branch = createResolverBranchNode(first, undefined, start, this.#endAt(start));
             this.#attachInnerComments(branch, beforeArrow.inner);
             return branch;
         }
@@ -1320,7 +1403,7 @@ export class Parser {
         if (!this.#isResolverCondition(first)) {
             this.#raise(firstToken, "syntax.invalid-resolver-condition", {});
 
-            const badCondition = createBadExpression(first.loc);
+            const badCondition = createBadExpression(first.start, this.#endAt(first.start));
             if (first.leadingComments) {
                 badCondition.leadingComments = first.leadingComments;
             }
@@ -1339,7 +1422,7 @@ export class Parser {
         this.#skipTrivia(beforeValue, value);
         this.#flushPendingComments(beforeValue);
 
-        const branch = createResolverBranchNode(value, loc, condition);
+        const branch = createResolverBranchNode(value, condition, start, this.#endAt(start));
         this.#attachInnerComments(branch, [...beforeArrow.inner, ...beforeValue.inner]);
         return branch;
     }
@@ -1373,7 +1456,12 @@ export class Parser {
                     createBadExpression,
                     ARRAY_STOP,
                     {
-                        related: [{ reason: "array opened here", loc: open.loc }],
+                        related: [
+                            {
+                                reason: "array opened here",
+                                loc: this.#lines.locationAt(open.offset),
+                            },
+                        ],
                     },
                 );
                 this.#attachTrailingComments(bad, comments.inner);
@@ -1411,7 +1499,12 @@ export class Parser {
                     createBadExpression,
                     ARRAY_STOP,
                     {
-                        related: [{ reason: "array opened here", loc: open.loc }],
+                        related: [
+                            {
+                                reason: "array opened here",
+                                loc: this.#lines.locationAt(open.offset),
+                            },
+                        ],
                     },
                 );
                 this.#attachTrailingComments(bad, comments.inner);
@@ -1430,7 +1523,7 @@ export class Parser {
         }
 
         this.#advance();
-        const array = createArrayLiteralNode(values, open.loc);
+        const array = createArrayLiteralNode(values, open.offset, this.#endAt(open.offset));
         this.#attachInnerComments(array, comments.inner);
         return array;
     }
@@ -1452,7 +1545,9 @@ export class Parser {
                 createBadExpression,
                 STATEMENT_STOP,
                 {
-                    related: [{ reason: "block opened here", loc: open.loc }],
+                    related: [
+                        { reason: "block opened here", loc: this.#lines.locationAt(open.offset) },
+                    ],
                 },
             );
             this.#attachTrailingComments(bad, innerComments);
@@ -1460,7 +1555,7 @@ export class Parser {
         }
 
         this.#advance();
-        const block = createBlockLiteralNode(body, open.loc);
+        const block = createBlockLiteralNode(body, open.offset, this.#endAt(open.offset));
         this.#attachInnerComments(block, innerComments);
         return block;
     }
@@ -1468,7 +1563,7 @@ export class Parser {
     /**
      * @template {BadExpression | BadStatement} T
      * @param {ReadonlySet<TokenType>} stopAt
-     * @param {(loc: SourceLocation) => T} createNode
+     * @param {(start: number) => T} createNode
      * @returns {SpreadNode | T}
      */
     #parseSpread(stopAt, createNode) {
@@ -1495,7 +1590,11 @@ export class Parser {
             case TokenTypes.LeftCurlyBrace:
             case TokenTypes.LeftSquareBracket:
             case TokenTypes.Directive:
-                return createSpreadNode(this.#parseValue(stopAt), token.loc);
+                return createSpreadNode(
+                    this.#parseValue(stopAt),
+                    token.offset,
+                    this.#endAt(token.offset),
+                );
             default:
                 return this.#errorAt(
                     source,
@@ -1509,7 +1608,7 @@ export class Parser {
 
     /**
      * @template {BadExpression | BadStatement} T
-     * @param {(loc: SourceLocation) => T} createNode
+     * @param {(start: number) => T} createNode
      * @returns {DirectiveNode | T}
      */
     #parseDirective(createNode) {
@@ -1523,7 +1622,12 @@ export class Parser {
             const arg = this.#peek();
 
             if (!isDirectiveArgStart(arg.type)) {
-                return createDirectiveNode(token.literal, args, token.loc);
+                return createDirectiveNode(
+                    token.literal,
+                    args,
+                    token.offset,
+                    this.#endAt(token.offset),
+                );
             }
 
             const previous = this.#lastToken;
@@ -1542,7 +1646,9 @@ export class Parser {
                         args.push(this.#parseModifier());
                     } else {
                         this.#advance();
-                        args.push(createIdentifierNode(arg.literal, arg.loc));
+                        args.push(
+                            createIdentifierNode(arg.literal, arg.offset, this.#endAt(arg.offset)),
+                        );
                     }
                     continue;
                 }
@@ -1560,15 +1666,32 @@ export class Parser {
                     args.push(this.#parseValue());
                     continue;
                 default:
-                    return createDirectiveNode(token.literal, args, token.loc);
+                    return createDirectiveNode(
+                        token.literal,
+                        args,
+                        token.offset,
+                        this.#endAt(token.offset),
+                    );
             }
         }
     }
 
     /** @returns {DocumentNode} */
     parseDocument() {
+        const lexer = new Lexer(this.#source, {
+            recover: this.#recover,
+            filename: this.#filename,
+        });
+        const { tokens, diagnostics } = lexer.tokenize();
+        this.#tokens = tokens;
+        this.#diagnostics = [...diagnostics];
+        this.#pos = 0;
+        this.#lastToken = null;
+        this.#end = 0;
+
         const { body, innerComments } = this.#parseBlockBody(TokenTypes.EOF);
-        const document = createDocumentNode(body, { offset: 0, row: 1, col: 1 });
+        const end = this.#endPositions ? this.#peek().offset : undefined;
+        const document = createDocumentNode(body, this.#source, 0, end);
 
         if (innerComments.length > 0) {
             document.comments = innerComments;
@@ -1579,24 +1702,12 @@ export class Parser {
 }
 
 /**
- * Parses source text and throws a `BconfError` on the first error.
- *
- * @param {string} input
- * @param {{ filename?: string | undefined }} [opts]
- * @returns {DocumentNode}
- */
-export function parseStrict(input, opts) {
-    const { tokens } = new Lexer(input, opts).tokenize();
-    return new Parser(tokens, opts).parseDocument();
-}
-
-/**
  * @param {Token} left
  * @param {Token} right
  * @returns {boolean}
  */
 function isAdjacent(left, right) {
-    return left.loc.offset + left.literal.length === right.loc.offset;
+    return left.offset + left.literal.length === right.offset;
 }
 
 /**
@@ -1605,7 +1716,7 @@ function isAdjacent(left, right) {
  * @returns {boolean}
  */
 function hasWhitespaceBetween(left, right) {
-    return right.loc.offset > left.loc.offset + left.literal.length;
+    return right.offset > left.offset + left.literal.length;
 }
 
 /**

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
-import { Parser, parseStrict } from "./parser.js";
-import { Lexer, TokenTypes, type Token, type TokenType } from "../lexer/index.js";
+import { Lexer } from "../lexer/index.js";
+import { Parser } from "./parser.js";
+import type { ParserOpts } from "./types.d.ts";
 import {
     createArrayLiteralNode as array,
     createBadExpression,
@@ -30,7 +31,7 @@ import {
     createVariablePathNode as variable,
 } from "../ast/builders.js";
 import type { CommentNode, DocumentNode, Statement } from "../ast/index.d.ts";
-import type { Diagnostic, SourceLocation } from "../diagnostics/index.d.ts";
+import type { Diagnostic } from "../diagnostics/index.d.ts";
 
 function getThrown(run: () => unknown): BconfError {
     try {
@@ -56,38 +57,22 @@ type DocumentCommented = {
     comments?: CommentNode[];
 };
 
-function parse(
-    source: string,
-    opts?: Parameters<typeof parseStrict>[1],
-): ReturnType<typeof parseStrict> {
-    return parseStrict(source, opts);
+function parse(source: string, opts?: ParserOpts): DocumentNode {
+    return new Parser(source, opts).parseDocument();
 }
 
 function parseRecovering(
     input: string,
     opts?: { filename?: string | undefined },
 ): { document: DocumentNode; diagnostics: Diagnostic[] } {
-    const lexer = new Lexer(input, { ...opts, recover: true });
-    const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
-    const parser = new Parser(tokens, { ...opts, recover: true });
+    const parser = new Parser(input, { ...opts, recover: true });
     const document = parser.parseDocument();
-    const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];
+    const diagnostics = parser.diagnostics;
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
     return { document, diagnostics };
 }
 
-function loc(offset: number, row = 1, col = offset + 1): SourceLocation {
-    return { offset, row, col };
-}
-
-function locate(source: string, offset: number): SourceLocation {
-    const lines = source.slice(0, offset).split("\n");
-    const lastLine = lines[lines.length - 1] ?? "";
-
-    return { offset, row: lines.length, col: Array.from(lastLine).length + 1 };
-}
-
-function comment(value: string, at: SourceLocation, invalid = false): CommentNode {
+function comment(value: string, at: number, invalid = false): CommentNode {
     const node = commentNode(value, at);
 
     if (invalid) {
@@ -118,15 +103,11 @@ function withComments<T extends DocumentCommented>(node: T, ...comments: Comment
 }
 
 function assertDocument(source: string, ...body: Statement[]): void {
-    expect(parse(source)).toStrictEqual(createDocumentNode(body, loc(0)));
+    expect(parse(source)).toStrictEqual(createDocumentNode(body, source, 0));
 }
 
 function assertRecoveringDocument(source: string, ...body: Statement[]): void {
-    expect(parseRecovering(source).document).toStrictEqual(createDocumentNode(body, loc(0)));
-}
-
-function token(type: TokenType, literal: string, offset = 0): Token {
-    return { type, literal, loc: loc(offset) };
+    expect(parseRecovering(source).document).toStrictEqual(createDocumentNode(body, source, 0));
 }
 
 describe("Documents", () => {
@@ -143,17 +124,12 @@ describe("Documents", () => {
 
         assertDocument(
             source,
+            keyValue(keyPath([identifier("one", 0)], 0), "=", int(1, 6), 0),
             keyValue(
-                keyPath([identifier("one", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("two", 8)], 8),
                 "=",
-                int(1, locate(source, 6)),
-                locate(source, 0),
-            ),
-            keyValue(
-                keyPath([identifier("two", locate(source, 8))], locate(source, 8)),
-                "=",
-                string([text("two", locate(source, 15))], false, locate(source, 14)),
-                locate(source, 8),
+                string([text("two", 15)], false, 14),
+                8,
             ),
         );
     });
@@ -167,48 +143,25 @@ describe("Documents", () => {
 
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("first", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(1, locate(source, 8)),
-                locate(source, 0),
-            ),
-            keyValue(
-                keyPath([identifier("second", locate(source, 10))], locate(source, 10)),
-                "=",
-                int(2, locate(source, 19)),
-                locate(source, 10),
-            ),
-            keyValue(
-                keyPath([identifier("third", locate(source, 21))], locate(source, 21)),
-                "=",
-                int(3, locate(source, 29)),
-                locate(source, 21),
-            ),
+            keyValue(keyPath([identifier("first", 0)], 0), "=", int(1, 8), 0),
+            keyValue(keyPath([identifier("second", 10)], 10), "=", int(2, 19), 10),
+            keyValue(keyPath([identifier("third", 21)], 21), "=", int(3, 29), 21),
         );
     });
 
     test("parses semicolon separated statements on one line", () => {
         assertDocument(
             "a = 1; b = 2; c = 3",
-            keyValue(keyPath([identifier("a", loc(0))], loc(0)), "=", int(1, loc(4)), loc(0)),
-            keyValue(keyPath([identifier("b", loc(7))], loc(7)), "=", int(2, loc(11)), loc(7)),
-            keyValue(keyPath([identifier("c", loc(14))], loc(14)), "=", int(3, loc(18)), loc(14)),
+            keyValue(keyPath([identifier("a", 0)], 0), "=", int(1, 4), 0),
+            keyValue(keyPath([identifier("b", 7)], 7), "=", int(2, 11), 7),
+            keyValue(keyPath([identifier("c", 14)], 14), "=", int(3, 18), 14),
         );
     });
 
     test("ignores empty statements", () => {
         const source = ";;;\na = 1\n;;\n";
 
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", locate(source, 4))], locate(source, 4)),
-                "=",
-                int(1, locate(source, 8)),
-                locate(source, 4),
-            ),
-        );
+        assertDocument(source, keyValue(keyPath([identifier("a", 4)], 4), "=", int(1, 8), 4));
     });
 
     test("rejects an unexpected closing brace at the root", () => {
@@ -216,21 +169,11 @@ describe("Documents", () => {
     });
 });
 
-describe("Token streams", () => {
-    test("can parse a pre-tokenized document", () => {
-        const source = 'a = 1\nb = "two"\n';
-
-        expect(new Parser(new Lexer(source).tokenize().tokens).parseDocument()).toStrictEqual(
-            parse(source),
-        );
-    });
-
+describe("Parsing", () => {
     test("throws by default and collects diagnostics with recover", () => {
-        const { tokens } = new Lexer("value = ").tokenize();
+        expect(() => new Parser("value = ").parseDocument()).toThrow(/Expected a value/);
 
-        expect(() => new Parser(tokens).parseDocument()).toThrow(/Expected a value/);
-
-        const parser = new Parser(tokens, { recover: true, filename: "main.bconf" });
+        const parser = new Parser("value = ", { recover: true, filename: "main.bconf" });
 
         expect(parser.parseDocument().type).toBe("doc");
         expect(parser.diagnostics).toHaveLength(1);
@@ -238,130 +181,65 @@ describe("Token streams", () => {
         expect(parser.diagnostics[0]?.filename).toBe("main.bconf");
     });
 
-    test("parses a token stream that does not end with an explicit EOF token", () => {
-        expect(
-            new Parser([
-                token(TokenTypes.Identifier, "key", 0),
-                token(TokenTypes.AssignOp, "=", 4),
-                token(TokenTypes.Integer, "1", 6),
-            ]).parseDocument(),
-        ).toStrictEqual(
-            createDocumentNode(
-                [
-                    keyValue(
-                        keyPath([identifier("key", loc(0))], loc(0)),
-                        "=",
-                        int(1, loc(6)),
-                        loc(0),
-                    ),
-                ],
-                loc(0),
-            ),
+    test("exposes the tokens it parsed", () => {
+        const source = "a = [1, // one\n2] ?";
+        const parser = new Parser(source, { recover: true });
+
+        expect(parser.tokens).toStrictEqual([]);
+
+        parser.parseDocument();
+
+        expect(parser.tokens).toStrictEqual(new Lexer(source, { recover: true }).tokenize().tokens);
+    });
+
+    test("combines lexer and parser diagnostics with recover", () => {
+        const parser = new Parser("value = $\nother = ", { recover: true });
+
+        expect(parser.parseDocument().type).toBe("doc");
+        expect(parser.diagnostics.map((diagnostic) => diagnostic.code)).toStrictEqual([
+            "syntax.missing-name",
+            "syntax.expected-value",
+        ]);
+    });
+
+    test("reports a missing index integer at the end of the source", () => {
+        expect(() => new Parser("foo[").parseDocument()).toThrow(/Expected an integer array index/);
+    });
+
+    test("reports a missing index closing bracket at the end of the source", () => {
+        expect(() => new Parser("foo[1").parseDocument()).toThrow(
+            /Expected `]` to close the array index/,
         );
     });
 
-    test("does not loop when a directive reaches the end of a token stream without EOF", () => {
-        expect(
-            new Parser([
-                token(TokenTypes.Directive, "@directive", 0),
-                token(TokenTypes.Identifier, "arg", 11),
-            ]).parseDocument(),
-        ).toStrictEqual(
-            createDocumentNode(
-                [directive("@directive", [identifier("arg", loc(11))], loc(0))],
-                loc(0),
-            ),
+    test("reports a missing modifier closing parenthesis at the end of the source", () => {
+        expect(() => new Parser("key = trim(1").parseDocument()).toThrow(
+            /Unclosed modifier arguments/,
         );
     });
 
-    test("reports a missing index integer at the end of a token stream", () => {
-        const parser = new Parser([
-            token(TokenTypes.Identifier, "foo", 0),
-            token(TokenTypes.LeftSquareBracket, "[", 3),
-        ]);
-
-        expect(() => parser.parseDocument()).toThrow(/Expected an integer array index/);
-    });
-
-    test("reports a missing index closing bracket at the end of a token stream", () => {
-        const parser = new Parser([
-            token(TokenTypes.Identifier, "foo", 0),
-            token(TokenTypes.LeftSquareBracket, "[", 3),
-            token(TokenTypes.Integer, "1", 4),
-        ]);
-
-        expect(() => parser.parseDocument()).toThrow(/Expected `]` to close the array index/);
-    });
-
-    test("reports a missing modifier closing parenthesis at the end of a token stream", () => {
-        const parser = new Parser([
-            token(TokenTypes.Identifier, "key", 0),
-            token(TokenTypes.AssignOp, "=", 4),
-            token(TokenTypes.Identifier, "trim", 6),
-            token(TokenTypes.LeftParen, "(", 10),
-            token(TokenTypes.Integer, "1", 11),
-        ]);
-
-        expect(() => parser.parseDocument()).toThrow(/Unclosed modifier arguments/);
-    });
-
-    test("reports a missing spread source at the end of a token stream", () => {
-        const parser = new Parser([token(TokenTypes.Spread, "...", 0)]);
-
-        expect(() => parser.parseDocument()).toThrow(/Unexpected whitespace after `\.\.\.`/);
+    test("reports a missing spread source at the end of the source", () => {
+        expect(() => new Parser("...").parseDocument()).toThrow(/Expected a value/);
     });
 
     test("reports a missing array spread source", () => {
-        const parser = new Parser([
-            token(TokenTypes.Identifier, "key", 0),
-            token(TokenTypes.AssignOp, "=", 4),
-            token(TokenTypes.LeftSquareBracket, "[", 6),
-            token(TokenTypes.Spread, "...", 7),
-            token(TokenTypes.RightSquareBracket, "]", 10),
-        ]);
-
-        expect(() => parser.parseDocument()).toThrow(/Expected a value/);
+        expect(() => new Parser("key = [...]").parseDocument()).toThrow(/Expected a value/);
     });
 
-    test("reports an unterminated string at the end of a token stream", () => {
-        const parser = new Parser([
-            token(TokenTypes.Identifier, "key", 0),
-            token(TokenTypes.AssignOp, "=", 4),
-            token(TokenTypes.DoubleQuote, '"', 6),
-        ]);
-
-        expect(() => parser.parseDocument()).toThrow(/Unclosed string/);
+    test("reports an unterminated string at the end of the source", () => {
+        expect(() => new Parser('key = "').parseDocument()).toThrow(/Unclosed string/);
     });
 
-    test("reports an unterminated array at the end of a token stream", () => {
-        const parser = new Parser([
-            token(TokenTypes.Identifier, "key", 0),
-            token(TokenTypes.AssignOp, "=", 4),
-            token(TokenTypes.LeftSquareBracket, "[", 6),
-        ]);
-
-        expect(() => parser.parseDocument()).toThrow(/Unclosed array/);
+    test("reports an unterminated array at the end of the source", () => {
+        expect(() => new Parser("key = [").parseDocument()).toThrow(/Unclosed array/);
     });
 
-    test("reports an unterminated resolver at the end of a token stream", () => {
-        const parser = new Parser([
-            token(TokenTypes.Identifier, "key", 0),
-            token(TokenTypes.AssignOp, "=", 4),
-            token(TokenTypes.LeftParen, "(", 6),
-            token(TokenTypes.Integer, "1", 7),
-        ]);
-
-        expect(() => parser.parseDocument()).toThrow(/Unclosed resolver/);
+    test("reports an unterminated resolver at the end of the source", () => {
+        expect(() => new Parser("key = (1").parseDocument()).toThrow(/Unclosed resolver/);
     });
 
-    test("reports an unterminated block at the end of a token stream", () => {
-        const parser = new Parser([
-            token(TokenTypes.Identifier, "key", 0),
-            token(TokenTypes.AssignOp, "=", 4),
-            token(TokenTypes.LeftCurlyBrace, "{", 6),
-        ]);
-
-        expect(() => parser.parseDocument()).toThrow(/Unclosed block/);
+    test("reports an unterminated block at the end of the source", () => {
+        expect(() => new Parser("key = {").parseDocument()).toThrow(/Unclosed block/);
     });
 });
 
@@ -370,10 +248,10 @@ describe("Key-value pairs", () => {
         assertDocument(
             'key = "value"',
             keyValue(
-                keyPath([identifier("key", loc(0))], loc(0)),
+                keyPath([identifier("key", 0)], 0),
                 "=",
-                string([text("value", loc(7))], false, loc(6)),
-                loc(0),
+                string([text("value", 7)], false, 6),
+                0,
             ),
         );
     });
@@ -382,10 +260,10 @@ describe("Key-value pairs", () => {
         assertDocument(
             'key ?= "value"',
             keyValue(
-                keyPath([identifier("key", loc(0))], loc(0)),
+                keyPath([identifier("key", 0)], 0),
                 "?=",
-                string([text("value", loc(8))], false, loc(7)),
-                loc(0),
+                string([text("value", 8)], false, 7),
+                0,
             ),
         );
     });
@@ -394,10 +272,10 @@ describe("Key-value pairs", () => {
         assertDocument(
             'key << "value"',
             keyValue(
-                keyPath([identifier("key", loc(0))], loc(0)),
+                keyPath([identifier("key", 0)], 0),
                 "<<",
-                string([text("value", loc(8))], false, loc(7)),
-                loc(0),
+                string([text("value", 8)], false, 7),
+                0,
             ),
         );
     });
@@ -406,20 +284,10 @@ describe("Key-value pairs", () => {
         assertDocument(
             "config { port = 8080 }",
             keyValue(
-                keyPath([identifier("config", loc(0))], loc(0)),
+                keyPath([identifier("config", 0)], 0),
                 "=",
-                block(
-                    [
-                        keyValue(
-                            keyPath([identifier("port", loc(9))], loc(9)),
-                            "=",
-                            int(8080, loc(16)),
-                            loc(9),
-                        ),
-                    ],
-                    loc(7),
-                ),
-                loc(0),
+                block([keyValue(keyPath([identifier("port", 9)], 9), "=", int(8080, 16), 9)], 7),
+                0,
             ),
         );
     });
@@ -427,12 +295,7 @@ describe("Key-value pairs", () => {
     test("parses boolean shorthand as an assignment to true", () => {
         assertDocument(
             "enabled",
-            keyValue(
-                keyPath([identifier("enabled", loc(0))], loc(0)),
-                "=",
-                bool(true, loc(0)),
-                loc(0),
-            ),
+            keyValue(keyPath([identifier("enabled", 0)], 0), "=", bool(true, 0), 0),
         );
     });
 
@@ -440,30 +303,30 @@ describe("Key-value pairs", () => {
         assertDocument(
             "server { http { enabled } }",
             keyValue(
-                keyPath([identifier("server", loc(0))], loc(0)),
+                keyPath([identifier("server", 0)], 0),
                 "=",
                 block(
                     [
                         keyValue(
-                            keyPath([identifier("http", loc(9))], loc(9)),
+                            keyPath([identifier("http", 9)], 9),
                             "=",
                             block(
                                 [
                                     keyValue(
-                                        keyPath([identifier("enabled", loc(16))], loc(16)),
+                                        keyPath([identifier("enabled", 16)], 16),
                                         "=",
-                                        bool(true, loc(16)),
-                                        loc(16),
+                                        bool(true, 16),
+                                        16,
                                     ),
                                 ],
-                                loc(14),
+                                14,
                             ),
-                            loc(9),
+                            9,
                         ),
                     ],
-                    loc(7),
+                    7,
                 ),
-                loc(0),
+                0,
             ),
         );
     });
@@ -471,15 +334,7 @@ describe("Key-value pairs", () => {
     test("parses a trailing semicolon after a key-value statement", () => {
         const source = "value = 1;";
 
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(1, locate(source, 8)),
-                locate(source, 0),
-            ),
-        );
+        assertDocument(source, keyValue(keyPath([identifier("value", 0)], 0), "=", int(1, 8), 0));
     });
 
     test("throws when a statement has no terminator", () => {
@@ -497,36 +352,16 @@ describe("Keys", () => {
 
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("true", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(1, locate(source, 7)),
-                locate(source, 0),
-            ),
-            keyValue(
-                keyPath([identifier("false", locate(source, 9))], locate(source, 9)),
-                "=",
-                int(2, locate(source, 17)),
-                locate(source, 9),
-            ),
-            keyValue(
-                keyPath([identifier("null", locate(source, 19))], locate(source, 19)),
-                "=",
-                int(3, locate(source, 26)),
-                locate(source, 19),
-            ),
+            keyValue(keyPath([identifier("true", 0)], 0), "=", int(1, 7), 0),
+            keyValue(keyPath([identifier("false", 9)], 9), "=", int(2, 17), 9),
+            keyValue(keyPath([identifier("null", 19)], 19), "=", int(3, 26), 19),
         );
     });
 
     test("allows numeric identifiers as bare keys", () => {
         assertDocument(
             "1234 = true",
-            keyValue(
-                keyPath([identifier("1234", loc(0))], loc(0)),
-                "=",
-                bool(true, loc(7)),
-                loc(0),
-            ),
+            keyValue(keyPath([identifier("1234", 0)], 0), "=", bool(true, 7), 0),
         );
     });
 
@@ -534,10 +369,10 @@ describe("Keys", () => {
         assertDocument(
             '"another key" = true',
             keyValue(
-                keyPath([string([text("another key", loc(1))], false, loc(0))], loc(0)),
+                keyPath([string([text("another key", 1)], false, 0)], 0),
                 "=",
-                bool(true, loc(16)),
-                loc(0),
+                bool(true, 16),
+                0,
             ),
         );
     });
@@ -549,26 +384,12 @@ describe("Keys", () => {
             source,
             keyValue(
                 keyPath(
-                    [
-                        string(
-                            [
-                                embedded(
-                                    variable(
-                                        [varKey("$key", false, locate(source, 3))],
-                                        locate(source, 3),
-                                    ),
-                                    locate(source, 1),
-                                ),
-                            ],
-                            false,
-                            locate(source, 0),
-                        ),
-                    ],
-                    locate(source, 0),
+                    [string([embedded(variable([varKey("$key", false, 3)], 3), 1)], false, 0)],
+                    0,
                 ),
                 "=",
-                int(1, locate(source, 12)),
-                locate(source, 0),
+                int(1, 12),
+                0,
             ),
         );
     });
@@ -581,21 +402,18 @@ describe("Keys", () => {
                     [
                         string(
                             [
-                                embedded(
-                                    variable([varKey("$prefix", false, loc(3))], loc(3)),
-                                    loc(1),
-                                ),
-                                text("_name", loc(11)),
+                                embedded(variable([varKey("$prefix", false, 3)], 3), 1),
+                                text("_name", 11),
                             ],
                             false,
-                            loc(0),
+                            0,
                         ),
                     ],
-                    loc(0),
+                    0,
                 ),
                 "=",
-                bool(true, loc(20)),
-                loc(0),
+                bool(true, 20),
+                0,
             ),
         );
     });
@@ -606,16 +424,16 @@ describe("Keys", () => {
             keyValue(
                 keyPath(
                     [
-                        identifier("a", loc(0)),
-                        identifier("b", loc(2)),
-                        string([text("c", loc(5))], false, loc(4)),
-                        identifier("d", loc(8)),
+                        identifier("a", 0),
+                        identifier("b", 2),
+                        string([text("c", 5)], false, 4),
+                        identifier("d", 8),
                     ],
-                    loc(0),
+                    0,
                 ),
                 "=",
-                bool(true, loc(12)),
-                loc(0),
+                bool(true, 12),
+                0,
             ),
         );
     });
@@ -624,10 +442,10 @@ describe("Keys", () => {
         assertDocument(
             "foo[0][1] = true",
             keyValue(
-                keyPath([identifier("foo", loc(0)), index(0, loc(3)), index(1, loc(6))], loc(0)),
+                keyPath([identifier("foo", 0), index(0, 3), index(1, 6)], 0),
                 "=",
-                bool(true, loc(12)),
-                loc(0),
+                bool(true, 12),
+                0,
             ),
         );
     });
@@ -638,17 +456,10 @@ describe("Keys", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath(
-                    [
-                        identifier("value", locate(source, 0)),
-                        identifier("true", locate(source, 6)),
-                        identifier("123", locate(source, 11)),
-                    ],
-                    locate(source, 0),
-                ),
+                keyPath([identifier("value", 0), identifier("true", 6), identifier("123", 11)], 0),
                 "=",
-                int(1, locate(source, 17)),
-                locate(source, 0),
+                int(1, 17),
+                0,
             ),
         );
     });
@@ -659,17 +470,17 @@ describe("Keys", () => {
             keyValue(
                 keyPath(
                     [
-                        identifier("a", loc(0)),
-                        index(0, loc(1)),
-                        identifier("b", loc(5)),
-                        index(1, loc(6)),
-                        identifier("c", loc(10)),
+                        identifier("a", 0),
+                        index(0, 1),
+                        identifier("b", 5),
+                        index(1, 6),
+                        identifier("c", 10),
                     ],
-                    loc(0),
+                    0,
                 ),
                 "=",
-                bool(true, loc(14)),
-                loc(0),
+                bool(true, 14),
+                0,
             ),
         );
     });
@@ -678,10 +489,10 @@ describe("Keys", () => {
         assertDocument(
             "foo[-2][+3] = true",
             keyValue(
-                keyPath([identifier("foo", loc(0)), index(-2, loc(3)), index(3, loc(7))], loc(0)),
+                keyPath([identifier("foo", 0), index(-2, 3), index(3, 7)], 0),
                 "=",
-                bool(true, loc(14)),
-                loc(0),
+                bool(true, 14),
+                0,
             ),
         );
     });
@@ -690,13 +501,10 @@ describe("Keys", () => {
         assertDocument(
             "foo[+1_000][-0] = true",
             keyValue(
-                keyPath(
-                    [identifier("foo", loc(0)), index(1000, loc(3)), index(-0, loc(11))],
-                    loc(0),
-                ),
+                keyPath([identifier("foo", 0), index(1000, 3), index(-0, 11)], 0),
                 "=",
-                bool(true, loc(18)),
-                loc(0),
+                bool(true, 18),
+                0,
             ),
         );
     });
@@ -708,18 +516,12 @@ describe("Keys", () => {
             source,
             keyValue(
                 keyPath(
-                    [
-                        identifier("value", locate(source, 0)),
-                        withTrailing(
-                            index(0, locate(source, 5)),
-                            comment("// index", locate(source, 10)),
-                        ),
-                    ],
-                    locate(source, 0),
+                    [identifier("value", 0), withTrailing(index(0, 5), comment("// index", 10))],
+                    0,
                 ),
                 "=",
-                int(1, locate(source, 23)),
-                locate(source, 0),
+                int(1, 23),
+                0,
             ),
         );
     });
@@ -731,18 +533,12 @@ describe("Keys", () => {
             source,
             keyValue(
                 keyPath(
-                    [
-                        identifier("value", locate(source, 0)),
-                        withLeading(
-                            index(0, locate(source, 5)),
-                            comment("// index", locate(source, 6)),
-                        ),
-                    ],
-                    locate(source, 0),
+                    [identifier("value", 0), withLeading(index(0, 5), comment("// index", 6))],
+                    0,
                 ),
                 "=",
-                int(1, locate(source, 21)),
-                locate(source, 0),
+                int(1, 21),
+                0,
             ),
         );
     });
@@ -820,24 +616,14 @@ describe("Variables", () => {
     test("parses mutable variable keys", () => {
         assertDocument(
             "$foo = true",
-            keyValue(
-                keyPath([varKey("$foo", false, loc(0))], loc(0)),
-                "=",
-                bool(true, loc(7)),
-                loc(0),
-            ),
+            keyValue(keyPath([varKey("$foo", false, 0)], 0), "=", bool(true, 7), 0),
         );
     });
 
     test("parses constant variable keys", () => {
         assertDocument(
             "$$CONFIG = true",
-            keyValue(
-                keyPath([varKey("$$CONFIG", true, loc(0))], loc(0)),
-                "=",
-                bool(true, loc(11)),
-                loc(0),
-            ),
+            keyValue(keyPath([varKey("$$CONFIG", true, 0)], 0), "=", bool(true, 11), 0),
         );
     });
 
@@ -845,10 +631,10 @@ describe("Variables", () => {
         assertDocument(
             "$config.port = 8080",
             keyValue(
-                keyPath([varKey("$config", false, loc(0)), identifier("port", loc(8))], loc(0)),
+                keyPath([varKey("$config", false, 0), identifier("port", 8)], 0),
                 "=",
-                int(8080, loc(15)),
-                loc(0),
+                int(8080, 15),
+                0,
             ),
         );
     });
@@ -858,10 +644,10 @@ describe("Variables", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                variable([varKey("$foo", false, locate(source, 8))], locate(source, 8)),
-                locate(source, 0),
+                variable([varKey("$foo", false, 8)], 8),
+                0,
             ),
         );
     });
@@ -871,10 +657,10 @@ describe("Variables", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                variable([varKey("$$CONFIG", true, locate(source, 8))], locate(source, 8)),
-                locate(source, 0),
+                variable([varKey("$$CONFIG", true, 8)], 8),
+                0,
             ),
         );
     });
@@ -884,16 +670,10 @@ describe("Variables", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                variable(
-                    [
-                        varKey("$config", false, locate(source, 8)),
-                        identifier("port", locate(source, 16)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                variable([varKey("$config", false, 8), identifier("port", 16)], 8),
+                0,
             ),
         );
     });
@@ -903,17 +683,10 @@ describe("Variables", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                variable(
-                    [
-                        varKey("$config", false, locate(source, 8)),
-                        identifier("hosts", locate(source, 16)),
-                        index(0, locate(source, 21)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                variable([varKey("$config", false, 8), identifier("hosts", 16), index(0, 21)], 8),
+                0,
             ),
         );
     });
@@ -923,18 +696,18 @@ describe("Variables", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 variable(
                     [
-                        varKey("$config", false, locate(source, 8)),
-                        identifier("hosts", locate(source, 16)),
-                        index(0, locate(source, 21)),
-                        identifier("name", locate(source, 25)),
+                        varKey("$config", false, 8),
+                        identifier("hosts", 16),
+                        index(0, 21),
+                        identifier("name", 25),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -944,16 +717,10 @@ describe("Variables", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                variable(
-                    [
-                        varKey("$config", false, locate(source, 8)),
-                        string([text("a key", locate(source, 17))], false, locate(source, 16)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                variable([varKey("$config", false, 8), string([text("a key", 17)], false, 16)], 8),
+                0,
             ),
         );
     });
@@ -986,53 +753,24 @@ describe("Variables", () => {
 describe("Integers", () => {
     test("parses integers", () => {
         const source = "value = 42";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(42, locate(source, 8)),
-                locate(source, 0),
-            ),
-        );
+        assertDocument(source, keyValue(keyPath([identifier("value", 0)], 0), "=", int(42, 8), 0));
     });
 
     test("parses negative integers", () => {
         const source = "value = -42";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(-42, locate(source, 8)),
-                locate(source, 0),
-            ),
-        );
+        assertDocument(source, keyValue(keyPath([identifier("value", 0)], 0), "=", int(-42, 8), 0));
     });
 
     test("parses explicitly positive integers", () => {
         const source = "value = +42";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(42, locate(source, 8)),
-                locate(source, 0),
-            ),
-        );
+        assertDocument(source, keyValue(keyPath([identifier("value", 0)], 0), "=", int(42, 8), 0));
     });
 
     test("parses integers with underscores", () => {
         const source = "value = 1_000_000";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(1_000_000, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", int(1_000_000, 8), 0),
         );
     });
 
@@ -1040,12 +778,7 @@ describe("Integers", () => {
         const source = "value = +1_000";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(1000, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", int(1000, 8), 0),
         );
     });
 
@@ -1053,12 +786,7 @@ describe("Integers", () => {
         const source = "value = -1_000";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(-1000, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", int(-1000, 8), 0),
         );
     });
 
@@ -1080,12 +808,7 @@ describe("Floats", () => {
         const source = "value = 123.4";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(123.4, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(123.4, 8), 0),
         );
     });
 
@@ -1093,12 +816,7 @@ describe("Floats", () => {
         const source = "value = -1.5";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(-1.5, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(-1.5, 8), 0),
         );
     });
 
@@ -1106,12 +824,7 @@ describe("Floats", () => {
         const source = "value = 1.2E10";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(1.2e10, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(1.2e10, 8), 0),
         );
     });
 
@@ -1119,12 +832,7 @@ describe("Floats", () => {
         const source = "value = -2e-2";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(-2e-2, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(-2e-2, 8), 0),
         );
     });
 
@@ -1132,12 +840,7 @@ describe("Floats", () => {
         const source = "value = 2e+2";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(2e2, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(2e2, 8), 0),
         );
     });
 
@@ -1145,12 +848,7 @@ describe("Floats", () => {
         const source = "value = 5_349.123_456";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(5349.123456, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(5349.123456, 8), 0),
         );
     });
 
@@ -1158,12 +856,7 @@ describe("Floats", () => {
         const source = "value = +5_349.123_456";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(5349.123456, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(5349.123456, 8), 0),
         );
     });
 
@@ -1171,12 +864,7 @@ describe("Floats", () => {
         const source = "value = -5_349.123_456";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(-5349.123456, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(-5349.123456, 8), 0),
         );
     });
 
@@ -1191,12 +879,7 @@ describe("Floats", () => {
         for (const { source, expected } of sources) {
             assertDocument(
                 source,
-                keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                    "=",
-                    float(expected, locate(source, 8)),
-                    locate(source, 0),
-                ),
+                keyValue(keyPath([identifier("value", 0)], 0), "=", float(expected, 8), 0),
             );
         }
     });
@@ -1208,15 +891,7 @@ describe("Floats", () => {
 
     test("accepts numeric literals that underflow", () => {
         const source = "value = 1e-400";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                float(0, locate(source, 8)),
-                locate(source, 0),
-            ),
-        );
+        assertDocument(source, keyValue(keyPath([identifier("value", 0)], 0), "=", float(0, 8), 0));
     });
 
     test("does not combine a decimal point separated by whitespace", () => {
@@ -1243,12 +918,7 @@ describe("Booleans", () => {
         const source = "value = true";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                bool(true, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", bool(true, 8), 0),
         );
     });
 
@@ -1256,12 +926,7 @@ describe("Booleans", () => {
         const source = "value = false";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                bool(false, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", bool(false, 8), 0),
         );
     });
 });
@@ -1271,12 +936,7 @@ describe("Null", () => {
         const source = "value = null";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                nullLiteral(locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", nullLiteral(8), 0),
         );
     });
 });
@@ -1287,10 +947,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([text("hello world", locate(source, 9))], false, locate(source, 8)),
-                locate(source, 0),
+                string([text("hello world", 9)], false, 8),
+                0,
             ),
         );
     });
@@ -1299,12 +959,7 @@ describe("Strings", () => {
         const source = 'value = ""';
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                string([], false, locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", string([], false, 8), 0),
         );
     });
 
@@ -1313,10 +968,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([text("line one\n\tline two", locate(source, 11))], true, locate(source, 8)),
-                locate(source, 0),
+                string([text("line one\n\tline two", 11)], true, 8),
+                0,
             ),
         );
     });
@@ -1326,10 +981,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([text("line one\nline two", locate(source, 11))], true, locate(source, 8)),
-                locate(source, 0),
+                string([text("line one\nline two", 11)], true, 8),
+                0,
             ),
         );
     });
@@ -1339,23 +994,23 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 string(
                     [
-                        escape("\b", locate(source, 9)),
-                        escape("\f", locate(source, 11)),
-                        escape("\n", locate(source, 13)),
-                        escape("\r", locate(source, 15)),
-                        escape("\t", locate(source, 17)),
-                        escape('"', locate(source, 19)),
-                        escape("$", locate(source, 21)),
-                        escape("\\", locate(source, 23)),
+                        escape("\b", 9),
+                        escape("\f", 11),
+                        escape("\n", 13),
+                        escape("\r", 15),
+                        escape("\t", 17),
+                        escape('"', 19),
+                        escape("$", 21),
+                        escape("\\", 23),
                     ],
                     false,
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -1365,10 +1020,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([escape("A", locate(source, 9))], false, locate(source, 8)),
-                locate(source, 0),
+                string([escape("A", 9)], false, 8),
+                0,
             ),
         );
     });
@@ -1378,10 +1033,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([escape("é", locate(source, 9))], false, locate(source, 8)),
-                locate(source, 0),
+                string([escape("é", 9)], false, 8),
+                0,
             ),
         );
     });
@@ -1391,10 +1046,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([escape("🌍", locate(source, 9))], false, locate(source, 8)),
-                locate(source, 0),
+                string([escape("🌍", 9)], false, 8),
+                0,
             ),
         );
     });
@@ -1404,18 +1059,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string(
-                    [
-                        text("hello", locate(source, 9)),
-                        escape("\n", locate(source, 14)),
-                        text("world", locate(source, 16)),
-                    ],
-                    false,
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                string([text("hello", 9), escape("\n", 14), text("world", 16)], false, 8),
+                0,
             ),
         );
     });
@@ -1425,10 +1072,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([text("日本語 你好 🌍", locate(source, 9))], false, locate(source, 8)),
-                locate(source, 0),
+                string([text("日本語 你好 🌍", 9)], false, 8),
+                0,
             ),
         );
     });
@@ -1438,10 +1085,10 @@ describe("Strings", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([text("The total is $10.99", locate(source, 9))], false, locate(source, 8)),
-                locate(source, 0),
+                string([text("The total is $10.99", 9)], false, 8),
+                0,
             ),
         );
     });
@@ -1482,24 +1129,18 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
                     string(
                         [
-                            text("Hello, ", locate(source, 9)),
-                            embedded(
-                                variable(
-                                    [varKey("$name", false, locate(source, 18))],
-                                    locate(source, 18),
-                                ),
-                                locate(source, 16),
-                            ),
-                            text("!", locate(source, 24)),
+                            text("Hello, ", 9),
+                            embedded(variable([varKey("$name", false, 18)], 18), 16),
+                            text("!", 24),
                         ],
                         false,
-                        locate(source, 8),
+                        8,
                     ),
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -1508,29 +1149,19 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
                     string(
                         [
                             embedded(
-                                modifier(
-                                    "trim",
-                                    [
-                                        string(
-                                            [text(" value ", locate(source, 17))],
-                                            false,
-                                            locate(source, 16),
-                                        ),
-                                    ],
-                                    locate(source, 11),
-                                ),
-                                locate(source, 9),
+                                modifier("trim", [string([text(" value ", 17)], false, 16)], 11),
+                                9,
                             ),
                         ],
                         false,
-                        locate(source, 8),
+                        8,
                     ),
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -1539,23 +1170,14 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
                     string(
-                        [
-                            embedded(
-                                directive(
-                                    "@exec",
-                                    [identifier("pwd", locate(source, 17))],
-                                    locate(source, 11),
-                                ),
-                                locate(source, 9),
-                            ),
-                        ],
+                        [embedded(directive("@exec", [identifier("pwd", 17)], 11), 9)],
                         false,
-                        locate(source, 8),
+                        8,
                     ),
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -1564,7 +1186,7 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
                     string(
                         [
@@ -1572,32 +1194,21 @@ describe("Strings", () => {
                                 resolver(
                                     [
                                         branch(
-                                            string(
-                                                [text("yes", locate(source, 21))],
-                                                false,
-                                                locate(source, 20),
-                                            ),
-                                            locate(source, 12),
-                                            bool(true, locate(source, 12)),
+                                            string([text("yes", 21)], false, 20),
+                                            bool(true, 12),
+                                            12,
                                         ),
-                                        branch(
-                                            string(
-                                                [text("no", locate(source, 29))],
-                                                false,
-                                                locate(source, 28),
-                                            ),
-                                            locate(source, 28),
-                                        ),
+                                        branch(string([text("no", 29)], false, 28), undefined, 28),
                                     ],
-                                    locate(source, 11),
+                                    11,
                                 ),
-                                locate(source, 9),
+                                9,
                             ),
                         ],
                         false,
-                        locate(source, 8),
+                        8,
                     ),
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -1606,33 +1217,29 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
                     string(
                         [
                             embedded(
                                 string(
                                     [
-                                        text("nested ", locate(source, 12)),
+                                        text("nested ", 12),
                                         embedded(
-                                            string(
-                                                [text("deeply nested", locate(source, 22))],
-                                                false,
-                                                locate(source, 21),
-                                            ),
-                                            locate(source, 19),
+                                            string([text("deeply nested", 22)], false, 21),
+                                            19,
                                         ),
                                     ],
                                     false,
-                                    locate(source, 11),
+                                    11,
                                 ),
-                                locate(source, 9),
+                                9,
                             ),
                         ],
                         false,
-                        locate(source, 8),
+                        8,
                     ),
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -1641,38 +1248,20 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
                     string(
                         [
-                            embedded(
-                                variable(
-                                    [varKey("$a", false, locate(source, 11))],
-                                    locate(source, 11),
-                                ),
-                                locate(source, 9),
-                            ),
-                            text("-", locate(source, 14)),
-                            embedded(
-                                variable(
-                                    [varKey("$b", false, locate(source, 17))],
-                                    locate(source, 17),
-                                ),
-                                locate(source, 15),
-                            ),
-                            text("-", locate(source, 20)),
-                            embedded(
-                                variable(
-                                    [varKey("$c", false, locate(source, 23))],
-                                    locate(source, 23),
-                                ),
-                                locate(source, 21),
-                            ),
+                            embedded(variable([varKey("$a", false, 11)], 11), 9),
+                            text("-", 14),
+                            embedded(variable([varKey("$b", false, 17)], 17), 15),
+                            text("-", 20),
+                            embedded(variable([varKey("$c", false, 23)], 23), 21),
                         ],
                         false,
-                        locate(source, 8),
+                        8,
                     ),
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -1681,24 +1270,14 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
                     string(
-                        [
-                            text("multi", locate(source, 11)),
-                            embedded(
-                                string(
-                                    [text("-line", locate(source, 19))],
-                                    false,
-                                    locate(source, 18),
-                                ),
-                                locate(source, 16),
-                            ),
-                        ],
+                        [text("multi", 11), embedded(string([text("-line", 19)], false, 18), 16)],
                         true,
-                        locate(source, 8),
+                        8,
                     ),
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -1707,22 +1286,10 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
-                    string(
-                        [
-                            embedded(
-                                variable(
-                                    [varKey("$name", false, locate(source, 13))],
-                                    locate(source, 13),
-                                ),
-                                locate(source, 9),
-                            ),
-                        ],
-                        false,
-                        locate(source, 8),
-                    ),
-                    locate(source, 0),
+                    string([embedded(variable([varKey("$name", false, 13)], 13), 9)], false, 8),
+                    0,
                 ),
             );
         });
@@ -1732,22 +1299,10 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
-                    string(
-                        [
-                            embedded(
-                                variable(
-                                    [varKey("$name", false, locate(source, 13))],
-                                    locate(source, 13),
-                                ),
-                                locate(source, 9),
-                            ),
-                        ],
-                        false,
-                        locate(source, 8),
-                    ),
-                    locate(source, 0),
+                    string([embedded(variable([varKey("$name", false, 13)], 13), 9)], false, 8),
+                    0,
                 ),
             );
         });
@@ -1757,25 +1312,22 @@ describe("Strings", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
                     string(
                         [
                             embedded(
                                 withLeading(
-                                    variable(
-                                        [varKey("$name", false, locate(source, 18))],
-                                        locate(source, 18),
-                                    ),
-                                    comment("// c", locate(source, 12)),
+                                    variable([varKey("$name", false, 18)], 18),
+                                    comment("// c", 12),
                                 ),
-                                locate(source, 9),
+                                9,
                             ),
                         ],
                         false,
-                        locate(source, 8),
+                        8,
                     ),
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -1805,12 +1357,7 @@ describe("Blocks", () => {
         const source = "value = {}";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                block([], locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", block([], 8), 0),
         );
     });
 
@@ -1819,30 +1366,21 @@ describe("Blocks", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
                         keyValue(
-                            keyPath([identifier("host", locate(source, 11))], locate(source, 11)),
+                            keyPath([identifier("host", 11)], 11),
                             "=",
-                            string(
-                                [text("localhost", locate(source, 19))],
-                                false,
-                                locate(source, 18),
-                            ),
-                            locate(source, 11),
+                            string([text("localhost", 19)], false, 18),
+                            11,
                         ),
-                        keyValue(
-                            keyPath([identifier("port", locate(source, 31))], locate(source, 31)),
-                            "=",
-                            int(8080, locate(source, 38)),
-                            locate(source, 31),
-                        ),
+                        keyValue(keyPath([identifier("port", 31)], 31), "=", int(8080, 38), 31),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -1852,30 +1390,21 @@ describe("Blocks", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
                         keyValue(
-                            keyPath([identifier("host", locate(source, 10))], locate(source, 10)),
+                            keyPath([identifier("host", 10)], 10),
                             "=",
-                            string(
-                                [text("localhost", locate(source, 18))],
-                                false,
-                                locate(source, 17),
-                            ),
-                            locate(source, 10),
+                            string([text("localhost", 18)], false, 17),
+                            10,
                         ),
-                        keyValue(
-                            keyPath([identifier("port", locate(source, 30))], locate(source, 30)),
-                            "=",
-                            int(8080, locate(source, 37)),
-                            locate(source, 30),
-                        ),
+                        keyValue(keyPath([identifier("port", 30)], 30), "=", int(8080, 37), 30),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -1885,33 +1414,30 @@ describe("Blocks", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
                         keyValue(
-                            keyPath([identifier("outer", locate(source, 11))], locate(source, 11)),
+                            keyPath([identifier("outer", 11)], 11),
                             "=",
                             block(
                                 [
                                     keyValue(
-                                        keyPath(
-                                            [identifier("inner", locate(source, 21))],
-                                            locate(source, 21),
-                                        ),
+                                        keyPath([identifier("inner", 21)], 21),
                                         "=",
-                                        bool(true, locate(source, 29)),
-                                        locate(source, 21),
+                                        bool(true, 29),
+                                        21,
                                     ),
                                 ],
-                                locate(source, 17),
+                                17,
                             ),
-                            locate(source, 11),
+                            11,
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -1921,48 +1447,29 @@ describe("Blocks", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 array(
                     [
                         block(
                             [
                                 keyValue(
-                                    keyPath(
-                                        [
-                                            string(
-                                                [text("a", locate(source, 11))],
-                                                false,
-                                                locate(source, 10),
-                                            ),
-                                        ],
-                                        locate(source, 10),
-                                    ),
+                                    keyPath([string([text("a", 11)], false, 10)], 10),
                                     "=",
-                                    int(1, locate(source, 16)),
-                                    locate(source, 10),
+                                    int(1, 16),
+                                    10,
                                 ),
                             ],
-                            locate(source, 9),
+                            9,
                         ),
                         block(
-                            [
-                                keyValue(
-                                    keyPath(
-                                        [identifier("b", locate(source, 22))],
-                                        locate(source, 22),
-                                    ),
-                                    "=",
-                                    int(2, locate(source, 26)),
-                                    locate(source, 22),
-                                ),
-                            ],
-                            locate(source, 20),
+                            [keyValue(keyPath([identifier("b", 22)], 22), "=", int(2, 26), 22)],
+                            20,
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -1972,32 +1479,22 @@ describe("Blocks", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
                         withLeading(
-                            keyValue(
-                                keyPath([identifier("a", locate(source, 25))], locate(source, 25)),
-                                "=",
-                                int(1, locate(source, 29)),
-                                locate(source, 25),
-                            ),
-                            comment("// a comment", locate(source, 11)),
+                            keyValue(keyPath([identifier("a", 25)], 25), "=", int(1, 29), 25),
+                            comment("// a comment", 11),
                         ),
                         withTrailing(
-                            keyValue(
-                                keyPath([identifier("b", locate(source, 32))], locate(source, 32)),
-                                "=",
-                                int(2, locate(source, 36)),
-                                locate(source, 32),
-                            ),
-                            comment("// inline comment", locate(source, 38)),
+                            keyValue(keyPath([identifier("b", 32)], 32), "=", int(2, 36), 32),
+                            comment("// inline comment", 38),
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2008,20 +1505,10 @@ describe("Blocks", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                block(
-                    [
-                        keyValue(
-                            keyPath([identifier("a", locate(source, 10))], locate(source, 10)),
-                            "=",
-                            int(1, locate(source, 14)),
-                            locate(source, 10),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                block([keyValue(keyPath([identifier("a", 10)], 10), "=", int(1, 14), 10)], 8),
+                0,
             ),
         );
     });
@@ -2040,12 +1527,7 @@ describe("Arrays", () => {
         const source = "value = []";
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                array([], locate(source, 8)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", array([], 8), 0),
         );
     });
 
@@ -2054,18 +1536,18 @@ describe("Arrays", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 array(
                     [
-                        int(1, locate(source, 9)),
-                        string([text("two", locate(source, 13))], false, locate(source, 12)),
-                        bool(true, locate(source, 19)),
-                        nullLiteral(locate(source, 25)),
+                        int(1, 9),
+                        string([text("two", 13)], false, 12),
+                        bool(true, 19),
+                        nullLiteral(25),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2075,22 +1557,13 @@ describe("Arrays", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 array(
-                    [
-                        array([int(1, locate(source, 10))], locate(source, 9)),
-                        array(
-                            [
-                                int(2, locate(source, 15)),
-                                array([int(3, locate(source, 19))], locate(source, 18)),
-                            ],
-                            locate(source, 14),
-                        ),
-                    ],
-                    locate(source, 8),
+                    [array([int(1, 10)], 9), array([int(2, 15), array([int(3, 19)], 18)], 14)],
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2100,17 +1573,10 @@ describe("Arrays", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [
-                        int(1, locate(source, 9)),
-                        int(2, locate(source, 12)),
-                        int(3, locate(source, 15)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([int(1, 9), int(2, 12), int(3, 15)], 8),
+                0,
             ),
         );
     });
@@ -2120,10 +1586,10 @@ describe("Arrays", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array([int(1, locate(source, 11)), int(2, locate(source, 15))], locate(source, 8)),
-                locate(source, 0),
+                array([int(1, 11), int(2, 15)], 8),
+                0,
             ),
         );
     });
@@ -2134,19 +1600,10 @@ describe("Arrays", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [
-                        int(1, locate(source, 11)),
-                        withLeading(
-                            int(2, locate(source, 22)),
-                            comment("// one", locate(source, 14)),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([int(1, 11), withLeading(int(2, 22), comment("// one", 14))], 8),
+                0,
             ),
         );
     });
@@ -2157,19 +1614,10 @@ describe("Arrays", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [
-                        withTrailing(
-                            int(1, locate(source, 11)),
-                            comment("// one", locate(source, 13)),
-                        ),
-                        int(2, locate(source, 22)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([withTrailing(int(1, 11), comment("// one", 13)), int(2, 22)], 8),
+                0,
             ),
         );
     });
@@ -2201,10 +1649,10 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier("getNumActiveConnections", [], locate(source, 8)),
-                locate(source, 0),
+                modifier("getNumActiveConnections", [], 8),
+                0,
             ),
         );
     });
@@ -2214,14 +1662,10 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "ref",
-                    [string([text("server.port", locate(source, 13))], false, locate(source, 12))],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("ref", [string([text("server.port", 13)], false, 12)], 8),
+                0,
             ),
         );
     });
@@ -2231,17 +1675,17 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 modifier(
                     "date",
                     [
-                        string([text("2025-10-09", locate(source, 14))], false, locate(source, 13)),
-                        string([text("UTC", locate(source, 28))], false, locate(source, 27)),
+                        string([text("2025-10-09", 14)], false, 13),
+                        string([text("UTC", 28)], false, 27),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2251,17 +1695,17 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 modifier(
                     "date",
                     [
-                        string([text("2025-10-09", locate(source, 14))], false, locate(source, 13)),
-                        string([text("UTC", locate(source, 28))], false, locate(source, 27)),
+                        string([text("2025-10-09", 14)], false, 13),
+                        string([text("UTC", 28)], false, 27),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2271,26 +1715,14 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 modifier(
                     "trim",
-                    [
-                        modifier(
-                            "lower",
-                            [
-                                string(
-                                    [text(" VALUE ", locate(source, 20))],
-                                    false,
-                                    locate(source, 19),
-                                ),
-                            ],
-                            locate(source, 13),
-                        ),
-                    ],
-                    locate(source, 8),
+                    [modifier("lower", [string([text(" VALUE ", 20)], false, 19)], 13)],
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2300,27 +1732,17 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 modifier(
                     "getHost",
                     [
-                        spread(
-                            variable(
-                                [varKey("$hosts", false, locate(source, 19))],
-                                locate(source, 19),
-                            ),
-                            locate(source, 16),
-                        ),
-                        string(
-                            [text("example.com", locate(source, 28))],
-                            false,
-                            locate(source, 27),
-                        ),
+                        spread(variable([varKey("$hosts", false, 19)], 19), 16),
+                        string([text("example.com", 28)], false, 27),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2330,37 +1752,22 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 modifier(
                     "trim",
                     [
                         resolver(
                             [
-                                branch(
-                                    string(
-                                        [text("a", locate(source, 23))],
-                                        false,
-                                        locate(source, 22),
-                                    ),
-                                    locate(source, 14),
-                                    bool(true, locate(source, 14)),
-                                ),
-                                branch(
-                                    string(
-                                        [text("b", locate(source, 29))],
-                                        false,
-                                        locate(source, 28),
-                                    ),
-                                    locate(source, 28),
-                                ),
+                                branch(string([text("a", 23)], false, 22), bool(true, 14), 14),
+                                branch(string([text("b", 29)], false, 28), undefined, 28),
                             ],
-                            locate(source, 13),
+                            13,
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2370,38 +1777,22 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 modifier(
                     "keys",
                     [
                         block(
                             [
-                                keyValue(
-                                    keyPath(
-                                        [identifier("a", locate(source, 15))],
-                                        locate(source, 15),
-                                    ),
-                                    "=",
-                                    int(1, locate(source, 19)),
-                                    locate(source, 15),
-                                ),
-                                keyValue(
-                                    keyPath(
-                                        [identifier("b", locate(source, 22))],
-                                        locate(source, 22),
-                                    ),
-                                    "=",
-                                    int(2, locate(source, 26)),
-                                    locate(source, 22),
-                                ),
+                                keyValue(keyPath([identifier("a", 15)], 15), "=", int(1, 19), 15),
+                                keyValue(keyPath([identifier("b", 22)], 22), "=", int(2, 26), 22),
                             ],
-                            locate(source, 13),
+                            13,
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2411,18 +1802,10 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "clamp",
-                    [
-                        int(5, locate(source, 16)),
-                        int(1, locate(source, 20)),
-                        int(10, locate(source, 24)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("clamp", [int(5, 16), int(1, 20), int(10, 24)], 8),
+                0,
             ),
         );
     });
@@ -2432,20 +1815,10 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "string",
-                    [
-                        directive(
-                            "@exec",
-                            [identifier("pwd", locate(source, 21))],
-                            locate(source, 15),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("string", [directive("@exec", [identifier("pwd", 21)], 15)], 8),
+                0,
             ),
         );
     });
@@ -2455,26 +1828,23 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 modifier(
                     "concat",
                     [
                         array(
                             [
-                                string([text("a", locate(source, 17))], false, locate(source, 16)),
-                                string([text("b", locate(source, 22))], false, locate(source, 21)),
+                                string([text("a", 17)], false, 16),
+                                string([text("b", 22)], false, 21),
                             ],
-                            locate(source, 15),
+                            15,
                         ),
-                        array(
-                            [string([text("c", locate(source, 29))], false, locate(source, 28))],
-                            locate(source, 27),
-                        ),
+                        array([string([text("c", 29)], false, 28)], 27),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2484,14 +1854,10 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "string",
-                    [variable([varKey("$value", false, locate(source, 15))], locate(source, 15))],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("string", [variable([varKey("$value", false, 15)], 15)], 8),
+                0,
             ),
         );
     });
@@ -2502,20 +1868,10 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "trim",
-                    [
-                        int(1, locate(source, 15)),
-                        withLeading(
-                            int(2, locate(source, 26)),
-                            comment("// one", locate(source, 18)),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("trim", [int(1, 15), withLeading(int(2, 26), comment("// one", 18))], 8),
+                0,
             ),
         );
     });
@@ -2526,19 +1882,10 @@ describe("Modifiers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "trim",
-                    [
-                        withTrailing(
-                            int(1, locate(source, 15)),
-                            comment("// one", locate(source, 17)),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("trim", [withTrailing(int(1, 15), comment("// one", 17))], 8),
+                0,
             ),
         );
     });
@@ -2586,18 +1933,10 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                resolver(
-                    [
-                        branch(
-                            string([text("value", locate(source, 10))], false, locate(source, 9)),
-                            locate(source, 9),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                resolver([branch(string([text("value", 10)], false, 9), undefined, 9)], 8),
+                0,
             ),
         );
     });
@@ -2607,26 +1946,17 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
-                        branch(
-                            string([text("a", locate(source, 10))], false, locate(source, 9)),
-                            locate(source, 9),
-                        ),
-                        branch(
-                            string([text("b", locate(source, 16))], false, locate(source, 15)),
-                            locate(source, 15),
-                        ),
-                        branch(
-                            string([text("c", locate(source, 22))], false, locate(source, 21)),
-                            locate(source, 21),
-                        ),
+                        branch(string([text("a", 10)], false, 9), undefined, 9),
+                        branch(string([text("b", 16)], false, 15), undefined, 15),
+                        branch(string([text("c", 22)], false, 21), undefined, 21),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2636,22 +1966,16 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
-                        branch(
-                            string([text("a", locate(source, 12))], false, locate(source, 11)),
-                            locate(source, 11),
-                        ),
-                        branch(
-                            string([text("b", locate(source, 18))], false, locate(source, 17)),
-                            locate(source, 17),
-                        ),
+                        branch(string([text("a", 12)], false, 11), undefined, 11),
+                        branch(string([text("b", 18)], false, 17), undefined, 17),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2661,34 +1985,27 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         branch(
-                            int(443, locate(source, 29)),
-                            locate(source, 9),
+                            int(443, 29),
                             modifier(
                                 "eq",
                                 [
-                                    variable(
-                                        [varKey("$env", false, locate(source, 12))],
-                                        locate(source, 12),
-                                    ),
-                                    string(
-                                        [text("prod", locate(source, 19))],
-                                        false,
-                                        locate(source, 18),
-                                    ),
+                                    variable([varKey("$env", false, 12)], 12),
+                                    string([text("prod", 19)], false, 18),
                                 ],
-                                locate(source, 9),
+                                9,
                             ),
+                            9,
                         ),
-                        branch(int(8080, locate(source, 35)), locate(source, 35)),
+                        branch(int(8080, 35), undefined, 35),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2698,23 +2015,16 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
-                        branch(
-                            string([text("yes", locate(source, 18))], false, locate(source, 17)),
-                            locate(source, 9),
-                            bool(true, locate(source, 9)),
-                        ),
-                        branch(
-                            string([text("no", locate(source, 26))], false, locate(source, 25)),
-                            locate(source, 25),
-                        ),
+                        branch(string([text("yes", 18)], false, 17), bool(true, 9), 9),
+                        branch(string([text("no", 26)], false, 25), undefined, 25),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2724,23 +2034,16 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
-                        branch(
-                            int(443, locate(source, 21)),
-                            locate(source, 9),
-                            variable(
-                                [varKey("$is_prod", false, locate(source, 9))],
-                                locate(source, 9),
-                            ),
-                        ),
-                        branch(int(8080, locate(source, 27)), locate(source, 27)),
+                        branch(int(443, 21), variable([varKey("$is_prod", false, 9)], 9), 9),
+                        branch(int(8080, 27), undefined, 27),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2750,44 +2053,26 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         branch(
                             resolver(
                                 [
-                                    branch(
-                                        string(
-                                            [text("a", locate(source, 28))],
-                                            false,
-                                            locate(source, 27),
-                                        ),
-                                        locate(source, 18),
-                                        bool(false, locate(source, 18)),
-                                    ),
-                                    branch(
-                                        string(
-                                            [text("b", locate(source, 34))],
-                                            false,
-                                            locate(source, 33),
-                                        ),
-                                        locate(source, 33),
-                                    ),
+                                    branch(string([text("a", 28)], false, 27), bool(false, 18), 18),
+                                    branch(string([text("b", 34)], false, 33), undefined, 33),
                                 ],
-                                locate(source, 17),
+                                17,
                             ),
-                            locate(source, 9),
-                            bool(true, locate(source, 9)),
+                            bool(true, 9),
+                            9,
                         ),
-                        branch(
-                            string([text("c", locate(source, 41))], false, locate(source, 40)),
-                            locate(source, 40),
-                        ),
+                        branch(string([text("c", 41)], false, 40), undefined, 40),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2797,33 +2082,26 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         branch(
-                            string([text("a", locate(source, 36))], false, locate(source, 35)),
-                            locate(source, 9),
+                            string([text("a", 36)], false, 35),
                             resolver(
                                 [
-                                    branch(
-                                        bool(true, locate(source, 18)),
-                                        locate(source, 10),
-                                        bool(true, locate(source, 10)),
-                                    ),
-                                    branch(bool(false, locate(source, 25)), locate(source, 25)),
+                                    branch(bool(true, 18), bool(true, 10), 10),
+                                    branch(bool(false, 25), undefined, 25),
                                 ],
-                                locate(source, 9),
+                                9,
                             ),
+                            9,
                         ),
-                        branch(
-                            string([text("b", locate(source, 42))], false, locate(source, 41)),
-                            locate(source, 41),
-                        ),
+                        branch(string([text("b", 42)], false, 41), undefined, 41),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2833,34 +2111,27 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         branch(
-                            int(443, locate(source, 33)),
-                            locate(source, 13),
+                            int(443, 33),
                             modifier(
                                 "eq",
                                 [
-                                    variable(
-                                        [varKey("$env", false, locate(source, 16))],
-                                        locate(source, 16),
-                                    ),
-                                    string(
-                                        [text("prod", locate(source, 23))],
-                                        false,
-                                        locate(source, 22),
-                                    ),
+                                    variable([varKey("$env", false, 16)], 16),
+                                    string([text("prod", 23)], false, 22),
                                 ],
-                                locate(source, 13),
+                                13,
                             ),
+                            13,
                         ),
-                        branch(int(8080, locate(source, 40)), locate(source, 40)),
+                        branch(int(8080, 40), undefined, 40),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2870,39 +2141,23 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         branch(
                             block(
-                                [
-                                    keyValue(
-                                        keyPath(
-                                            [identifier("a", locate(source, 19))],
-                                            locate(source, 19),
-                                        ),
-                                        "=",
-                                        int(1, locate(source, 23)),
-                                        locate(source, 19),
-                                    ),
-                                ],
-                                locate(source, 17),
+                                [keyValue(keyPath([identifier("a", 19)], 19), "=", int(1, 23), 19)],
+                                17,
                             ),
-                            locate(source, 9),
-                            bool(true, locate(source, 9)),
+                            bool(true, 9),
+                            9,
                         ),
-                        branch(
-                            array(
-                                [int(1, locate(source, 30)), int(2, locate(source, 33))],
-                                locate(source, 29),
-                            ),
-                            locate(source, 29),
-                        ),
+                        branch(array([int(1, 30), int(2, 33)], 29), undefined, 29),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2913,23 +2168,19 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         withLeading(
-                            branch(
-                                int(1, locate(source, 30)),
-                                locate(source, 22),
-                                bool(true, locate(source, 22)),
-                            ),
-                            comment("// branch", locate(source, 11)),
+                            branch(int(1, 30), bool(true, 22), 22),
+                            comment("// branch", 11),
                         ),
-                        branch(int(2, locate(source, 35)), locate(source, 35)),
+                        branch(int(2, 35), undefined, 35),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -2940,25 +2191,22 @@ describe("Resolvers", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         withLeading(
                             branch(
-                                withTrailing(
-                                    int(1, locate(source, 32)),
-                                    comment("// value", locate(source, 34)),
-                                ),
-                                locate(source, 24),
-                                bool(true, locate(source, 24)),
+                                withTrailing(int(1, 32), comment("// value", 34)),
+                                bool(true, 24),
+                                24,
                             ),
-                            comment("// branch", locate(source, 13)),
+                            comment("// branch", 13),
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -3007,13 +2255,13 @@ describe("Resolvers", () => {
 
 describe("Directives", () => {
     test("parses a directive with no arguments", () => {
-        assertDocument("@noop\n", directive("@noop", [], loc(0)));
+        assertDocument("@noop\n", directive("@noop", [], 0));
     });
 
     test("parses string arguments", () => {
         assertDocument(
             '@include "./base.bconf"\n',
-            directive("@include", [string([text("./base.bconf", loc(10))], false, loc(9))], loc(0)),
+            directive("@include", [string([text("./base.bconf", 10)], false, 9)], 0),
         );
     });
 
@@ -3023,10 +2271,10 @@ describe("Directives", () => {
             directive(
                 "@allow",
                 [
-                    string([text("192.168.1.1", loc(8))], false, loc(7)),
-                    string([text("192.168.1.2", loc(22))], false, loc(21)),
+                    string([text("192.168.1.1", 8)], false, 7),
+                    string([text("192.168.1.2", 22)], false, 21),
                 ],
-                loc(0),
+                0,
             ),
         );
     });
@@ -3035,10 +2283,10 @@ describe("Directives", () => {
         assertDocument(
             "result = @emit ok",
             keyValue(
-                keyPath([identifier("result", loc(0))], loc(0)),
+                keyPath([identifier("result", 0)], 0),
                 "=",
-                directive("@emit", [identifier("ok", loc(15))], loc(9)),
-                loc(0),
+                directive("@emit", [identifier("ok", 15)], 9),
+                0,
             ),
         );
     });
@@ -3048,26 +2296,16 @@ describe("Directives", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 array(
                     [
-                        directive(
-                            "@emit",
-                            [
-                                string(
-                                    [text("first", locate(source, 16))],
-                                    false,
-                                    locate(source, 15),
-                                ),
-                            ],
-                            locate(source, 9),
-                        ),
-                        string([text("second", locate(source, 25))], false, locate(source, 24)),
+                        directive("@emit", [string([text("first", 16)], false, 15)], 9),
+                        string([text("second", 25)], false, 24),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -3077,25 +2315,16 @@ describe("Directives", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
-                        directive(
-                            "@allow",
-                            [identifier("localhost", locate(source, 18))],
-                            locate(source, 11),
-                        ),
-                        keyValue(
-                            keyPath([identifier("port", locate(source, 29))], locate(source, 29)),
-                            "=",
-                            int(8080, locate(source, 36)),
-                            locate(source, 29),
-                        ),
+                        directive("@allow", [identifier("localhost", 18)], 11),
+                        keyValue(keyPath([identifier("port", 29)], 29), "=", int(8080, 36), 29),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -3105,20 +2334,10 @@ describe("Directives", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "string",
-                    [
-                        directive(
-                            "@exec",
-                            [identifier("pwd", locate(source, 21))],
-                            locate(source, 15),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("string", [directive("@exec", [identifier("pwd", 21)], 15)], 8),
+                0,
             ),
         );
     });
@@ -3128,32 +2347,22 @@ describe("Directives", () => {
 
         assertDocument(
             source,
-            directive("@noop", [], locate(source, 0)),
-            keyValue(
-                keyPath([identifier("key", locate(source, 7))], locate(source, 7)),
-                "=",
-                int(1, locate(source, 13)),
-                locate(source, 7),
-            ),
+            directive("@noop", [], 0),
+            keyValue(keyPath([identifier("key", 7)], 7), "=", int(1, 13), 7),
         );
     });
 
     describe("Arguments", () => {
         test("parses bare identifier arguments", () => {
-            assertDocument("@deny ssh\n", directive("@deny", [identifier("ssh", loc(6))], loc(0)));
+            assertDocument("@deny ssh\n", directive("@deny", [identifier("ssh", 6)], 0));
         });
         test("parses number, boolean, and null arguments", () => {
             assertDocument(
                 "@values 123 true false null\n",
                 directive(
                     "@values",
-                    [
-                        int(123, loc(8)),
-                        bool(true, loc(12)),
-                        bool(false, loc(17)),
-                        nullLiteral(loc(23)),
-                    ],
-                    loc(0),
+                    [int(123, 8), bool(true, 12), bool(false, 17), nullLiteral(23)],
+                    0,
                 ),
             );
         });
@@ -3163,20 +2372,20 @@ describe("Directives", () => {
                 directive(
                     "@import",
                     [
-                        array([int(1, loc(9)), int(2, loc(12))], loc(8)),
+                        array([int(1, 9), int(2, 12)], 8),
                         block(
                             [
                                 keyValue(
-                                    keyPath([varKey("$host", false, loc(17))], loc(17)),
+                                    keyPath([varKey("$host", false, 17)], 17),
                                     "=",
-                                    bool(true, loc(17)),
-                                    loc(17),
+                                    bool(true, 17),
+                                    17,
                                 ),
                             ],
-                            loc(15),
+                            15,
                         ),
                     ],
-                    loc(0),
+                    0,
                 ),
             );
         });
@@ -3186,14 +2395,10 @@ describe("Directives", () => {
                 directive(
                     "@allow",
                     [
-                        variable([varKey("$ports", false, loc(7))], loc(7)),
-                        modifier(
-                            "trim",
-                            [variable([varKey("$name", false, loc(19))], loc(19))],
-                            loc(14),
-                        ),
+                        variable([varKey("$ports", false, 7)], 7),
+                        modifier("trim", [variable([varKey("$name", false, 19)], 19)], 14),
                     ],
-                    loc(0),
+                    0,
                 ),
             );
         });
@@ -3205,28 +2410,20 @@ describe("Directives", () => {
                     [
                         resolver(
                             [
-                                branch(
-                                    string([text("a", loc(17))], false, loc(16)),
-                                    loc(8),
-                                    bool(true, loc(8)),
-                                ),
-                                branch(string([text("b", loc(23))], false, loc(22)), loc(22)),
+                                branch(string([text("a", 17)], false, 16), bool(true, 8), 8),
+                                branch(string([text("b", 23)], false, 22), undefined, 22),
                             ],
-                            loc(7),
+                            7,
                         ),
                     ],
-                    loc(0),
+                    0,
                 ),
             );
         });
         test("parses a directive argument that is itself a directive", () => {
             assertDocument(
                 "@wrapper @inner arg\n",
-                directive(
-                    "@wrapper",
-                    [directive("@inner", [identifier("arg", loc(16))], loc(9))],
-                    loc(0),
-                ),
+                directive("@wrapper", [directive("@inner", [identifier("arg", 16)], 9)], 0),
             );
         });
         test("parses nested directives left to right", () => {
@@ -3235,14 +2432,10 @@ describe("Directives", () => {
                 directive(
                     "@directive",
                     [
-                        identifier("arg1", loc(11)),
-                        directive(
-                            "@nested",
-                            [identifier("arg2", loc(24)), identifier("arg3", loc(29))],
-                            loc(16),
-                        ),
+                        identifier("arg1", 11),
+                        directive("@nested", [identifier("arg2", 24), identifier("arg3", 29)], 16),
                     ],
-                    loc(0),
+                    0,
                 ),
             );
         });
@@ -3252,17 +2445,14 @@ describe("Directives", () => {
                 directive(
                     "@a",
                     [
-                        int(1, loc(3)),
+                        int(1, 3),
                         directive(
                             "@b",
-                            [
-                                int(2, loc(8)),
-                                directive("@c", [int(3, loc(13)), int(4, loc(15))], loc(10)),
-                            ],
-                            loc(5),
+                            [int(2, 8), directive("@c", [int(3, 13), int(4, 15)], 10)],
+                            5,
                         ),
                     ],
-                    loc(0),
+                    0,
                 ),
             );
         });
@@ -3272,18 +2462,14 @@ describe("Directives", () => {
                 directive(
                     "@root",
                     [
-                        identifier("a", loc(6)),
+                        identifier("a", 6),
                         directive(
                             "@child",
-                            [
-                                identifier("b", loc(15)),
-                                identifier("c", loc(17)),
-                                identifier("d", loc(19)),
-                            ],
-                            loc(8),
+                            [identifier("b", 15), identifier("c", 17), identifier("d", 19)],
+                            8,
                         ),
                     ],
-                    loc(0),
+                    0,
                 ),
             );
         });
@@ -3292,25 +2478,15 @@ describe("Directives", () => {
 
             assertDocument(
                 source,
-                directive("@first", [identifier("one", locate(source, 7))], locate(source, 0)),
-                keyValue(
-                    keyPath([identifier("two", locate(source, 11))], locate(source, 11)),
-                    "=",
-                    int(2, locate(source, 17)),
-                    locate(source, 11),
-                ),
+                directive("@first", [identifier("one", 7)], 0),
+                keyValue(keyPath([identifier("two", 11)], 11), "=", int(2, 17), 11),
             );
         });
         test("stops directive arguments at a semicolon", () => {
             assertDocument(
                 "@first one; two = 2",
-                directive("@first", [identifier("one", loc(7))], loc(0)),
-                keyValue(
-                    keyPath([identifier("two", loc(12))], loc(12)),
-                    "=",
-                    int(2, loc(18)),
-                    loc(12),
-                ),
+                directive("@first", [identifier("one", 7)], 0),
+                keyValue(keyPath([identifier("two", 12)], 12), "=", int(2, 18), 12),
             );
         });
         test("stops directive arguments at a block closing brace", () => {
@@ -3318,19 +2494,10 @@ describe("Directives", () => {
             assertDocument(
                 source,
                 keyValue(
-                    keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("value", 0)], 0),
                     "=",
-                    block(
-                        [
-                            directive(
-                                "@allow",
-                                [identifier("one", locate(source, 18))],
-                                locate(source, 11),
-                            ),
-                        ],
-                        locate(source, 8),
-                    ),
-                    locate(source, 0),
+                    block([directive("@allow", [identifier("one", 18)], 11)], 8),
+                    0,
                 ),
             );
         });
@@ -3340,14 +2507,10 @@ describe("Directives", () => {
                 directive(
                     "@run",
                     [
-                        identifier("task", loc(5)),
-                        modifier(
-                            "trim",
-                            [string([text("name", loc(16))], false, loc(15))],
-                            loc(10),
-                        ),
+                        identifier("task", 5),
+                        modifier("trim", [string([text("name", 16)], false, 15)], 10),
                     ],
-                    loc(0),
+                    0,
                 ),
             );
         });
@@ -3357,20 +2520,16 @@ describe("Directives", () => {
                 directive(
                     "@run",
                     [
-                        identifier("task", loc(5)),
+                        identifier("task", 5),
                         resolver(
                             [
-                                branch(
-                                    string([text("a", loc(20))], false, loc(19)),
-                                    loc(11),
-                                    bool(true, loc(11)),
-                                ),
-                                branch(string([text("b", loc(26))], false, loc(25)), loc(25)),
+                                branch(string([text("a", 20)], false, 19), bool(true, 11), 11),
+                                branch(string([text("b", 26)], false, 25), undefined, 25),
                             ],
-                            loc(10),
+                            10,
                         ),
                     ],
-                    loc(0),
+                    0,
                 ),
             );
         });
@@ -3385,26 +2544,18 @@ describe("Directives", () => {
                         block(
                             [
                                 keyValue(
-                                    keyPath(
-                                        [varKey("$host", false, locate(source, 10))],
-                                        locate(source, 10),
-                                    ),
+                                    keyPath([varKey("$host", false, 10)], 10),
                                     "=",
-                                    bool(true, locate(source, 10)),
-                                    locate(source, 10),
+                                    bool(true, 10),
+                                    10,
                                 ),
                             ],
-                            locate(source, 8),
+                            8,
                         ),
                     ],
-                    locate(source, 0),
+                    0,
                 ),
-                keyValue(
-                    keyPath([identifier("next", locate(source, 18))], locate(source, 18)),
-                    "=",
-                    int(1, locate(source, 25)),
-                    locate(source, 18),
-                ),
+                keyValue(keyPath([identifier("next", 18)], 18), "=", int(1, 25), 18),
             );
         });
         test("parses a trailing semicolon after a directive with a block argument", () => {
@@ -3418,26 +2569,18 @@ describe("Directives", () => {
                         block(
                             [
                                 keyValue(
-                                    keyPath(
-                                        [varKey("$host", false, locate(source, 10))],
-                                        locate(source, 10),
-                                    ),
+                                    keyPath([varKey("$host", false, 10)], 10),
                                     "=",
-                                    bool(true, locate(source, 10)),
-                                    locate(source, 10),
+                                    bool(true, 10),
+                                    10,
                                 ),
                             ],
-                            locate(source, 8),
+                            8,
                         ),
                     ],
-                    locate(source, 0),
+                    0,
                 ),
-                keyValue(
-                    keyPath([identifier("next", locate(source, 19))], locate(source, 19)),
-                    "=",
-                    int(1, locate(source, 26)),
-                    locate(source, 19),
-                ),
+                keyValue(keyPath([identifier("next", 19)], 19), "=", int(1, 26), 19),
             );
         });
         test("keeps an argument after a parenthesized nested directive", () => {
@@ -3453,21 +2596,19 @@ describe("Directives", () => {
                                 branch(
                                     directive(
                                         "@inner",
-                                        [
-                                            identifier("a", locate(source, 16)),
-                                            identifier("b", locate(source, 18)),
-                                        ],
-                                        locate(source, 9),
+                                        [identifier("a", 16), identifier("b", 18)],
+                                        9,
                                     ),
-                                    locate(source, 9),
+                                    undefined,
+                                    9,
                                 ),
                             ],
-                            locate(source, 8),
+                            8,
                         ),
-                        identifier("c", locate(source, 21)),
-                        identifier("d", locate(source, 23)),
+                        identifier("c", 21),
+                        identifier("d", 23),
                     ],
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -3480,22 +2621,12 @@ describe("Directives", () => {
                     "@import",
                     [
                         block(
-                            [
-                                keyValue(
-                                    keyPath(
-                                        [identifier("a", locate(source, 11))],
-                                        locate(source, 11),
-                                    ),
-                                    "=",
-                                    int(1, locate(source, 15)),
-                                    locate(source, 11),
-                                ),
-                            ],
-                            locate(source, 8),
+                            [keyValue(keyPath([identifier("a", 11)], 11), "=", int(1, 15), 11)],
+                            8,
                         ),
-                        identifier("extra", locate(source, 19)),
+                        identifier("extra", 19),
                     ],
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -3506,14 +2637,8 @@ describe("Directives", () => {
                 source,
                 directive(
                     "@allow",
-                    [
-                        array(
-                            [int(1, locate(source, 10)), int(2, locate(source, 14))],
-                            locate(source, 7),
-                        ),
-                        identifier("tail", locate(source, 19)),
-                    ],
-                    locate(source, 0),
+                    [array([int(1, 10), int(2, 14)], 7), identifier("tail", 19)],
+                    0,
                 ),
             );
         });
@@ -3525,14 +2650,10 @@ describe("Directives", () => {
                 directive(
                     "@allow",
                     [
-                        modifier(
-                            "trim",
-                            [string([text(" x ", locate(source, 15))], false, locate(source, 14))],
-                            locate(source, 7),
-                        ),
-                        identifier("tail", locate(source, 22)),
+                        modifier("trim", [string([text(" x ", 15)], false, 14)], 7),
+                        identifier("tail", 22),
                     ],
-                    locate(source, 0),
+                    0,
                 ),
             );
         });
@@ -3543,11 +2664,8 @@ describe("Directives", () => {
                 source,
                 directive(
                     "@allow",
-                    [
-                        string([text("hi\nthere", locate(source, 10))], true, locate(source, 7)),
-                        identifier("tail", locate(source, 22)),
-                    ],
-                    locate(source, 0),
+                    [string([text("hi\nthere", 10)], true, 7), identifier("tail", 22)],
+                    0,
                 ),
             );
         });
@@ -3589,23 +2707,13 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 array(
-                    [
-                        int(1, locate(source, 9)),
-                        spread(
-                            variable(
-                                [varKey("$rest", false, locate(source, 15))],
-                                locate(source, 15),
-                            ),
-                            locate(source, 12),
-                        ),
-                        int(2, locate(source, 22)),
-                    ],
-                    locate(source, 8),
+                    [int(1, 9), spread(variable([varKey("$rest", false, 15)], 15), 12), int(2, 22)],
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -3615,22 +2723,10 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [
-                        spread(
-                            array(
-                                [int(1, locate(source, 13)), int(2, locate(source, 16))],
-                                locate(source, 12),
-                            ),
-                            locate(source, 9),
-                        ),
-                        int(3, locate(source, 20)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([spread(array([int(1, 13), int(2, 16)], 12), 9), int(3, 20)], 8),
+                0,
             ),
         );
     });
@@ -3640,21 +2736,10 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [
-                        spread(
-                            variable(
-                                [varKey("$ports", false, locate(source, 12))],
-                                locate(source, 12),
-                            ),
-                            locate(source, 9),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([spread(variable([varKey("$ports", false, 12)], 12), 9)], 8),
+                0,
             ),
         );
     });
@@ -3664,13 +2749,10 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [spread(modifier("getPorts", [], locate(source, 12)), locate(source, 9))],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([spread(modifier("getPorts", [], 12), 9)], 8),
+                0,
             ),
         );
     });
@@ -3680,37 +2762,24 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 array(
                     [
                         spread(
                             resolver(
                                 [
-                                    branch(
-                                        array(
-                                            [
-                                                int(1, locate(source, 22)),
-                                                int(2, locate(source, 25)),
-                                            ],
-                                            locate(source, 21),
-                                        ),
-                                        locate(source, 13),
-                                        bool(true, locate(source, 13)),
-                                    ),
-                                    branch(
-                                        array([int(3, locate(source, 31))], locate(source, 30)),
-                                        locate(source, 30),
-                                    ),
+                                    branch(array([int(1, 22), int(2, 25)], 21), bool(true, 13), 13),
+                                    branch(array([int(3, 31)], 30), undefined, 30),
                                 ],
-                                locate(source, 12),
+                                12,
                             ),
-                            locate(source, 9),
+                            9,
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -3720,21 +2789,10 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [
-                        spread(
-                            array(
-                                [int(1, locate(source, 13)), int(2, locate(source, 16))],
-                                locate(source, 12),
-                            ),
-                            locate(source, 9),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([spread(array([int(1, 13), int(2, 16)], 12), 9)], 8),
+                0,
             ),
         );
     });
@@ -3745,27 +2803,16 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
-                        spread(
-                            variable(
-                                [varKey("$base", false, locate(source, 14))],
-                                locate(source, 14),
-                            ),
-                            locate(source, 11),
-                        ),
-                        keyValue(
-                            keyPath([identifier("port", locate(source, 21))], locate(source, 21)),
-                            "=",
-                            int(8080, locate(source, 28)),
-                            locate(source, 21),
-                        ),
+                        spread(variable([varKey("$base", false, 14)], 14), 11),
+                        keyValue(keyPath([identifier("port", 21)], 21), "=", int(8080, 28), 21),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -3776,7 +2823,7 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
@@ -3784,42 +2831,27 @@ describe("Spreads", () => {
                             block(
                                 [
                                     keyValue(
-                                        keyPath(
-                                            [identifier("host", locate(source, 16))],
-                                            locate(source, 16),
-                                        ),
+                                        keyPath([identifier("host", 16)], 16),
                                         "=",
-                                        string(
-                                            [text("localhost", locate(source, 24))],
-                                            false,
-                                            locate(source, 23),
-                                        ),
-                                        locate(source, 16),
+                                        string([text("localhost", 24)], false, 23),
+                                        16,
                                     ),
                                     keyValue(
-                                        keyPath(
-                                            [identifier("port", locate(source, 36))],
-                                            locate(source, 36),
-                                        ),
+                                        keyPath([identifier("port", 36)], 36),
                                         "=",
-                                        int(80, locate(source, 43)),
-                                        locate(source, 36),
+                                        int(80, 43),
+                                        36,
                                     ),
                                 ],
-                                locate(source, 14),
+                                14,
                             ),
-                            locate(source, 11),
+                            11,
                         ),
-                        keyValue(
-                            keyPath([identifier("port", locate(source, 49))], locate(source, 49)),
-                            "=",
-                            int(8080, locate(source, 56)),
-                            locate(source, 49),
-                        ),
+                        keyValue(keyPath([identifier("port", 49)], 49), "=", int(8080, 56), 49),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -3830,26 +2862,17 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
-                        spread(
-                            variable([varKey("$a", false, locate(source, 14))], locate(source, 14)),
-                            locate(source, 11),
-                        ),
-                        spread(
-                            variable([varKey("$b", false, locate(source, 21))], locate(source, 21)),
-                            locate(source, 18),
-                        ),
-                        spread(
-                            variable([varKey("$c", false, locate(source, 28))], locate(source, 28)),
-                            locate(source, 25),
-                        ),
+                        spread(variable([varKey("$a", false, 14)], 14), 11),
+                        spread(variable([varKey("$b", false, 21)], 21), 18),
+                        spread(variable([varKey("$c", false, 28)], 28), 25),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -3860,21 +2883,10 @@ describe("Spreads", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                block(
-                    [
-                        spread(
-                            variable(
-                                [varKey("$items", false, locate(source, 13))],
-                                locate(source, 13),
-                            ),
-                            locate(source, 10),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                block([spread(variable([varKey("$items", false, 13)], 13), 10)], 8),
+                0,
             ),
         );
     });
@@ -3901,9 +2913,9 @@ describe("Comments", () => {
 
         expect(parse(source)).toStrictEqual(
             withComments(
-                createDocumentNode([], locate(source, 0)),
-                comment("// first", locate(source, 0)),
-                comment("// second", locate(source, 9)),
+                createDocumentNode([], source, 0),
+                comment("// first", 0),
+                comment("// second", 9),
             ),
         );
     });
@@ -3914,13 +2926,8 @@ describe("Comments", () => {
         assertDocument(
             source,
             withLeading(
-                keyValue(
-                    keyPath([identifier("key", locate(source, 11))], locate(source, 11)),
-                    "=",
-                    int(1, locate(source, 17)),
-                    locate(source, 11),
-                ),
-                comment("// comment", locate(source, 0)),
+                keyValue(keyPath([identifier("key", 11)], 11), "=", int(1, 17), 11),
+                comment("// comment", 0),
             ),
         );
     });
@@ -3932,19 +2939,14 @@ describe("Comments", () => {
             source,
             withTrailing(
                 keyValue(
-                    keyPath([identifier("key", locate(source, 0))], locate(source, 0)),
+                    keyPath([identifier("key", 0)], 0),
                     "=",
-                    string([text("value", locate(source, 7))], false, locate(source, 6)),
-                    locate(source, 0),
+                    string([text("value", 7)], false, 6),
+                    0,
                 ),
-                comment("// comment", locate(source, 14)),
+                comment("// comment", 14),
             ),
-            keyValue(
-                keyPath([identifier("next", locate(source, 25))], locate(source, 25)),
-                "=",
-                int(1, locate(source, 32)),
-                locate(source, 25),
-            ),
+            keyValue(keyPath([identifier("next", 25)], 25), "=", int(1, 32), 25),
         );
     });
 
@@ -3953,10 +2955,10 @@ describe("Comments", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([text("// not a comment", locate(source, 9))], false, locate(source, 8)),
-                locate(source, 0),
+                string([text("// not a comment", 9)], false, 8),
+                0,
             ),
         );
     });
@@ -3967,10 +2969,10 @@ describe("Comments", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string([text("// not a comment", locate(source, 11))], true, locate(source, 8)),
-                locate(source, 0),
+                string([text("// not a comment", 11)], true, 8),
+                0,
             ),
         );
     });
@@ -3981,15 +2983,10 @@ describe("Comments", () => {
         assertDocument(
             source,
             withLeading(
-                keyValue(
-                    keyPath([identifier("key", locate(source, 23))], locate(source, 23)),
-                    "=",
-                    int(1, locate(source, 29)),
-                    locate(source, 23),
-                ),
-                comment("// one", locate(source, 0)),
-                comment("// two", locate(source, 7)),
-                comment("// three", locate(source, 14)),
+                keyValue(keyPath([identifier("key", 23)], 23), "=", int(1, 29), 23),
+                comment("// one", 0),
+                comment("// two", 7),
+                comment("// three", 14),
             ),
         );
     });
@@ -4000,13 +2997,8 @@ describe("Comments", () => {
         assertRecoveringDocument(
             source,
             withLeading(
-                keyValue(
-                    keyPath([identifier("key", locate(source, 16))], locate(source, 16)),
-                    "=",
-                    int(1, locate(source, 22)),
-                    locate(source, 16),
-                ),
-                comment("// first\x7Fsecond", locate(source, 0), true),
+                keyValue(keyPath([identifier("key", 16)], 16), "=", int(1, 22), 16),
+                comment("// first\x7Fsecond", 0, true),
             ),
         );
     });
@@ -4023,17 +3015,11 @@ describe("Comment attachment", () => {
         expect(parse(source)).toStrictEqual(
             withComments(
                 createDocumentNode(
-                    [
-                        keyValue(
-                            keyPath([identifier("key", locate(source, 0))], locate(source, 0)),
-                            "=",
-                            int(1, locate(source, 6)),
-                            locate(source, 0),
-                        ),
-                    ],
-                    locate(source, 0),
+                    [keyValue(keyPath([identifier("key", 0)], 0), "=", int(1, 6), 0)],
+                    source,
+                    0,
                 ),
-                comment("// footer", locate(source, 8)),
+                comment("// footer", 8),
             ),
         );
     });
@@ -4044,13 +3030,8 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             withTrailing(
-                keyValue(
-                    keyPath([identifier("key", locate(source, 0))], locate(source, 0)),
-                    "=",
-                    int(1, locate(source, 6)),
-                    locate(source, 0),
-                ),
-                comment("// note", locate(source, 8)),
+                keyValue(keyPath([identifier("key", 0)], 0), "=", int(1, 6), 0),
+                comment("// note", 8),
             ),
         );
     });
@@ -4061,10 +3042,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(block([], locate(source, 8)), comment("// only", locate(source, 11))),
-                locate(source, 0),
+                withInner(block([], 8), comment("// only", 11)),
+                0,
             ),
         );
     });
@@ -4075,23 +3056,13 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 withInner(
-                    block(
-                        [
-                            keyValue(
-                                keyPath([identifier("a", locate(source, 11))], locate(source, 11)),
-                                "=",
-                                int(1, locate(source, 15)),
-                                locate(source, 11),
-                            ),
-                        ],
-                        locate(source, 8),
-                    ),
-                    comment("// footer", locate(source, 18)),
+                    block([keyValue(keyPath([identifier("a", 11)], 11), "=", int(1, 15), 11)], 8),
+                    comment("// footer", 18),
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4102,18 +3073,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [
-                        withLeading(
-                            int(1, locate(source, 21)),
-                            comment("// first", locate(source, 11)),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([withLeading(int(1, 21), comment("// first", 11))], 8),
+                0,
             ),
         );
     });
@@ -4124,10 +3087,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(array([], locate(source, 8)), comment("// only", locate(source, 11))),
-                locate(source, 0),
+                withInner(array([], 8), comment("// only", 11)),
+                0,
             ),
         );
     });
@@ -4138,19 +3101,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "trim",
-                    [
-                        withLeading(
-                            int(1, locate(source, 25)),
-                            comment("// first", locate(source, 15)),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("trim", [withLeading(int(1, 25), comment("// first", 15))], 8),
+                0,
             ),
         );
     });
@@ -4161,13 +3115,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(
-                    modifier("trim", [], locate(source, 8)),
-                    comment("// only", locate(source, 15)),
-                ),
-                locate(source, 0),
+                withInner(modifier("trim", [], 8), comment("// only", 15)),
+                0,
             ),
         );
     });
@@ -4178,18 +3129,13 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
-                    [
-                        withLeading(
-                            branch(int(2, locate(source, 22)), locate(source, 22)),
-                            comment("// second", locate(source, 11)),
-                        ),
-                    ],
-                    locate(source, 8),
+                    [withLeading(branch(int(2, 22), undefined, 22), comment("// second", 11))],
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4200,17 +3146,11 @@ describe("Comment attachment", () => {
         expect(parse(source)).toStrictEqual(
             withComments(
                 createDocumentNode(
-                    [
-                        keyValue(
-                            keyPath([identifier("key", locate(source, 8))], locate(source, 8)),
-                            "=",
-                            int(1, locate(source, 14)),
-                            locate(source, 8),
-                        ),
-                    ],
-                    locate(source, 0),
+                    [keyValue(keyPath([identifier("key", 8)], 8), "=", int(1, 14), 8)],
+                    source,
+                    0,
                 ),
-                comment("// one", locate(source, 0)),
+                comment("// one", 0),
             ),
         );
     });
@@ -4223,21 +3163,14 @@ describe("Comment attachment", () => {
                 createDocumentNode(
                     [
                         withLeading(
-                            keyValue(
-                                keyPath(
-                                    [identifier("key", locate(source, 15))],
-                                    locate(source, 15),
-                                ),
-                                "=",
-                                int(1, locate(source, 21)),
-                                locate(source, 15),
-                            ),
-                            comment("// two", locate(source, 8)),
+                            keyValue(keyPath([identifier("key", 15)], 15), "=", int(1, 21), 15),
+                            comment("// two", 8),
                         ),
                     ],
-                    locate(source, 0),
+                    source,
+                    0,
                 ),
-                comment("// one", locate(source, 0)),
+                comment("// one", 0),
             ),
         );
     });
@@ -4247,20 +3180,10 @@ describe("Comment attachment", () => {
 
         assertDocument(
             source,
-            keyValue(
-                keyPath([identifier("foo", locate(source, 0))], locate(source, 0)),
-                "=",
-                int(1, locate(source, 6)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("foo", 0)], 0), "=", int(1, 6), 0),
             withLeading(
-                keyValue(
-                    keyPath([identifier("bar", locate(source, 16))], locate(source, 16)),
-                    "=",
-                    int(2, locate(source, 22)),
-                    locate(source, 16),
-                ),
-                comment("// note", locate(source, 8)),
+                keyValue(keyPath([identifier("bar", 16)], 16), "=", int(2, 22), 16),
+                comment("// note", 8),
             ),
         );
     });
@@ -4272,22 +3195,13 @@ describe("Comment attachment", () => {
             withComments(
                 createDocumentNode(
                     [
-                        keyValue(
-                            keyPath([identifier("foo", locate(source, 0))], locate(source, 0)),
-                            "=",
-                            int(1, locate(source, 6)),
-                            locate(source, 0),
-                        ),
-                        keyValue(
-                            keyPath([identifier("bar", locate(source, 17))], locate(source, 17)),
-                            "=",
-                            int(2, locate(source, 23)),
-                            locate(source, 17),
-                        ),
+                        keyValue(keyPath([identifier("foo", 0)], 0), "=", int(1, 6), 0),
+                        keyValue(keyPath([identifier("bar", 17)], 17), "=", int(2, 23), 17),
                     ],
-                    locate(source, 0),
+                    source,
+                    0,
                 ),
-                comment("// note", locate(source, 8)),
+                comment("// note", 8),
             ),
         );
     });
@@ -4298,16 +3212,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(
-                    array(
-                        [int(1, locate(source, 9)), int(2, locate(source, 23))],
-                        locate(source, 8),
-                    ),
-                    comment("// note", locate(source, 12)),
-                ),
-                locate(source, 0),
+                withInner(array([int(1, 9), int(2, 23)], 8), comment("// note", 12)),
+                0,
             ),
         );
     });
@@ -4318,16 +3226,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(
-                    array(
-                        [int(1, locate(source, 9)), int(2, locate(source, 23))],
-                        locate(source, 8),
-                    ),
-                    comment("// note", locate(source, 13)),
-                ),
-                locate(source, 0),
+                withInner(array([int(1, 9), int(2, 23)], 8), comment("// note", 13)),
+                0,
             ),
         );
     });
@@ -4338,17 +3240,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(
-                    modifier(
-                        "trim",
-                        [int(1, locate(source, 13)), int(2, locate(source, 27))],
-                        locate(source, 8),
-                    ),
-                    comment("// note", locate(source, 16)),
-                ),
-                locate(source, 0),
+                withInner(modifier("trim", [int(1, 13), int(2, 27)], 8), comment("// note", 16)),
+                0,
             ),
         );
     });
@@ -4359,16 +3254,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(
-                    resolver(
-                        [branch(int(2, locate(source, 21)), locate(source, 21))],
-                        locate(source, 8),
-                    ),
-                    comment("// note", locate(source, 11)),
-                ),
-                locate(source, 0),
+                withInner(resolver([branch(int(2, 21), undefined, 21)], 8), comment("// note", 11)),
+                0,
             ),
         );
     });
@@ -4379,19 +3268,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath(
-                    [
-                        identifier("value", locate(source, 0)),
-                        withInner(
-                            index(0, locate(source, 5)),
-                            comment("// note", locate(source, 8)),
-                        ),
-                    ],
-                    locate(source, 0),
-                ),
+                keyPath([identifier("value", 0), withInner(index(0, 5), comment("// note", 8))], 0),
                 "=",
-                int(1, locate(source, 23)),
-                locate(source, 0),
+                int(1, 23),
+                0,
             ),
         );
     });
@@ -4402,25 +3282,19 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 string(
                     [
                         withInner(
-                            embedded(
-                                variable(
-                                    [varKey("$name", false, locate(source, 23))],
-                                    locate(source, 23),
-                                ),
-                                locate(source, 9),
-                            ),
-                            comment("// note", locate(source, 13)),
+                            embedded(variable([varKey("$name", false, 23)], 23), 9),
+                            comment("// note", 13),
                         ),
                     ],
                     false,
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4431,25 +3305,19 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 string(
                     [
                         withInner(
-                            embedded(
-                                variable(
-                                    [varKey("$name", false, locate(source, 11))],
-                                    locate(source, 11),
-                                ),
-                                locate(source, 9),
-                            ),
-                            comment("// note", locate(source, 18)),
+                            embedded(variable([varKey("$name", false, 11)], 11), 9),
+                            comment("// note", 18),
                         ),
                     ],
                     false,
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4460,22 +3328,13 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
-                    [
-                        withInner(
-                            branch(
-                                int(1, locate(source, 28)),
-                                locate(source, 9),
-                                bool(true, locate(source, 9)),
-                            ),
-                            comment("// note", locate(source, 15)),
-                        ),
-                    ],
-                    locate(source, 8),
+                    [withInner(branch(int(1, 28), bool(true, 9), 9), comment("// note", 15))],
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4486,25 +3345,22 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 string(
                     [
                         embedded(
                             withTrailing(
-                                variable(
-                                    [varKey("$name", false, locate(source, 11))],
-                                    locate(source, 11),
-                                ),
-                                comment("// note", locate(source, 17)),
+                                variable([varKey("$name", false, 11)], 11),
+                                comment("// note", 17),
                             ),
-                            locate(source, 9),
+                            9,
                         ),
                     ],
                     false,
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4515,22 +3371,14 @@ describe("Comment attachment", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 string(
-                    [
-                        embedded(
-                            withLeading(
-                                createBadExpression(locate(source, 20)),
-                                comment("// only", locate(source, 12)),
-                            ),
-                            locate(source, 9),
-                        ),
-                    ],
+                    [embedded(withLeading(createBadExpression(20), comment("// only", 12)), 9)],
                     false,
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4541,25 +3389,19 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         branch(
-                            withLeading(
-                                int(1, locate(source, 36)),
-                                comment("// value", locate(source, 26)),
-                            ),
-                            locate(source, 9),
-                            withTrailing(
-                                bool(true, locate(source, 9)),
-                                comment("// cond", locate(source, 14)),
-                            ),
+                            withLeading(int(1, 36), comment("// value", 26)),
+                            withTrailing(bool(true, 9), comment("// cond", 14)),
+                            9,
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4567,13 +3409,7 @@ describe("Comment attachment", () => {
     test("attaches an inline comment after a directive to the directive", () => {
         const source = "@noop // note\n";
 
-        assertDocument(
-            source,
-            withTrailing(
-                directive("@noop", [], locate(source, 0)),
-                comment("// note", locate(source, 6)),
-            ),
-        );
+        assertDocument(source, withTrailing(directive("@noop", [], 0), comment("// note", 6)));
     });
 
     test("attaches a comment after a trailing array comma to the array", () => {
@@ -4582,13 +3418,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(
-                    array([int(1, locate(source, 9))], locate(source, 8)),
-                    comment("// tail", locate(source, 12)),
-                ),
-                locate(source, 0),
+                withInner(array([int(1, 9)], 8), comment("// tail", 12)),
+                0,
             ),
         );
     });
@@ -4599,13 +3432,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                withInner(
-                    modifier("trim", [int(1, locate(source, 13))], locate(source, 8)),
-                    comment("// tail", locate(source, 16)),
-                ),
-                locate(source, 0),
+                withInner(modifier("trim", [int(1, 13)], 8), comment("// tail", 16)),
+                0,
             ),
         );
     });
@@ -4616,18 +3446,10 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                resolver(
-                    [
-                        withInner(
-                            branch(int(1, locate(source, 9)), locate(source, 9)),
-                            comment("// footer", locate(source, 12)),
-                        ),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                resolver([withInner(branch(int(1, 9), undefined, 9), comment("// footer", 12))], 8),
+                0,
             ),
         );
     });
@@ -4638,23 +3460,18 @@ describe("Comment attachment", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
                         withTrailing(
-                            keyValue(
-                                keyPath([identifier("a", locate(source, 10))], locate(source, 10)),
-                                "=",
-                                int(1, locate(source, 14)),
-                                locate(source, 10),
-                            ),
-                            comment("// tail", locate(source, 17)),
+                            keyValue(keyPath([identifier("a", 10)], 10), "=", int(1, 14), 10),
+                            comment("// tail", 17),
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4664,17 +3481,12 @@ describe("Error recovery", () => {
     test("produces a bad expression for an invalid value", () => {
         assertRecoveringDocument(
             "value = ",
-            keyValue(
-                keyPath([identifier("value", loc(0))], loc(0)),
-                "=",
-                createBadExpression(loc(8)),
-                loc(0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(8), 0),
         );
     });
 
     test("produces a bad statement for an invalid statement start", () => {
-        assertRecoveringDocument("= 1", createBadStatement(loc(0)));
+        assertRecoveringDocument("= 1", createBadStatement(0));
     });
 
     test("recovers an array item at the next comma", () => {
@@ -4683,17 +3495,10 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [
-                        int(1, locate(source, 9)),
-                        createBadExpression(locate(source, 12)),
-                        int(2, locate(source, 15)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([int(1, 9), createBadExpression(12), int(2, 15)], 8),
+                0,
             ),
         );
     });
@@ -4703,13 +3508,8 @@ describe("Error recovery", () => {
 
         assertRecoveringDocument(
             source,
-            createBadStatement(locate(source, 0)),
-            keyValue(
-                keyPath([identifier("key", locate(source, 2))], locate(source, 2)),
-                "=",
-                int(1, locate(source, 8)),
-                locate(source, 2),
-            ),
+            createBadStatement(0),
+            keyValue(keyPath([identifier("key", 2)], 2), "=", int(1, 8), 2),
         );
     });
 
@@ -4719,21 +3519,16 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
-                        createBadStatement(locate(source, 10)),
-                        keyValue(
-                            keyPath([identifier("key", locate(source, 15))], locate(source, 15)),
-                            "=",
-                            int(2, locate(source, 21)),
-                            locate(source, 15),
-                        ),
+                        createBadStatement(10),
+                        keyValue(keyPath([identifier("key", 15)], 15), "=", int(2, 21), 15),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4744,21 +3539,16 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
-                        createBadStatement(locate(source, 10)),
-                        keyValue(
-                            keyPath([identifier("key", locate(source, 15))], locate(source, 15)),
-                            "=",
-                            int(2, locate(source, 21)),
-                            locate(source, 15),
-                        ),
+                        createBadStatement(10),
+                        keyValue(keyPath([identifier("key", 15)], 15), "=", int(2, 21), 15),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4769,13 +3559,10 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [int(1, locate(source, 9)), createBadExpression(locate(source, 12))],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([int(1, 9), createBadExpression(12)], 8),
+                0,
             ),
         );
     });
@@ -4786,18 +3573,10 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier(
-                    "trim",
-                    [
-                        int(1, locate(source, 13)),
-                        createBadExpression(locate(source, 16)),
-                        int(2, locate(source, 19)),
-                    ],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                modifier("trim", [int(1, 13), createBadExpression(16), int(2, 19)], 8),
+                0,
             ),
         );
     });
@@ -4808,21 +3587,17 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
-                        branch(
-                            int(1, locate(source, 17)),
-                            locate(source, 9),
-                            bool(true, locate(source, 9)),
-                        ),
-                        branch(createBadExpression(locate(source, 21)), locate(source, 21)),
-                        branch(int(2, locate(source, 25)), locate(source, 25)),
+                        branch(int(1, 17), bool(true, 9), 9),
+                        branch(createBadExpression(21), undefined, 21),
+                        branch(int(2, 25), undefined, 25),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4833,24 +3608,16 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 array(
                     [
-                        modifier(
-                            "trim",
-                            [
-                                int(1, locate(source, 14)),
-                                createBadExpression(locate(source, 17)),
-                                int(2, locate(source, 20)),
-                            ],
-                            locate(source, 9),
-                        ),
-                        int(3, locate(source, 24)),
+                        modifier("trim", [int(1, 14), createBadExpression(17), int(2, 20)], 9),
+                        int(3, 24),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4861,14 +3628,10 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                string(
-                    [embedded(createBadExpression(locate(source, 11)), locate(source, 9))],
-                    false,
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                string([embedded(createBadExpression(11), 9)], false, 8),
+                0,
             ),
         );
     });
@@ -4879,10 +3642,10 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array([createBadExpression(locate(source, 12))], locate(source, 8)),
-                locate(source, 0),
+                array([createBadExpression(12)], 8),
+                0,
             ),
         );
     });
@@ -4893,23 +3656,16 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
-                        branch(
-                            string([text("a", locate(source, 15))], false, locate(source, 14)),
-                            locate(source, 9),
-                            createBadExpression(locate(source, 9)),
-                        ),
-                        branch(
-                            string([text("b", locate(source, 21))], false, locate(source, 20)),
-                            locate(source, 20),
-                        ),
+                        branch(string([text("a", 15)], false, 14), createBadExpression(9), 9),
+                        branch(string([text("b", 21)], false, 20), undefined, 20),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4919,12 +3675,7 @@ describe("Error recovery", () => {
 
         assertRecoveringDocument(
             source,
-            keyValue(
-                keyPath([createBadExpression(locate(source, 0))], locate(source, 0)),
-                "=",
-                int(1, locate(source, 5)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([createBadExpression(0)], 0), "=", int(1, 5), 0),
         );
     });
 
@@ -4934,24 +3685,16 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 block(
                     [
-                        withLeading(
-                            createBadStatement(locate(source, 16)),
-                            comment("// c", locate(source, 10)),
-                        ),
-                        keyValue(
-                            keyPath([identifier("key", locate(source, 21))], locate(source, 21)),
-                            "=",
-                            int(2, locate(source, 27)),
-                            locate(source, 21),
-                        ),
+                        withLeading(createBadStatement(16), comment("// c", 10)),
+                        keyValue(keyPath([identifier("key", 21)], 21), "=", int(2, 27), 21),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -4962,16 +3705,10 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath(
-                    [
-                        identifier("value", locate(source, 0)),
-                        createBadExpression(locate(source, 6)),
-                    ],
-                    locate(source, 0),
-                ),
+                keyPath([identifier("value", 0), createBadExpression(6)], 0),
                 "=",
-                int(1, locate(source, 11)),
-                locate(source, 0),
+                int(1, 11),
+                0,
             ),
         );
     });
@@ -4982,13 +3719,10 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [createBadExpression(locate(source, 9)), int(2, locate(source, 16))],
-                    locate(source, 8),
-                ),
-                locate(source, 0),
+                array([createBadExpression(9), int(2, 16)], 8),
+                0,
             ),
         );
     });
@@ -4999,18 +3733,18 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 resolver(
                     [
                         withLeading(
-                            branch(createBadExpression(locate(source, 18)), locate(source, 18)),
-                            comment("// only", locate(source, 10)),
+                            branch(createBadExpression(18), undefined, 18),
+                            comment("// only", 10),
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -5020,12 +3754,7 @@ describe("Error recovery", () => {
 
         assertRecoveringDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                createBadExpression(locate(source, 13)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(13), 0),
         );
     });
 
@@ -5034,12 +3763,7 @@ describe("Error recovery", () => {
 
         assertRecoveringDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                createBadExpression(locate(source, 15)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(15), 0),
         );
     });
 
@@ -5048,12 +3772,7 @@ describe("Error recovery", () => {
 
         assertRecoveringDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                createBadExpression(locate(source, 14)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(14), 0),
         );
     });
 
@@ -5062,12 +3781,7 @@ describe("Error recovery", () => {
 
         assertRecoveringDocument(
             source,
-            keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
-                "=",
-                createBadExpression(locate(source, 10)),
-                locate(source, 0),
-            ),
+            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(10), 0),
         );
     });
 
@@ -5077,19 +3791,13 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 array(
-                    [
-                        withTrailing(
-                            createBadExpression(locate(source, 9)),
-                            comment("// note", locate(source, 11)),
-                        ),
-                        int(2, locate(source, 21)),
-                    ],
-                    locate(source, 8),
+                    [withTrailing(createBadExpression(9), comment("// note", 11)), int(2, 21)],
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -5100,27 +3808,23 @@ describe("Error recovery", () => {
         assertRecoveringDocument(
             source,
             keyValue(
-                keyPath([identifier("value", locate(source, 0))], locate(source, 0)),
+                keyPath([identifier("value", 0)], 0),
                 "=",
                 directive(
                     "@d",
                     [
                         resolver(
                             [
-                                branch(
-                                    int(1, locate(source, 20)),
-                                    locate(source, 12),
-                                    bool(true, locate(source, 12)),
-                                ),
-                                branch(createBadExpression(locate(source, 24)), locate(source, 24)),
-                                branch(int(2, locate(source, 28)), locate(source, 28)),
+                                branch(int(1, 20), bool(true, 12), 12),
+                                branch(createBadExpression(24), undefined, 24),
+                                branch(int(2, 28), undefined, 28),
                             ],
-                            locate(source, 11),
+                            11,
                         ),
                     ],
-                    locate(source, 8),
+                    8,
                 ),
-                locate(source, 0),
+                0,
             ),
         );
     });
@@ -5144,7 +3848,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("throws a BconfError with structured location and found token", () => {
-        const error = getThrown(() => parseStrict("value = "));
+        const error = getThrown(() => parse("value = "));
         expect(error).toBeDefined();
         const failure = error as BconfError<"syntax.expected-value">;
         expect(failure).toBeInstanceOf(BconfError);
@@ -5155,7 +3859,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("attaches an explicit filename", () => {
-        const error = getThrown(() => parseStrict("value = ", { filename: "main.bconf" }));
+        const error = getThrown(() => parse("value = ", { filename: "main.bconf" }));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.filename).toBe("main.bconf");
@@ -5218,7 +3922,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("reports missing whitespace before a directive argument", () => {
-        const error = getThrown(() => parseStrict('@allow"x"'));
+        const error = getThrown(() => parse('@allow"x"'));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("syntax.missing-whitespace");
@@ -5226,10 +3930,456 @@ describe("Parser diagnostics", () => {
     });
 
     test("reports an unclosed embedded value", () => {
-        const error = getThrown(() => parseStrict('value = "a${1'));
+        const error = getThrown(() => parse('value = "a${1'));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("syntax.unclosed");
         expect(error.params).toStrictEqual({ construct: "embedded value", expected: "`}`" });
+    });
+});
+
+const endPositionCommentKeys = new Set([
+    "leadingComments",
+    "trailingComments",
+    "innerComments",
+    "comments",
+]);
+
+type EndPositionNode = { type: string; start: number; end?: number };
+
+function parseWithEnds(source: string): DocumentNode {
+    return new Parser(source, { recover: true, endPositions: true }).parseDocument();
+}
+
+function nodeAt(root: unknown, path: (string | number)[]): EndPositionNode {
+    let current: unknown = root;
+    for (const step of path) {
+        current = (current as Record<string, unknown>)[String(step)];
+    }
+    return current as EndPositionNode;
+}
+
+function rangeEnd(node: EndPositionNode): number {
+    if (typeof node.end !== "number") {
+        throw new Error("Expected the node to have an end offset");
+    }
+    return node.end;
+}
+
+function endPositionSlice(source: string, node: EndPositionNode): string {
+    return source.slice(node.start, rangeEnd(node));
+}
+
+function isEndPositionNode(value: unknown): value is EndPositionNode {
+    if (value === null || typeof value !== "object") {
+        return false;
+    }
+
+    const candidate = value as { type?: unknown; start?: unknown };
+    return typeof candidate.type === "string" && typeof candidate.start === "number";
+}
+
+function structuralChildren(node: Record<string, unknown>): EndPositionNode[] {
+    const children: EndPositionNode[] = [];
+    for (const [key, value] of Object.entries(node)) {
+        if (key === "start" || key === "end" || endPositionCommentKeys.has(key)) {
+            continue;
+        }
+
+        if (Array.isArray(value)) {
+            for (const item of value) {
+                if (isEndPositionNode(item)) {
+                    children.push(item);
+                }
+            }
+            continue;
+        }
+
+        if (isEndPositionNode(value)) {
+            children.push(value);
+        }
+    }
+    return children;
+}
+
+function assertEndPositionRanges(source: string, document: DocumentNode): void {
+    const visit = (value: unknown): void => {
+        if (Array.isArray(value)) {
+            for (const item of value) {
+                visit(item);
+            }
+            return;
+        }
+
+        if (value === null || typeof value !== "object") {
+            return;
+        }
+
+        if (isEndPositionNode(value)) {
+            const end = rangeEnd(value);
+            expect(value.start).toBeLessThanOrEqual(end);
+            expect(end).toBeLessThanOrEqual(source.length);
+
+            const children = structuralChildren(value);
+            for (const child of children) {
+                expect(child.start).toBeGreaterThanOrEqual(value.start);
+                expect(rangeEnd(child)).toBeLessThanOrEqual(end);
+            }
+
+            for (let position = 1; position < children.length; position++) {
+                const previous = children[position - 1];
+                const current = children[position];
+                if (previous === undefined || current === undefined) {
+                    throw new Error("Expected two sibling nodes");
+                }
+
+                const previousEnd = rangeEnd(previous);
+                const currentEnd = rangeEnd(current);
+                const ordered =
+                    previousEnd <= current.start ||
+                    (previous.start === current.start && previousEnd === currentEnd);
+                expect(ordered).toBe(true);
+            }
+        }
+
+        for (const [key, child] of Object.entries(value)) {
+            if (key !== "start" && key !== "end") {
+                visit(child);
+            }
+        }
+    };
+
+    visit(document);
+}
+
+describe("End positions", () => {
+    type EndCase = {
+        name: string;
+        source: string;
+        path: (string | number)[];
+        expected: string;
+    };
+
+    const endCases: EndCase[] = [
+        { name: "document", source: "a = 1\n", path: [], expected: "a = 1\n" },
+        { name: "empty document", source: "", path: [], expected: "" },
+        { name: "key-value", source: "a = 1 // tail\n", path: ["body", 0], expected: "a = 1" },
+        { name: "key path", source: "a = 1 // tail\n", path: ["body", 0, "path"], expected: "a" },
+        {
+            name: "identifier",
+            source: "a = 1 // tail\n",
+            path: ["body", 0, "path", "segments", 0],
+            expected: "a",
+        },
+        { name: "integer", source: "a = 1 // tail\n", path: ["body", 0, "value"], expected: "1" },
+        {
+            name: "trailing comment",
+            source: "a = 1 // tail\n",
+            path: ["body", 0, "trailingComments", 0],
+            expected: "// tail",
+        },
+        { name: "shorthand key-value", source: "debug", path: ["body", 0], expected: "debug" },
+        {
+            name: "shorthand key path",
+            source: "debug",
+            path: ["body", 0, "path"],
+            expected: "debug",
+        },
+        {
+            name: "shorthand implied true",
+            source: "debug",
+            path: ["body", 0, "value"],
+            expected: "debug",
+        },
+        {
+            name: "quoted key",
+            source: '"a b" = 1',
+            path: ["body", 0, "path", "segments", 0],
+            expected: '"a b"',
+        },
+        {
+            name: "key path with index",
+            source: "a.b[0] = 1",
+            path: ["body", 0, "path"],
+            expected: "a.b[0]",
+        },
+        { name: "string", source: 'a = "hi"', path: ["body", 0, "value"], expected: '"hi"' },
+        {
+            name: "text chunk",
+            source: 'a = "hi"',
+            path: ["body", 0, "value", "chunks", 0],
+            expected: "hi",
+        },
+        {
+            name: "escape sequence chunk",
+            source: String.raw`a = "\n"`,
+            path: ["body", 0, "value", "chunks", 0],
+            expected: String.raw`\n`,
+        },
+        {
+            name: "embedded value chunk",
+            source: 'a = "${$name}"',
+            path: ["body", 0, "value", "chunks", 0],
+            expected: "${$name}",
+        },
+        {
+            name: "variable",
+            source: 'a = "${$name}"',
+            path: ["body", 0, "value", "chunks", 0, "value"],
+            expected: "$name",
+        },
+        {
+            name: "variable key component",
+            source: 'a = "${$name}"',
+            path: ["body", 0, "value", "chunks", 0, "value", "segments", 0],
+            expected: "$name",
+        },
+        {
+            name: "multi-line string with CRLF",
+            source: 'a = """x\r\ny"""',
+            path: ["body", 0, "value"],
+            expected: '"""x\r\ny"""',
+        },
+        {
+            name: "text chunk with CRLF",
+            source: 'a = """x\r\ny"""',
+            path: ["body", 0, "value", "chunks", 0],
+            expected: "x\r\ny",
+        },
+        { name: "array", source: "a = [1, 2]", path: ["body", 0, "value"], expected: "[1, 2]" },
+        {
+            name: "array with comment",
+            source: "a = [1, // one\n 2]",
+            path: ["body", 0, "value"],
+            expected: "[1, // one\n 2]",
+        },
+        {
+            name: "comment inside array",
+            source: "a = [1, // one\n 2]",
+            path: ["body", 0, "value", "values", 1, "leadingComments", 0],
+            expected: "// one",
+        },
+        {
+            name: "comment after array item",
+            source: "a = [1\n // note\n , 2]",
+            path: ["body", 0, "value", "innerComments", 0],
+            expected: "// note",
+        },
+        {
+            name: "block",
+            source: "a = { b = 1 }",
+            path: ["body", 0, "value"],
+            expected: "{ b = 1 }",
+        },
+        {
+            name: "block with comment",
+            source: "a = {\n // c\n}",
+            path: ["body", 0, "value"],
+            expected: "{\n // c\n}",
+        },
+        {
+            name: "comment inside block",
+            source: "a = {\n // c\n}",
+            path: ["body", 0, "value", "innerComments", 0],
+            expected: "// c",
+        },
+        {
+            name: "modifier",
+            source: "a = trim(1, 2)",
+            path: ["body", 0, "value"],
+            expected: "trim(1, 2)",
+        },
+        {
+            name: "comment inside modifier",
+            source: "a = trim(\n // c\n)",
+            path: ["body", 0, "value", "innerComments", 0],
+            expected: "// c",
+        },
+        {
+            name: "resolver",
+            source: "a = (true => 1 | 2)",
+            path: ["body", 0, "value"],
+            expected: "(true => 1 | 2)",
+        },
+        {
+            name: "conditional resolver branch",
+            source: "a = (true => 1 | 2)",
+            path: ["body", 0, "value", "branches", 0],
+            expected: "true => 1",
+        },
+        {
+            name: "unconditional resolver branch",
+            source: "a = (true => 1 | 2)",
+            path: ["body", 0, "value", "branches", 1],
+            expected: "2",
+        },
+        {
+            name: "comment inside resolver",
+            source: "a = (| // c\n 2\n)",
+            path: ["body", 0, "value", "branches", 0, "leadingComments", 0],
+            expected: "// c",
+        },
+        {
+            name: "index key component",
+            source: "a[0] = 1",
+            path: ["body", 0, "path", "segments", 1],
+            expected: "[0]",
+        },
+        {
+            name: "index key component with comment",
+            source: "a[0 // c\n] = 1",
+            path: ["body", 0, "path", "segments", 1],
+            expected: "[0 // c\n]",
+        },
+        {
+            name: "float across tokens",
+            source: "a = 1.5e3",
+            path: ["body", 0, "value"],
+            expected: "1.5e3",
+        },
+        { name: "boolean", source: "a = true", path: ["body", 0, "value"], expected: "true" },
+        { name: "null", source: "a = null", path: ["body", 0, "value"], expected: "null" },
+        { name: "directive", source: "@noop", path: ["body", 0], expected: "@noop" },
+        {
+            name: "directive with arguments",
+            source: '@allow "a" "b"',
+            path: ["body", 0],
+            expected: '@allow "a" "b"',
+        },
+        { name: "nested directive", source: "@a 1 @b 2", path: ["body", 0], expected: "@a 1 @b 2" },
+        {
+            name: "nested directive node",
+            source: "@a 1 @b 2",
+            path: ["body", 0, "args", 1],
+            expected: "@b 2",
+        },
+        {
+            name: "spread",
+            source: "a = [...$items]",
+            path: ["body", 0, "value", "values", 0],
+            expected: "...$items",
+        },
+        {
+            name: "spread source",
+            source: "a = [...$items]",
+            path: ["body", 0, "value", "values", 0, "source"],
+            expected: "$items",
+        },
+        {
+            name: "zero-width bad expression",
+            source: "value = ",
+            path: ["body", 0, "value"],
+            expected: "",
+        },
+        { name: "bad statement", source: "= 1\n", path: ["body", 0], expected: "= 1" },
+        {
+            name: "bad array item",
+            source: "value = [1, =, 2]",
+            path: ["body", 0, "value", "values", 1],
+            expected: "=",
+        },
+        {
+            name: "bad node stops before trivia",
+            source: "value = = 1 // c\n",
+            path: ["body", 0, "value"],
+            expected: "= 1",
+        },
+        {
+            name: "bad node trailing comment",
+            source: "value = = 1 // c\n",
+            path: ["body", 0, "value", "trailingComments", 0],
+            expected: "// c",
+        },
+        {
+            name: "document footer",
+            source: "a = 1\n// footer\n",
+            path: [],
+            expected: "a = 1\n// footer\n",
+        },
+        {
+            name: "document footer comment",
+            source: "a = 1\n// footer\n",
+            path: ["comments", 0],
+            expected: "// footer",
+        },
+    ];
+
+    test.each(endCases)("$name", (testCase) => {
+        const document = parseWithEnds(testCase.source);
+        expect(endPositionSlice(testCase.source, nodeAt(document, testCase.path))).toBe(
+            testCase.expected,
+        );
+    });
+
+    test("every child range is inside its parent and siblings do not overlap", () => {
+        const sources = [
+            'a = 1\nb = "two"\n',
+            'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
+            'value = [1, "two", true, null, [3]]',
+            'value = trim(lower(" X "), 2)',
+            'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
+            "value = { ...$base, ...{ a = 1 } }",
+            "@import [1, 2] { $host }\nnext = 1\n",
+            'value = "Hello, ${$name} ${trim(" x ")} ${(true => "a" | "b")}"',
+            'value = """line one\r\nline two ${$x}"""',
+            'foo[0].bar["key"] = $config.hosts[1].name',
+            String.raw`value = "\n\u0041"`,
+            "// lead\nvalue = 1 // tail\n// footer\n",
+            "value = ",
+            "= 1\n",
+            "value = [1, =, 2]",
+            "value = { a = 1",
+            "value = trim(1 2)",
+            "value = (true => 1",
+            'value = "unterminated',
+            "value[abc] = 1",
+            'value = "${$x"',
+            "a = 1 b = 2",
+            "// first\x7Fsecond\nkey = 1\n",
+            "value = [1,,2]",
+            "value = { = 1 }",
+            'value = (1 => "a" | "b")',
+            "value[0 // comment",
+        ];
+
+        for (const source of sources) {
+            assertEndPositionRanges(source, parseWithEnds(source));
+        }
+    });
+
+    test("leaves every node without an end property when the option is off", () => {
+        const sources = [
+            'a = 1\nb = "two"\n',
+            'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
+            'value = [1, "two", true, null, [3]]',
+            'value = trim(lower(" X "), 2)',
+            'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
+            "value = { ...$base\n ...{ a = 1 }\n }",
+            "@import [1, 2] { $host }\nnext = 1\n",
+            'value = "Hello, ${$name}"',
+            "a[0] = 1",
+        ];
+
+        const visit = (value: unknown): void => {
+            if (Array.isArray(value)) {
+                for (const item of value) {
+                    visit(item);
+                }
+                return;
+            }
+
+            if (value === null || typeof value !== "object") {
+                return;
+            }
+
+            expect(Object.hasOwn(value, "end")).toBe(false);
+            for (const child of Object.values(value as Record<string, unknown>)) {
+                visit(child);
+            }
+        };
+
+        for (const source of sources) {
+            visit(parse(source));
+        }
     });
 });

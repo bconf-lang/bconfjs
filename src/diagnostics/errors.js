@@ -23,7 +23,6 @@ export class BconfError extends Error {
     /** @type {SourceLocation | undefined} */ loc;
     /** @type {string | undefined} */ filename;
     /** @type {RelatedInformation[] | undefined} */ related;
-    /** @type {number | undefined} */ length;
 
     /**
      * @param {C} code
@@ -41,7 +40,6 @@ export class BconfError extends Error {
         this.loc = opts.loc;
         this.filename = opts.filename;
         this.related = opts.related;
-        this.length = opts.length;
     }
 
     /** @returns {string} */
@@ -69,9 +67,6 @@ export class BconfError extends Error {
         }
         if (this.related !== undefined) {
             diagnostic.related = this.related;
-        }
-        if (this.length !== undefined) {
-            diagnostic.length = this.length;
         }
 
         return diagnostic;

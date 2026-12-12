@@ -7,14 +7,17 @@ export default defineConfig({
             {
                 test: {
                     name: "node",
-                    include: ["src/**/*.test.ts"],
+                    // Vite turns every export into a getter, which roughly doubles parse times in
+                    // benchmarks. Nothing here needs its transforms, so use Node's own loader.
+                    experimental: { viteModuleRunner: false },
+                    include: ["src/**/*.test.ts", "bench/**/*.test.js"],
                     exclude: ["src/**/*.browser.test.ts"],
                 },
             },
             {
                 test: {
                     name: "browser",
-                    include: ["src/**/*.test.ts"],
+                    include: ["src/**/*.test.ts", "bench/**/*.test.js"],
                     exclude: ["src/**/*.node.test.ts"],
                     browser: {
                         enabled: true,

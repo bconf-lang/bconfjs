@@ -17,6 +17,6 @@
         "erasableSyntaxOnly": true,
         "skipLibCheck": false
     },
-    "include": ["src/**/*.js", "src/**/*.ts"],
+    "include": ["src/**/*.js", "src/**/*.ts", "bench/**/*.js"],
     "exclude": ["src/**/*.browser.js", "src/**/*.browser.ts"]
 }

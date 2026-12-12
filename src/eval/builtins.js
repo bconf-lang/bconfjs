@@ -12,6 +12,10 @@
  *   StringLiteralNode
  * } from "../ast/index.d.ts"
  * @import {
+ *   ErrorCode,
+ *   ErrorParams
+ * } from "../diagnostics/types.d.ts"
+ * @import {
  *   DirectiveFn,
  *   DirectiveResult,
  *   EvaluatedValue,
@@ -34,10 +38,21 @@ import {
     createTextChunk,
     createVariableKeyComponent,
 } from "../ast/builders.js";
-import { ErrorCode } from "../diagnostics/constants.js";
-import { describeValue } from "../diagnostics/utils.js";
+import { BconfError } from "../diagnostics/errors.js";
+import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
 import { isFloatNumberSource, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
 import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
+
+/**
+ * @template {ErrorCode} C
+ * @param {EvaluationContext} ctx
+ * @param {C} code
+ * @param {ErrorParams[C]} params
+ * @returns {never}
+ */
+function fail(ctx, code, params) {
+    throw new BconfError(code, params, { loc: ctx.loc });
+}
 
 /**
  * @param {string} value
@@ -77,25 +92,17 @@ function expectArgs(args, min, max, name, ctx) {
                 : max === Number.POSITIVE_INFINITY
                   ? `at least ${min}`
                   : `${min}-${max}`;
-        ctx.fail(ErrorCode.EVAL_ARG_COUNT, { fn: name, expected, actual: args.length });
+        fail(ctx, "eval.argument-count", { name: `${name}()`, expected, actual: args.length });
     }
 }
 
 /**
  * @param {EvaluatedValue[]} args
  * @param {number} index
- * @param {string} name
- * @param {EvaluationContext} ctx
  * @returns {EvaluatedValue}
  */
-function arg(args, index, name, ctx) {
-    const value = args[index];
-
-    if (value === undefined) {
-        return ctx.fail(ErrorCode.EVAL_ARG_MISSING, { fn: name, position: index + 1 });
-    }
-
-    return value;
+function arg(args, index) {
+    return /** @type {EvaluatedValue} */ (args[index]);
 }
 
 /**
@@ -107,8 +114,8 @@ function arg(args, index, name, ctx) {
  */
 function expectString(value, name, position, ctx) {
     if (value.type !== "string") {
-        ctx.fail(ErrorCode.EVAL_ARG_TYPE, {
-            fn: name,
+        fail(ctx, "eval.argument-type", {
+            name: `${name}()`,
             position,
             expected: "a string",
             actual: describeValue(value),
@@ -127,8 +134,8 @@ function expectString(value, name, position, ctx) {
  */
 function expectNumber(value, name, position, ctx) {
     if (value.type !== "int" && value.type !== "float") {
-        ctx.fail(ErrorCode.EVAL_ARG_TYPE, {
-            fn: name,
+        fail(ctx, "eval.argument-type", {
+            name: `${name}()`,
             position,
             expected: "a number",
             actual: describeValue(value),
@@ -147,8 +154,8 @@ function expectNumber(value, name, position, ctx) {
  */
 function expectBoolean(value, name, position, ctx) {
     if (value.type !== "boolean") {
-        ctx.fail(ErrorCode.EVAL_ARG_TYPE, {
-            fn: name,
+        fail(ctx, "eval.argument-type", {
+            name: `${name}()`,
             position,
             expected: "a boolean",
             actual: describeValue(value),
@@ -167,8 +174,8 @@ function expectBoolean(value, name, position, ctx) {
  */
 function expectBlock(value, name, position, ctx) {
     if (value.type !== "block") {
-        ctx.fail(ErrorCode.EVAL_ARG_TYPE, {
-            fn: name,
+        fail(ctx, "eval.argument-type", {
+            name: `${name}()`,
             position,
             expected: "a block",
             actual: describeValue(value),
@@ -217,19 +224,25 @@ function toNumber(value, ctx) {
         case "string": {
             const source = stringValue(value);
             if (!VALID_NUMBER_REGEX.test(source)) {
-                return ctx.fail(ErrorCode.EVAL_NUMBER_INVALID_STRING, { value: source });
+                return fail(ctx, "eval.invalid-conversion", {
+                    value: `string ${quoteLiteral(source)}`,
+                    target: "a number",
+                });
             }
 
             const number = parseNumericLiteral(source);
             if (!Number.isFinite(number)) {
-                return ctx.fail(ErrorCode.EVAL_NUMBER_INVALID_STRING, { value: source });
+                return fail(ctx, "eval.invalid-conversion", {
+                    value: `string ${quoteLiteral(source)}`,
+                    target: "a number",
+                });
             }
 
             return { value: number, isFloat: isFloatNumberSource(source) };
         }
         default:
-            return ctx.fail(ErrorCode.EVAL_VALUE_CONVERSION, {
-                actual: describeValue(value),
+            return fail(ctx, "eval.invalid-conversion", {
+                value: describeValue(value),
                 target: "a number",
             });
     }
@@ -244,7 +257,7 @@ export const builtinModifiers = {
      */
     ref(args, ctx) {
         expectArgs(args, 1, 1, "ref", ctx);
-        return ctx.resolveKeyPath(expectString(arg(args, 0, "ref", ctx), "ref", 1, ctx));
+        return ctx.resolveKeyPath(expectString(arg(args, 0), "ref", 1, ctx));
     },
 
     /**
@@ -255,7 +268,7 @@ export const builtinModifiers = {
     defined(args, ctx) {
         expectArgs(args, 1, 1, "defined", ctx);
         return ctx
-            .hasKeyPath(expectString(arg(args, 0, "defined", ctx), "defined", 1, ctx))
+            .hasKeyPath(expectString(arg(args, 0), "defined", 1, ctx))
             .then((defined) => createBooleanLiteralNode(defined, ctx.loc));
     },
 
@@ -266,11 +279,11 @@ export const builtinModifiers = {
      */
     env(args, ctx) {
         expectArgs(args, 1, 1, "env", ctx);
-        const name = expectString(arg(args, 0, "env", ctx), "env", 1, ctx);
+        const name = expectString(arg(args, 0), "env", 1, ctx);
         const value = ctx.env[name];
 
         if (value === undefined) {
-            return ctx.fail(ErrorCode.EVAL_ENV_MISSING, { name });
+            return fail(ctx, "eval.missing-env", { name });
         }
 
         return makeString(value, ctx);
@@ -283,12 +296,12 @@ export const builtinModifiers = {
      */
     string(args, ctx) {
         expectArgs(args, 1, 1, "string", ctx);
-        const value = arg(args, 0, "string", ctx);
+        const value = arg(args, 0);
         const text = primitiveToString(value);
 
         if (text === undefined) {
-            return ctx.fail(ErrorCode.EVAL_VALUE_CONVERSION, {
-                actual: describeValue(value),
+            return fail(ctx, "eval.invalid-conversion", {
+                value: describeValue(value),
                 target: "a string",
             });
         }
@@ -303,7 +316,7 @@ export const builtinModifiers = {
      */
     number(args, ctx) {
         expectArgs(args, 1, 1, "number", ctx);
-        const number = toNumber(arg(args, 0, "number", ctx), ctx);
+        const number = toNumber(arg(args, 0), ctx);
         return number.isFloat
             ? createFloatLiteralNode(number.value, ctx.loc)
             : createIntLiteralNode(number.value, ctx.loc);
@@ -316,10 +329,7 @@ export const builtinModifiers = {
      */
     int(args, ctx) {
         expectArgs(args, 1, 1, "int", ctx);
-        return createIntLiteralNode(
-            Math.trunc(toNumber(arg(args, 0, "int", ctx), ctx).value),
-            ctx.loc,
-        );
+        return createIntLiteralNode(Math.trunc(toNumber(arg(args, 0), ctx).value), ctx.loc);
     },
 
     /**
@@ -329,7 +339,7 @@ export const builtinModifiers = {
      */
     float(args, ctx) {
         expectArgs(args, 1, 1, "float", ctx);
-        return createFloatLiteralNode(toNumber(arg(args, 0, "float", ctx), ctx).value, ctx.loc);
+        return createFloatLiteralNode(toNumber(arg(args, 0), ctx).value, ctx.loc);
     },
 
     /**
@@ -339,7 +349,7 @@ export const builtinModifiers = {
      */
     bool(args, ctx) {
         expectArgs(args, 1, 1, "bool", ctx);
-        const value = arg(args, 0, "bool", ctx);
+        const value = arg(args, 0);
 
         switch (value.type) {
             case "boolean":
@@ -352,8 +362,8 @@ export const builtinModifiers = {
             case "float":
                 return createBooleanLiteralNode(value.value !== 0, ctx.loc);
             default:
-                return ctx.fail(ErrorCode.EVAL_VALUE_CONVERSION, {
-                    actual: describeValue(value),
+                return fail(ctx, "eval.invalid-conversion", {
+                    value: describeValue(value),
                     target: "a boolean",
                 });
         }
@@ -366,10 +376,7 @@ export const builtinModifiers = {
      */
     eq(args, ctx) {
         expectArgs(args, 2, 2, "eq", ctx);
-        return createBooleanLiteralNode(
-            constrainedEqual(arg(args, 0, "eq", ctx), arg(args, 1, "eq", ctx)),
-            ctx.loc,
-        );
+        return createBooleanLiteralNode(constrainedEqual(arg(args, 0), arg(args, 1)), ctx.loc);
     },
 
     /**
@@ -380,8 +387,7 @@ export const builtinModifiers = {
     lt(args, ctx) {
         expectArgs(args, 2, 2, "lt", ctx);
         return createBooleanLiteralNode(
-            expectNumber(arg(args, 0, "lt", ctx), "lt", 1, ctx) <
-                expectNumber(arg(args, 1, "lt", ctx), "lt", 2, ctx),
+            expectNumber(arg(args, 0), "lt", 1, ctx) < expectNumber(arg(args, 1), "lt", 2, ctx),
             ctx.loc,
         );
     },
@@ -394,8 +400,7 @@ export const builtinModifiers = {
     gt(args, ctx) {
         expectArgs(args, 2, 2, "gt", ctx);
         return createBooleanLiteralNode(
-            expectNumber(arg(args, 0, "gt", ctx), "gt", 1, ctx) >
-                expectNumber(arg(args, 1, "gt", ctx), "gt", 2, ctx),
+            expectNumber(arg(args, 0), "gt", 1, ctx) > expectNumber(arg(args, 1), "gt", 2, ctx),
             ctx.loc,
         );
     },
@@ -407,10 +412,7 @@ export const builtinModifiers = {
      */
     not(args, ctx) {
         expectArgs(args, 1, 1, "not", ctx);
-        return createBooleanLiteralNode(
-            !expectBoolean(arg(args, 0, "not", ctx), "not", 1, ctx),
-            ctx.loc,
-        );
+        return createBooleanLiteralNode(!expectBoolean(arg(args, 0), "not", 1, ctx), ctx.loc);
     },
 
     /**
@@ -449,7 +451,10 @@ export const builtinModifiers = {
             }
         }
 
-        return ctx.fail(ErrorCode.EVAL_COALESCE_NO_NON_NULL);
+        return fail(ctx, "eval.invalid-argument", {
+            name: "coalesce()",
+            detail: "requires at least one non-null argument",
+        });
     },
 
     /**
@@ -459,12 +464,15 @@ export const builtinModifiers = {
      */
     contains(args, ctx) {
         expectArgs(args, 2, 2, "contains", ctx);
-        const source = arg(args, 0, "contains", ctx);
-        const value = arg(args, 1, "contains", ctx);
+        const source = arg(args, 0);
+        const value = arg(args, 1);
 
         if (source.type === "string") {
             if (value.type !== "string") {
-                return ctx.fail(ErrorCode.EVAL_CONTAINS_VALUE_TYPE, {
+                return fail(ctx, "eval.argument-type", {
+                    name: "contains()",
+                    position: 2,
+                    expected: "a string",
                     actual: describeValue(value),
                 });
             }
@@ -482,7 +490,10 @@ export const builtinModifiers = {
             );
         }
 
-        return ctx.fail(ErrorCode.EVAL_CONTAINS_SOURCE_TYPE, {
+        return fail(ctx, "eval.argument-type", {
+            name: "contains()",
+            position: 1,
+            expected: "a string or array",
             actual: describeValue(source),
         });
     },
@@ -494,7 +505,7 @@ export const builtinModifiers = {
      */
     len(args, ctx) {
         expectArgs(args, 1, 1, "len", ctx);
-        const value = arg(args, 0, "len", ctx);
+        const value = arg(args, 0);
 
         if (value.type === "string") {
             return createIntLiteralNode(Array.from(stringValue(value)).length, ctx.loc);
@@ -504,7 +515,12 @@ export const builtinModifiers = {
             return createIntLiteralNode(value.values.length, ctx.loc);
         }
 
-        return ctx.fail(ErrorCode.EVAL_LEN_SOURCE_TYPE, { actual: describeValue(value) });
+        return fail(ctx, "eval.argument-type", {
+            name: "len()",
+            position: 1,
+            expected: "a string or array",
+            actual: describeValue(value),
+        });
     },
 
     /**
@@ -514,7 +530,7 @@ export const builtinModifiers = {
      */
     keys(args, ctx) {
         expectArgs(args, 1, 1, "keys", ctx);
-        const block = expectBlock(arg(args, 0, "keys", ctx), "keys", 1, ctx);
+        const block = expectBlock(arg(args, 0), "keys", 1, ctx);
         const values = block.body
             .filter((statement) => statement.type === "keyValue")
             .map((statement) => {
@@ -532,7 +548,7 @@ export const builtinModifiers = {
      */
     values(args, ctx) {
         expectArgs(args, 1, 1, "values", ctx);
-        const block = expectBlock(arg(args, 0, "values", ctx), "values", 1, ctx);
+        const block = expectBlock(arg(args, 0), "values", 1, ctx);
         return createArrayLiteralNode(
             block.body
                 .filter((statement) => statement.type === "keyValue")
@@ -548,7 +564,7 @@ export const builtinModifiers = {
      */
     entries(args, ctx) {
         expectArgs(args, 1, 1, "entries", ctx);
-        const block = expectBlock(arg(args, 0, "entries", ctx), "entries", 1, ctx);
+        const block = expectBlock(arg(args, 0), "entries", 1, ctx);
         const values = block.body
             .filter((statement) => statement.type === "keyValue")
             .map((statement) => {
@@ -572,7 +588,7 @@ export const builtinModifiers = {
      */
     trim(args, ctx) {
         expectArgs(args, 1, 2, "trim", ctx);
-        const source = expectString(arg(args, 0, "trim", ctx), "trim", 1, ctx);
+        const source = expectString(arg(args, 0), "trim", 1, ctx);
         const optionalSide = args[1];
         const side =
             optionalSide === undefined ? "both" : expectString(optionalSide, "trim", 2, ctx);
@@ -588,7 +604,10 @@ export const builtinModifiers = {
                     ctx,
                 );
             default:
-                return ctx.fail(ErrorCode.EVAL_TRIM_SIDE, { value: side });
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "trim()",
+                    detail: `side must be "start", "end", or "both" but found ${quoteLiteral(side)}`,
+                });
         }
     },
 
@@ -599,10 +618,7 @@ export const builtinModifiers = {
      */
     lower(args, ctx) {
         expectArgs(args, 1, 1, "lower", ctx);
-        return makeString(
-            expectString(arg(args, 0, "lower", ctx), "lower", 1, ctx).toLowerCase(),
-            ctx,
-        );
+        return makeString(expectString(arg(args, 0), "lower", 1, ctx).toLowerCase(), ctx);
     },
 
     /**
@@ -612,10 +628,7 @@ export const builtinModifiers = {
      */
     upper(args, ctx) {
         expectArgs(args, 1, 1, "upper", ctx);
-        return makeString(
-            expectString(arg(args, 0, "upper", ctx), "upper", 1, ctx).toUpperCase(),
-            ctx,
-        );
+        return makeString(expectString(arg(args, 0), "upper", 1, ctx).toUpperCase(), ctx);
     },
 
     /**
@@ -653,12 +666,15 @@ export const builtinModifiers = {
      */
     clamp(args, ctx) {
         expectArgs(args, 3, 3, "clamp", ctx);
-        const value = expectNumber(arg(args, 0, "clamp", ctx), "clamp", 1, ctx);
-        const min = expectNumber(arg(args, 1, "clamp", ctx), "clamp", 2, ctx);
-        const max = expectNumber(arg(args, 2, "clamp", ctx), "clamp", 3, ctx);
+        const value = expectNumber(arg(args, 0), "clamp", 1, ctx);
+        const min = expectNumber(arg(args, 1), "clamp", 2, ctx);
+        const max = expectNumber(arg(args, 2), "clamp", 3, ctx);
 
         if (min > max) {
-            return ctx.fail(ErrorCode.EVAL_CLAMP_RANGE);
+            return fail(ctx, "eval.invalid-argument", {
+                name: "clamp()",
+                detail: "min must be less than or equal to max",
+            });
         }
 
         return makeNumberResult(args, Math.min(Math.max(value, min), max), ctx);
@@ -673,12 +689,22 @@ export const builtinModifiers = {
  */
 async function directiveStringArg(argument, ctx, name) {
     if (argument.type === "identifier") {
-        return ctx.fail(ErrorCode.EVAL_DIRECTIVE_PATH_ARGUMENT, { name });
+        return fail(ctx, "eval.argument-type", {
+            name,
+            position: 1,
+            expected: "a string path",
+            actual: "an identifier",
+        });
     }
 
     const value = await ctx.resolve(argument);
     if (value.type !== "string") {
-        return ctx.fail(ErrorCode.EVAL_DIRECTIVE_PATH_ARGUMENT, { name });
+        return fail(ctx, "eval.argument-type", {
+            name,
+            position: 1,
+            expected: "a string path",
+            actual: describeValue(value),
+        });
     }
 
     return stringValue(value);
@@ -817,19 +843,22 @@ function readImportSelection(selection, ctx) {
                 source.segments.length !== 1 ||
                 first?.type !== "variableKey"
             ) {
-                return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "@import",
                     detail: "a rest binding must use a variable key",
                 });
             }
 
             if (rest !== undefined) {
-                return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "@import",
                     detail: "a rest binding may appear at most once",
                 });
             }
 
             if (index !== selection.body.length - 1) {
-                return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "@import",
                     detail: "a rest binding must be the last item",
                 });
             }
@@ -839,7 +868,8 @@ function readImportSelection(selection, ctx) {
         }
 
         if (statement.type !== "keyValue") {
-            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+            return fail(ctx, "eval.invalid-argument", {
+                name: "@import",
                 detail: "only key paths, variables, and a rest binding are allowed",
             });
         }
@@ -851,19 +881,22 @@ function readImportSelection(selection, ctx) {
                 continue;
             }
 
-            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+            return fail(ctx, "eval.invalid-argument", {
+                name: "@import",
                 detail: "a variable selection must be written as `$name`",
             });
         }
 
         if (!isVariableShorthand(statement)) {
-            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+            return fail(ctx, "eval.invalid-argument", {
+                name: "@import",
                 detail: "a value selection must be a key path without a value",
             });
         }
 
         if (statement.path.segments.some((segment) => segment.type === "variableKey")) {
-            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_INVALID, {
+            return fail(ctx, "eval.invalid-argument", {
+                name: "@import",
                 detail: "a value selection cannot contain a variable key",
             });
         }
@@ -885,14 +918,21 @@ export const builtinDirectives = {
         const [pathArg, selection] = args;
 
         if (args.length < 1 || args.length > 2 || pathArg === undefined) {
-            return ctx.fail(ErrorCode.EVAL_IMPORT_ARG_COUNT);
+            return fail(ctx, "eval.argument-count", {
+                name: "@import",
+                expected: "1-2",
+                actual: args.length,
+            });
         }
 
         const path = await directiveStringArg(pathArg, ctx, "@import");
 
         if (selection !== undefined && selection.type !== "block") {
-            return ctx.fail(ErrorCode.EVAL_IMPORT_SELECTION_TYPE, {
-                actual: selection.type,
+            return fail(ctx, "eval.argument-type", {
+                name: "@import",
+                position: 2,
+                expected: "a block",
+                actual: describeValue(selection),
             });
         }
 
@@ -917,7 +957,7 @@ export const builtinDirectives = {
         for (const keyPath of values) {
             const value = findImportedValue(root, keyPath.segments);
             if (value === undefined) {
-                return ctx.fail(ErrorCode.EVAL_KEY_PATH_NOT_FOUND, {
+                return fail(ctx, "eval.undefined-key", {
                     path: describeSelectionPath(keyPath),
                 });
             }
@@ -939,7 +979,7 @@ export const builtinDirectives = {
         for (const name of variables) {
             const variable = exports.get(name);
             if (variable === undefined) {
-                return ctx.fail(ErrorCode.EVAL_IMPORT_NOT_EXPORTED, {
+                return fail(ctx, "eval.not-exported", {
                     name,
                     path,
                 });
@@ -998,8 +1038,21 @@ export const builtinDirectives = {
     async export(args, ctx) {
         const block = args[0];
 
-        if (args.length !== 1 || block === undefined || block.type !== "block") {
-            return ctx.fail(ErrorCode.EVAL_EXPORT_ARGUMENT);
+        if (args.length !== 1) {
+            return fail(ctx, "eval.argument-count", {
+                name: "@export",
+                expected: "1",
+                actual: args.length,
+            });
+        }
+
+        if (block === undefined || block.type !== "block") {
+            return fail(ctx, "eval.argument-type", {
+                name: "@export",
+                position: 1,
+                expected: "a block",
+                actual: describeValue(block),
+            });
         }
 
         await ctx.runVariableDeclarations(block);

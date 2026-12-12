@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, BconfError } from "../diagnostics/index.js";
+import { BconfError } from "../diagnostics/index.js";
 import { parse } from "../parser/index.js";
 import { Evaluator } from "./index.js";
 import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
@@ -81,7 +81,7 @@ describe("Built-in modifiers", () => {
                 },
             );
 
-            await rejectSource('value = ref("missing.path")', /does not exist/);
+            await rejectSource('value = ref("missing.path")', /Undefined key/);
             await rejectSource('value = defined("a..b")', /Invalid key path/);
             await rejectSource('value = ref("a // x")', /Invalid key path/);
             await rejectSource('value = defined("a // x")', /Invalid key path/);
@@ -232,10 +232,10 @@ describe("Built-in modifiers", () => {
         test("rejects invalid conversion inputs", async () => {
             await rejectSource("value = string({})", /Cannot convert .* to a string/);
             await rejectSource("value = string([1])", /Cannot convert .* to a string/);
-            await rejectSource('value = number("12px")', /is not a valid number/);
-            await rejectSource('value = number("1__0")', /is not a valid number/);
-            await rejectSource('value = int("4.")', /is not a valid number/);
-            await rejectSource('value = float("_1")', /is not a valid number/);
+            await rejectSource('value = number("12px")', /Cannot convert string .* to a number/);
+            await rejectSource('value = number("1__0")', /Cannot convert string .* to a number/);
+            await rejectSource('value = int("4.")', /Cannot convert string .* to a number/);
+            await rejectSource('value = float("_1")', /Cannot convert string .* to a number/);
             await rejectSource("value = bool({})", /Cannot convert .* to a boolean/);
         });
         test("rejects malformed numeric strings", async () => {
@@ -254,7 +254,10 @@ describe("Built-in modifiers", () => {
 
             await Promise.all(
                 invalid.map((source) =>
-                    rejectSource(`value = number("${source}")`, /is not a valid number/),
+                    rejectSource(
+                        `value = number("${source}")`,
+                        /Cannot convert string .* to a number/,
+                    ),
                 ),
             );
         });
@@ -378,10 +381,10 @@ describe("Built-in modifiers", () => {
                 },
             );
 
-            await rejectSource('value = contains("hello", 1)', /requires a string value/);
-            await rejectSource('value = contains(42, "x")', /expects a string or array/);
+            await rejectSource('value = contains("hello", 1)', /must be a string/);
+            await rejectSource('value = contains(42, "x")', /must be a string or array/);
             await rejectSource('value = len("x", "y")', /expects 1/);
-            await rejectSource("value = len({})", /expects a string or array/);
+            await rejectSource("value = len({})", /must be a string or array/);
             await rejectSource("value = keys([1])", /must be a block/);
             await rejectSource("value = values([1])", /must be a block/);
             await rejectSource("value = entries([1])", /must be a block/);
@@ -482,7 +485,7 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = min()", /at least 1/);
             await rejectSource("value = max()", /at least 1/);
             await rejectSource("value = clamp(1, 2)", /expects 3/);
-            await rejectSource("value = clamp(5, 10, 1)", /min to be less than or equal to max/);
+            await rejectSource("value = clamp(5, 10, 1)", /min must be less than or equal to max/);
         });
     });
 
@@ -578,7 +581,7 @@ describe("Built-in directives", () => {
                         $x = @import "./base.bconf"
                         leak = $x.$secret
                     `,
-                /Undefined block variable/,
+                /Undefined variable/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
 
@@ -587,7 +590,7 @@ describe("Built-in directives", () => {
                         $x = @import "./base.bconf"
                         leak = $x.nested.$inner
                     `,
-                /Undefined block variable/,
+                /Undefined variable/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
@@ -648,7 +651,7 @@ describe("Built-in directives", () => {
                 `
                     @import "./config.bconf" { $server_host = $host }
                 `,
-                /@import selection/,
+                /a variable selection must be written/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
@@ -806,7 +809,7 @@ describe("Built-in directives", () => {
                 `
                     @import "./config.bconf" { ignored = "value"; $host }
                 `,
-                /@import selection/,
+                /a value selection must be a key path/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
@@ -838,7 +841,7 @@ describe("Built-in directives", () => {
                         $cfg = @import "./config.bconf"
                         $cfg.$new = 1
                     `,
-                /Undefined block variable/,
+                /Undefined variable/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
@@ -890,10 +893,10 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            await rejectSource("@import", /expects a path/);
-            await rejectSource('@import "a" "b" "c"', /expects a path/);
-            await rejectSource("@import 1", /expects a string path/);
-            await rejectSource('@import "./config.bconf" 1', /selection must be a block/, {
+            await rejectSource("@import", /expects 1-2/);
+            await rejectSource('@import "a" "b" "c"', /expects 1-2/);
+            await rejectSource("@import 1", /must be a string path/);
+            await rejectSource('@import "./config.bconf" 1', /must be a block/, {
                 filename: "/main.bconf",
                 loadFile: makeLoader(files),
             });
@@ -923,7 +926,7 @@ describe("Built-in directives", () => {
                         @import "./config.bconf"
                         $$HOST = "changed"
                     `,
-                /Cannot reassign constant/,
+                /Cannot modify constant/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
@@ -963,12 +966,12 @@ describe("Built-in directives", () => {
                 /already exported/,
             );
 
-            await rejectSource("@export { $missing }", /Cannot export undefined variable/);
+            await rejectSource("@export { $missing }", /Undefined variable/);
         });
         test("rejects invalid @export arguments", async () => {
-            await rejectSource("@export", /expects one variable block/);
-            await rejectSource("@export 1", /expects one variable block/);
-            await rejectSource('@export "value"', /expects one variable block/);
+            await rejectSource("@export", /expects 1 argument/);
+            await rejectSource("@export 1", /must be a block/);
+            await rejectSource('@export "value"', /must be a block/);
         });
     });
 
@@ -1039,7 +1042,7 @@ describe("Evaluation error details", () => {
     test("unknown modifiers carry code, location, and filename", async () => {
         await assert.rejects(evalSource("value = nope(1)", { filename: "main.bconf" }), (error) => {
             assert.ok(error instanceof BconfError);
-            assert.equal(error.code, ErrorCode.EVAL_UNKNOWN_MODIFIER);
+            assert.equal(error.code, "eval.unknown-modifier");
             assert.equal(error.filename, "main.bconf");
             assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
             return true;
@@ -1048,10 +1051,11 @@ describe("Evaluation error details", () => {
 
     test("index out-of-bounds errors include the index and length", async () => {
         await assert.rejects(evalSource("$arr = [1, 2]\nvalue = $arr[5]"), (error) => {
-            assert.ok(error instanceof BconfError);
-            assert.equal(error.code, ErrorCode.EVAL_INDEX_OUT_OF_BOUNDS);
-            assert.equal(error.params.index, 5);
-            assert.equal(error.params.length, 2);
+            const failure = error as BconfError<"eval.index-out-of-bounds">;
+            assert.ok(failure instanceof BconfError);
+            assert.equal(failure.code, "eval.index-out-of-bounds");
+            assert.equal(failure.params.index, 5);
+            assert.equal(failure.params.length, 2);
             return true;
         });
     });
@@ -1067,7 +1071,7 @@ describe("Evaluation error details", () => {
             }),
             (error) => {
                 assert.ok(error instanceof BconfError);
-                assert.equal(error.code, ErrorCode.EVAL_MODIFIER_THREW);
+                assert.equal(error.code, "eval.function-threw");
                 const cause = error.cause;
                 assert.ok(cause instanceof Error);
                 assert.equal(cause.message, "kaboom");
@@ -1082,13 +1086,13 @@ describe("Evaluation error details", () => {
             evalSource("value = fail()", {
                 modifiers: {
                     fail(_args, ctx) {
-                        return ctx.fail(ErrorCode.EVAL_CUSTOM, { message: "custom failure" });
+                        return ctx.fail("custom failure");
                     },
                 },
             }),
             (error) => {
                 assert.ok(error instanceof BconfError);
-                assert.equal(error.code, ErrorCode.EVAL_CUSTOM);
+                assert.equal(error.code, "eval.custom");
                 assert.match(error.message, /custom failure/);
                 return true;
             },
@@ -1105,7 +1109,7 @@ describe("Evaluation error details", () => {
             }),
             (error) => {
                 assert.ok(error instanceof BconfError);
-                assert.equal(error.code, ErrorCode.EVAL_FILE_LOAD_FAILED);
+                assert.equal(error.code, "eval.file-load-failed");
                 assert.equal(error.filename, "/main.bconf");
                 const cause = error.cause;
                 assert.ok(cause instanceof Error);
@@ -1128,7 +1132,7 @@ describe("Evaluation error details", () => {
             }),
             (error) => {
                 assert.ok(error instanceof BconfError);
-                assert.equal(error.code, ErrorCode.EVAL_CIRCULAR_FILE);
+                assert.equal(error.code, "eval.circular-file");
                 assert.match(error.message, /a\.bconf.*b\.bconf.*a\.bconf/);
                 return true;
             },
@@ -1146,16 +1150,16 @@ describe("Evaluation error details", () => {
             }),
             (error) => {
                 assert.ok(error instanceof BconfError);
-                assert.equal(error.code, ErrorCode.EVAL_CUSTOM);
+                assert.equal(error.code, "eval.custom");
                 assert.match(error.message, /custom failure/);
                 return true;
             },
         );
     });
 
-    test("ctx.fail rethrows a supplied BconfError and adds the filename", async () => {
+    test("a thrown BconfError passes through and gets the filename", async () => {
         const original = new BconfError(
-            ErrorCode.EVAL_CUSTOM,
+            "eval.custom",
             { message: "original failure" },
             { loc: { offset: 0, row: 1, col: 1 } },
         );
@@ -1164,8 +1168,8 @@ describe("Evaluation error details", () => {
             evalSource("value = fail()", {
                 filename: "main.bconf",
                 modifiers: {
-                    fail(_args, ctx) {
-                        return ctx.fail(original);
+                    fail() {
+                        throw original;
                     },
                 },
             }),

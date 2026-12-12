@@ -18,12 +18,11 @@
  *   VariableKeyComponent,
  *   VariablePathNode
  * } from "../ast/index.d.ts"
- * @import {ErrorCodeValue} from "../diagnostics/constants.js"
  * @import {
- *   ErrorParams,
  *   RelatedInformation,
  *   SourceLocation
  * } from "../diagnostics/index.d.ts"
+ * @import {ErrorParams} from "../diagnostics/types.d.ts"
  * @import {
  *   DirectiveFn,
  *   DirectiveResult,
@@ -52,9 +51,8 @@ import {
 } from "../ast/builders.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { defaultFileLoader } from "#default-loader";
-import { ErrorCode } from "../diagnostics/constants.js";
-import { BconfError } from "../diagnostics/errors.js";
-import { describeValue, isErrorCode } from "../diagnostics/utils.js";
+import { BconfError, attachFilename } from "../diagnostics/errors.js";
+import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
 import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
 
 /**
@@ -105,6 +103,20 @@ function createRootBlock() {
 }
 
 /**
+ * Only reachable with nodes built by hand, such as the result of a custom directive.
+ *
+ * @param {{ type?: string; loc?: SourceLocation }} node
+ * @returns {BconfError}
+ */
+function unsupportedNode(node) {
+    return new BconfError(
+        "eval.invalid-node",
+        { detail: `unsupported type ${quoteLiteral(node.type)}` },
+        { loc: node.loc },
+    );
+}
+
+/**
  * @param {EvaluatedValue} value
  * @returns {ResolvedValue}
  */
@@ -142,15 +154,17 @@ function toResolvedValue(value) {
 
             return result;
         }
-        default: {
-            const unknownValue = /** @type {{ type?: string; loc?: SourceLocation }} */ (value);
-            throw new BconfError(
-                ErrorCode.EVAL_UNSUPPORTED_VALUE,
-                { type: unknownValue.type },
-                { loc: unknownValue.loc },
-            );
-        }
+        default:
+            throw unsupportedNode(value);
     }
+}
+
+/**
+ * @param {unknown} error
+ * @returns {error is BconfError}
+ */
+function isBconfError(error) {
+    return error instanceof BconfError;
 }
 
 /**
@@ -245,11 +259,7 @@ class EvaluationRuntime {
      */
     async loadAndParse(specifier, from, loc) {
         if (this.#loadFile === null) {
-            throw new BconfError(
-                ErrorCode.EVAL_NO_FILE_LOADER,
-                { specifier },
-                { loc, filename: from },
-            );
+            throw new BconfError("eval.no-file-loader", { specifier }, { loc, filename: from });
         }
 
         let file;
@@ -257,7 +267,7 @@ class EvaluationRuntime {
             file = await this.#loadFile(specifier, from);
         } catch (error) {
             throw new BconfError(
-                ErrorCode.EVAL_FILE_LOAD_FAILED,
+                "eval.file-load-failed",
                 {
                     specifier,
                     from,
@@ -344,8 +354,8 @@ export class Evaluator {
 
         if (id !== undefined && this.#chain.includes(id)) {
             throw new BconfError(
-                ErrorCode.EVAL_CIRCULAR_FILE,
-                { chain: [...this.#chain, id].join(" -> ") },
+                "eval.circular-file",
+                { chain: [...this.#chain, id] },
                 { filename: id },
             );
         }
@@ -366,12 +376,12 @@ export class Evaluator {
      * @returns {BconfError}
      */
     #attributeError(error) {
-        if (error instanceof BconfError) {
-            return error.withFilename(this.#filename);
+        if (isBconfError(error)) {
+            return attachFilename(error, this.#filename);
         }
 
         return new BconfError(
-            ErrorCode.EVAL_INTERNAL,
+            "eval.internal",
             { message: error instanceof Error ? error.message : String(error) },
             { filename: this.#filename, cause: error },
         );
@@ -381,21 +391,21 @@ export class Evaluator {
      * Wraps unexpected throws from user-provided modifiers/directives. Errors that are already
      * bconf errors (for example `ctx.fail`) pass through.
      *
-     * @param {ErrorCodeValue} code
+     * @param {"modifier" | "directive"} kind
      * @param {string} name
      * @param {SourceLocation} loc
      * @param {unknown} error
      * @returns {BconfError}
      */
-    #wrapThrown(code, name, loc, error) {
-        if (error instanceof BconfError) {
+    #wrapThrown(kind, name, loc, error) {
+        if (isBconfError(error)) {
             return error;
         }
 
         return new BconfError(
-            code,
-            { name, message: error instanceof Error ? error.message : String(error) },
-            { loc, filename: this.#filename, cause: error },
+            "eval.function-threw",
+            { kind, name, message: error instanceof Error ? error.message : String(error) },
+            { loc, cause: error },
         );
     }
 
@@ -440,11 +450,7 @@ export class Evaluator {
                     await this.#evaluateSpreadStatement(statement, output, scope);
                     break;
                 case "badStatement":
-                    throw new BconfError(
-                        ErrorCode.EVAL_INVALID_SYNTAX,
-                        {},
-                        { loc: statement.loc, filename: this.#filename },
-                    );
+                    throw new BconfError("eval.invalid-syntax", {}, { loc: statement.loc });
             }
         }
     }
@@ -460,9 +466,11 @@ export class Evaluator {
         const first = segments[0];
         if (first === undefined) {
             throw new BconfError(
-                ErrorCode.EVAL_EMPTY_KEY_PATH,
-                {},
-                { loc: statement.loc, filename: this.#filename },
+                "eval.invalid-node",
+                { detail: "empty key path" },
+                {
+                    loc: statement.loc,
+                },
             );
         }
 
@@ -532,9 +540,9 @@ export class Evaluator {
 
         if (value.type !== "block") {
             throw new BconfError(
-                ErrorCode.EVAL_SPREAD_SOURCE_TYPE,
-                { expected: "a block", actual: describeValue(value) },
-                { loc: statement.source.loc, filename: this.#filename },
+                "eval.type-mismatch",
+                { subject: "Spread source", expected: "a block", actual: describeValue(value) },
+                { loc: statement.source.loc },
             );
         }
 
@@ -591,9 +599,14 @@ export class Evaluator {
 
         if (rawResult === null || typeof rawResult !== "object") {
             throw new BconfError(
-                ErrorCode.EVAL_DIRECTIVE_INVALID_STATEMENT_RESULT,
-                { name: statement.name },
-                { loc: statement.loc, filename: this.#filename },
+                "eval.invalid-result",
+                {
+                    kind: "directive",
+                    name: statement.name,
+                    expected: "a statement, block, document, or nothing",
+                    actual: describeValue(rawResult),
+                },
+                { loc: statement.loc },
             );
         }
 
@@ -625,9 +638,14 @@ export class Evaluator {
         }
 
         throw new BconfError(
-            ErrorCode.EVAL_DIRECTIVE_INVALID_STATEMENT_RESULT,
-            { name: statement.name },
-            { loc: statement.loc, filename: this.#filename },
+            "eval.invalid-result",
+            {
+                kind: "directive",
+                name: statement.name,
+                expected: "a statement, block, document, or nothing",
+                actual: result.type,
+            },
+            { loc: statement.loc },
         );
     }
 
@@ -659,24 +677,14 @@ export class Evaluator {
                 return this.#evaluateDirectiveValue(node, scope);
             case "spread":
                 throw new BconfError(
-                    ErrorCode.EVAL_UNEXPECTED_SPREAD,
-                    {},
-                    { loc: node.loc, filename: this.#filename },
+                    "eval.invalid-node",
+                    { detail: "unexpected spread" },
+                    { loc: node.loc },
                 );
             case "badExpression":
-                throw new BconfError(
-                    ErrorCode.EVAL_INVALID_SYNTAX,
-                    {},
-                    { loc: node.loc, filename: this.#filename },
-                );
-            default: {
-                const unknownNode = /** @type {{ type?: string; loc?: SourceLocation }} */ (node);
-                throw new BconfError(
-                    ErrorCode.EVAL_UNSUPPORTED_EXPRESSION,
-                    { type: unknownNode.type },
-                    { loc: unknownNode.loc, filename: this.#filename },
-                );
-            }
+                throw new BconfError("eval.invalid-syntax", {}, { loc: node.loc });
+            default:
+                throw unsupportedNode(node);
         }
     }
 
@@ -705,20 +713,20 @@ export class Evaluator {
                     const text = primitiveToString(value);
                     if (text === undefined) {
                         throw new BconfError(
-                            ErrorCode.EVAL_EMBEDDED_VALUE_TYPE,
-                            { actual: describeValue(value) },
-                            { loc: chunk.loc, filename: this.#filename },
+                            "eval.type-mismatch",
+                            {
+                                subject: "Embedded value",
+                                expected: "a primitive value",
+                                actual: describeValue(value),
+                            },
+                            { loc: chunk.loc },
                         );
                     }
                     result += text;
                     break;
                 }
                 case "badExpression":
-                    throw new BconfError(
-                        ErrorCode.EVAL_INVALID_SYNTAX,
-                        {},
-                        { loc: chunk.loc, filename: this.#filename },
-                    );
+                    throw new BconfError("eval.invalid-syntax", {}, { loc: chunk.loc });
             }
         }
 
@@ -734,9 +742,9 @@ export class Evaluator {
         const value = await this.#evaluateExpression(source, scope);
         if (value.type !== "array") {
             throw new BconfError(
-                ErrorCode.EVAL_SPREAD_SOURCE_TYPE,
-                { expected: "an array", actual: describeValue(value) },
-                { loc: source.loc, filename: this.#filename },
+                "eval.type-mismatch",
+                { subject: "Spread source", expected: "an array", actual: describeValue(value) },
+                { loc: source.loc },
             );
         }
 
@@ -790,18 +798,18 @@ export class Evaluator {
         const first = node.segments[0];
         if (first?.type !== "variableKey") {
             throw new BconfError(
-                ErrorCode.EVAL_INVALID_VARIABLE_PATH,
-                {},
-                { loc: node.loc, filename: this.#filename },
+                "eval.invalid-node",
+                { detail: "invalid variable path" },
+                { loc: node.loc },
             );
         }
 
         const current = scope.get(first.name);
         if (current === undefined) {
             throw new BconfError(
-                ErrorCode.EVAL_UNDEFINED_VARIABLE,
+                "eval.undefined-variable",
                 { name: first.name },
-                { loc: first.loc, filename: this.#filename },
+                { loc: first.loc },
             );
         }
 
@@ -825,18 +833,22 @@ export class Evaluator {
         if (segment.type === "indexKey") {
             if (value.type !== "array") {
                 throw new BconfError(
-                    ErrorCode.EVAL_INDEX_NON_ARRAY,
-                    { actual: describeValue(value), index: segment.index },
-                    { loc: segment.loc, filename: this.#filename },
+                    "eval.type-mismatch",
+                    {
+                        subject: `Value indexed with \`${segment.index}\``,
+                        expected: "an array",
+                        actual: describeValue(value),
+                    },
+                    { loc: segment.loc },
                 );
             }
 
             const item = readArrayItem(value, segment.index);
             if (item === undefined) {
                 throw new BconfError(
-                    ErrorCode.EVAL_INDEX_OUT_OF_BOUNDS,
+                    "eval.index-out-of-bounds",
                     { index: segment.index, length: value.values.length },
-                    { loc: segment.loc, filename: this.#filename },
+                    { loc: segment.loc },
                 );
             }
 
@@ -847,9 +859,13 @@ export class Evaluator {
 
         if (value.type !== "block") {
             throw new BconfError(
-                ErrorCode.EVAL_PROPERTY_NON_BLOCK,
-                { actual: describeValue(value), name: propertyName },
-                { loc: segment.loc, filename: this.#filename },
+                "eval.type-mismatch",
+                {
+                    subject: `Value accessed with \`${propertyName}\``,
+                    expected: "a block",
+                    actual: describeValue(value),
+                },
+                { loc: segment.loc },
             );
         }
 
@@ -858,9 +874,9 @@ export class Evaluator {
             const entry = blockScope?.get(segment.name);
             if (entry === undefined) {
                 throw new BconfError(
-                    ErrorCode.EVAL_UNDEFINED_BLOCK_VARIABLE,
+                    "eval.undefined-variable",
                     { name: segment.name },
-                    { loc: segment.loc, filename: this.#filename },
+                    { loc: segment.loc },
                 );
             }
             return entry.value;
@@ -869,11 +885,7 @@ export class Evaluator {
         const name = await this.#evaluateKeyName(segment, scope);
         const entry = findBlockEntry(value, name);
         if (entry === undefined) {
-            throw new BconfError(
-                ErrorCode.EVAL_UNDEFINED_KEY,
-                { name },
-                { loc: segment.loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.undefined-key", { path: name }, { loc: segment.loc });
         }
 
         return /** @type {EvaluatedValue} */ (entry.value);
@@ -887,11 +899,7 @@ export class Evaluator {
     async #evaluateModifier(node, scope) {
         const modifier = this.#runtime.getModifier(node.name);
         if (modifier === undefined) {
-            throw new BconfError(
-                ErrorCode.EVAL_UNKNOWN_MODIFIER,
-                { name: node.name },
-                { loc: node.loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.unknown-modifier", { name: node.name }, { loc: node.loc });
         }
 
         /** @type {EvaluatedValue[]} */
@@ -910,14 +918,19 @@ export class Evaluator {
         try {
             result = await modifier(args, context);
         } catch (error) {
-            throw this.#wrapThrown(ErrorCode.EVAL_MODIFIER_THREW, node.name, node.loc, error);
+            throw this.#wrapThrown("modifier", node.name, node.loc, error);
         }
 
         if (!isEvaluatedValue(result)) {
             throw new BconfError(
-                ErrorCode.EVAL_MODIFIER_INVALID_RESULT,
-                { name: node.name, actual: describeValue(result) },
-                { loc: node.loc, filename: this.#filename },
+                "eval.invalid-result",
+                {
+                    kind: "modifier",
+                    name: node.name,
+                    expected: "a value",
+                    actual: describeValue(result),
+                },
+                { loc: node.loc },
             );
         }
 
@@ -938,11 +951,14 @@ export class Evaluator {
                 );
                 if (condition.type !== "boolean") {
                     throw new BconfError(
-                        ErrorCode.EVAL_RESOLVER_CONDITION_TYPE,
-                        { actual: describeValue(condition) },
+                        "eval.type-mismatch",
+                        {
+                            subject: "Resolver condition",
+                            expected: "a boolean",
+                            actual: describeValue(condition),
+                        },
                         {
                             loc: /** @type {Expression} */ (branch.condition).loc,
-                            filename: this.#filename,
                         },
                     );
                 }
@@ -955,11 +971,7 @@ export class Evaluator {
             return this.#evaluateExpression(/** @type {Expression} */ (branch.value), scope);
         }
 
-        throw new BconfError(
-            ErrorCode.EVAL_RESOLVER_NO_MATCH,
-            {},
-            { loc: node.loc, filename: this.#filename },
-        );
+        throw new BconfError("eval.resolver-no-match", {}, { loc: node.loc });
     }
 
     /**
@@ -976,9 +988,14 @@ export class Evaluator {
 
         if (rawResult === null || typeof rawResult !== "object") {
             throw new BconfError(
-                ErrorCode.EVAL_DIRECTIVE_INVALID_VALUE_RESULT,
-                { name: node.name },
-                { loc: node.loc, filename: this.#filename },
+                "eval.invalid-result",
+                {
+                    kind: "directive",
+                    name: node.name,
+                    expected: "a value node",
+                    actual: describeValue(rawResult),
+                },
+                { loc: node.loc },
             );
         }
 
@@ -998,9 +1015,14 @@ export class Evaluator {
             result.type === "badStatement"
         ) {
             throw new BconfError(
-                ErrorCode.EVAL_DIRECTIVE_INVALID_VALUE_RESULT,
-                { name: node.name },
-                { loc: node.loc, filename: this.#filename },
+                "eval.invalid-result",
+                {
+                    kind: "directive",
+                    name: node.name,
+                    expected: "a value node",
+                    actual: result.type,
+                },
+                { loc: node.loc },
             );
         }
 
@@ -1016,17 +1038,13 @@ export class Evaluator {
         const name = node.name.startsWith("@") ? node.name.slice(1) : node.name;
         const directive = this.#runtime.getDirective(name);
         if (directive === undefined) {
-            throw new BconfError(
-                ErrorCode.EVAL_UNKNOWN_DIRECTIVE,
-                { name: node.name },
-                { loc: node.loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.unknown-directive", { name: node.name }, { loc: node.loc });
         }
 
         try {
             return await directive(node.args, this.#evaluationContext(node.loc, scope));
         } catch (error) {
-            throw this.#wrapThrown(ErrorCode.EVAL_DIRECTIVE_THREW, node.name, node.loc, error);
+            throw this.#wrapThrown("directive", node.name, node.loc, error);
         }
     }
 
@@ -1048,29 +1066,12 @@ export class Evaluator {
             state: this.#runtime.state,
             filename: this.#filename,
             /**
-             * @param {string | BconfError} input
-             * @param {ErrorParams} [params]
+             * @param {string} message
              * @param {{ related?: RelatedInformation[]; cause?: unknown }} [opts]
              * @returns {never}
              */
-            fail: (input, params, opts) => {
-                if (input instanceof BconfError) {
-                    throw input.withFilename(this.#filename);
-                }
-
-                if (!isErrorCode(input)) {
-                    throw new BconfError(
-                        ErrorCode.EVAL_CUSTOM,
-                        { message: input },
-                        { loc, filename: this.#filename },
-                    );
-                }
-
-                throw new BconfError(input, params, {
-                    loc,
-                    filename: this.#filename,
-                    ...opts,
-                });
+            fail: (message, opts) => {
+                throw new BconfError("eval.custom", { message }, { loc, ...opts });
             },
             evaluate: evaluateNode,
             resolve: evaluateNode,
@@ -1119,20 +1120,12 @@ export class Evaluator {
      */
     #exportVariable(name, scope, loc) {
         if (this.#exports.has(name)) {
-            throw new BconfError(
-                ErrorCode.EVAL_EXPORT_ALREADY_EXPORTED,
-                { name },
-                { loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.duplicate-export", { name }, { loc });
         }
 
         const entry = scope.get(name);
         if (entry === undefined) {
-            throw new BconfError(
-                ErrorCode.EVAL_EXPORT_UNDEFINED_VARIABLE,
-                { name },
-                { loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.undefined-variable", { name }, { loc });
         }
 
         this.#exports.set(name, {
@@ -1151,11 +1144,10 @@ export class Evaluator {
         const value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
         if (value === undefined) {
             throw new BconfError(
-                ErrorCode.EVAL_KEY_PATH_NOT_FOUND,
+                "eval.undefined-key",
                 { path: describeKeyPath(path) },
                 {
                     loc: typeof path === "string" ? (loc ?? keyPath.loc) : keyPath.loc,
-                    filename: this.#filename,
                 },
             );
         }
@@ -1234,9 +1226,9 @@ export class Evaluator {
         const segment = segments[segmentIndex];
         if (segment === undefined || segment.type === "indexKey") {
             throw new BconfError(
-                ErrorCode.EVAL_INVALID_KEY_PATH,
+                "eval.invalid-node",
                 { detail: "expected a key segment" },
-                { loc, filename: this.#filename },
+                { loc },
             );
         }
 
@@ -1255,11 +1247,7 @@ export class Evaluator {
 
         const childSegment = segments[segmentIndex + 1];
         if (childSegment === undefined) {
-            throw new BconfError(
-                ErrorCode.EVAL_INVALID_KEY_PATH,
-                { detail: "missing child segment" },
-                { loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.invalid-node", { detail: "missing child segment" }, { loc });
         }
 
         const existing = findBlockEntry(block, name);
@@ -1292,17 +1280,17 @@ export class Evaluator {
         const entry = blockScope.variables.get(segment.name);
         if (entry === undefined) {
             throw new BconfError(
-                ErrorCode.EVAL_UNDEFINED_BLOCK_VARIABLE,
+                "eval.undefined-variable",
                 { name: segment.name },
-                { loc: segment.loc, filename: this.#filename },
+                { loc: segment.loc },
             );
         }
 
         if (entry.isConstant) {
             throw new BconfError(
-                ErrorCode.EVAL_MODIFY_CONSTANT,
+                "eval.constant-assignment",
                 { name: segment.name },
-                { loc: segment.loc, filename: this.#filename },
+                { loc: segment.loc },
             );
         }
 
@@ -1339,18 +1327,24 @@ export class Evaluator {
         const segment = assignment.segments[assignment.segmentIndex];
         if (segment === undefined) {
             throw new BconfError(
-                ErrorCode.EVAL_INVALID_KEY_PATH,
+                "eval.invalid-node",
                 { detail: "missing segment" },
-                { loc: assignment.loc, filename: this.#filename },
+                {
+                    loc: assignment.loc,
+                },
             );
         }
 
         if (segment.type === "indexKey") {
             if (container.type !== "array") {
                 throw new BconfError(
-                    ErrorCode.EVAL_EXPECTED_ARRAY,
-                    { actual: describeValue(container) },
-                    { loc: segment.loc, filename: this.#filename },
+                    "eval.type-mismatch",
+                    {
+                        subject: "Assignment target",
+                        expected: "an array",
+                        actual: describeValue(container),
+                    },
+                    { loc: segment.loc },
                 );
             }
 
@@ -1360,9 +1354,13 @@ export class Evaluator {
 
         if (container.type !== "block") {
             throw new BconfError(
-                ErrorCode.EVAL_EXPECTED_BLOCK,
-                { actual: describeValue(container) },
-                { loc: segment.loc, filename: this.#filename },
+                "eval.type-mismatch",
+                {
+                    subject: "Assignment target",
+                    expected: "a block",
+                    actual: describeValue(container),
+                },
+                { loc: segment.loc },
             );
         }
 
@@ -1379,9 +1377,9 @@ export class Evaluator {
         const segment = segments[segmentIndex];
         if (segment?.type !== "indexKey") {
             throw new BconfError(
-                ErrorCode.EVAL_EXPECTED_ARRAY_INDEX,
-                {},
-                { loc, filename: this.#filename },
+                "eval.invalid-node",
+                { detail: "expected an array index in the assignment path" },
+                { loc },
             );
         }
 
@@ -1418,11 +1416,7 @@ export class Evaluator {
 
         const childSegment = segments[segmentIndex + 1];
         if (childSegment === undefined) {
-            throw new BconfError(
-                ErrorCode.EVAL_INVALID_KEY_PATH,
-                { detail: "missing child segment" },
-                { loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.invalid-node", { detail: "missing child segment" }, { loc });
         }
 
         const existing = array.values[index];
@@ -1442,11 +1436,7 @@ export class Evaluator {
         const { segments, op, value, scope, loc } = assignment;
         const first = segments[0];
         if (first?.type !== "variableKey") {
-            throw new BconfError(
-                ErrorCode.EVAL_INVALID_VARIABLE_PATH,
-                {},
-                { loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.invalid-node", { detail: "invalid variable path" }, { loc });
         }
 
         const own = scope.variables.get(first.name);
@@ -1455,9 +1445,9 @@ export class Evaluator {
         if (segments.length === 1) {
             if (own?.isConstant) {
                 throw new BconfError(
-                    ErrorCode.EVAL_REASSIGN_CONSTANT,
+                    "eval.constant-assignment",
                     { name: first.name },
-                    { loc: first.loc, filename: this.#filename },
+                    { loc: first.loc },
                 );
             }
 
@@ -1481,17 +1471,17 @@ export class Evaluator {
 
         if (existing === undefined) {
             throw new BconfError(
-                ErrorCode.EVAL_UNDEFINED_VARIABLE,
+                "eval.undefined-variable",
                 { name: first.name },
-                { loc: first.loc, filename: this.#filename },
+                { loc: first.loc },
             );
         }
 
         if (existing.isConstant) {
             throw new BconfError(
-                ErrorCode.EVAL_MODIFY_CONSTANT,
+                "eval.constant-assignment",
                 { name: first.name },
-                { loc: first.loc, filename: this.#filename },
+                { loc: first.loc },
             );
         }
 
@@ -1521,35 +1511,27 @@ export class Evaluator {
             const value = await this.#evaluateString(segment, scope);
             const name = stringValue(value);
             if (name.length === 0) {
-                throw new BconfError(
-                    ErrorCode.EVAL_QUOTED_KEY_EMPTY,
-                    {},
-                    { loc: segment.loc, filename: this.#filename },
-                );
+                throw new BconfError("eval.empty-key", {}, { loc: segment.loc });
             }
             return name;
         }
 
         if (segment.type === "variableKey") {
             throw new BconfError(
-                ErrorCode.EVAL_VARIABLE_KEY_NOT_OUTPUT,
-                {},
-                { loc: segment.loc, filename: this.#filename },
+                "eval.invalid-node",
+                { detail: "variable key used as output key" },
+                { loc: segment.loc },
             );
         }
 
         if (segment.type === "badExpression") {
-            throw new BconfError(
-                ErrorCode.EVAL_INVALID_SYNTAX,
-                {},
-                { loc: segment.loc, filename: this.#filename },
-            );
+            throw new BconfError("eval.invalid-syntax", {}, { loc: segment.loc });
         }
 
         throw new BconfError(
-            ErrorCode.EVAL_INVALID_KEY_COMPONENT,
-            { type: segment.type },
-            { loc: segment.loc, filename: this.#filename },
+            "eval.invalid-node",
+            { detail: `invalid key component of type ${quoteLiteral(segment.type)}` },
+            { loc: segment.loc },
         );
     }
 
@@ -1592,14 +1574,8 @@ export class Evaluator {
                 }
                 return copy;
             }
-            default: {
-                const unknownValue = /** @type {{ type?: string; loc?: SourceLocation }} */ (value);
-                throw new BconfError(
-                    ErrorCode.EVAL_UNSUPPORTED_VALUE,
-                    { type: unknownValue.type },
-                    { loc: unknownValue.loc, filename: this.#filename },
-                );
-            }
+            default:
+                throw unsupportedNode(value);
         }
     }
 
@@ -1829,7 +1805,7 @@ function parseKeyPath(source, loc) {
         document = parse(`${source} = null`).document;
     } catch (error) {
         throw new BconfError(
-            ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID,
+            "eval.invalid-key-path",
             {
                 path: source,
                 detail:
@@ -1850,7 +1826,7 @@ function parseKeyPath(source, loc) {
         statement.value.type !== "null" ||
         statement.value.loc.offset !== source.length + 3
     ) {
-        throw new BconfError(ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID, { path: source }, { loc });
+        throw new BconfError("eval.invalid-key-path", { path: source }, { loc });
     }
 
     return statement.path;

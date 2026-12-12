@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ErrorCode, BconfError } from "../diagnostics/index.js";
+import { BconfError } from "../diagnostics/index.js";
 import { Lexer, TokenTypes } from "./lexer.js";
 import type { Token, TokenType, LexerOpts } from "./types.d.ts";
 
@@ -2307,11 +2307,12 @@ describe("Lexer diagnostics", () => {
         assert.throws(
             () => lexer.nextToken(),
             (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
-                assert.deepEqual(error.loc, { offset: 0, row: 1, col: 1 });
-                assert.equal(error.params.literal, "\x00");
-                assert.equal(error.filename, "main.bconf");
+                const failure = error as BconfError<"syntax.unexpected-character">;
+                assert.ok(failure instanceof BconfError);
+                assert.equal(failure.code, "syntax.unexpected-character");
+                assert.deepEqual(failure.loc, { offset: 0, row: 1, col: 1 });
+                assert.equal(failure.params.character, "\x00");
+                assert.equal(failure.filename, "main.bconf");
                 return true;
             },
         );
@@ -2321,7 +2322,7 @@ describe("Lexer diagnostics", () => {
         const { diagnostics } = new Lexer("ident \x01", { filename: "main.bconf" }).tokenize();
 
         assert.equal(diagnostics.length, 1);
-        assert.equal(diagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER);
+        assert.equal(diagnostics[0]?.code, "syntax.unexpected-character");
         assert.equal(diagnostics[0]?.filename, "main.bconf");
         assert.deepEqual(diagnostics[0]?.loc, { offset: 6, row: 1, col: 7 });
     });
@@ -2330,15 +2331,19 @@ describe("Lexer diagnostics", () => {
         const { diagnostics: stringDiagnostics } = new Lexer('"a\x01b"').tokenize();
         const { diagnostics: commentDiagnostics } = new Lexer("// a\x7Fb").tokenize();
 
-        assert.equal(stringDiagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_STRING);
-        assert.equal(commentDiagnostics[0]?.code, ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT);
+        assert.equal(stringDiagnostics[0]?.code, "syntax.unexpected-character");
+        assert.equal(stringDiagnostics[0]?.params.context, "string");
+        assert.equal(commentDiagnostics[0]?.code, "syntax.unexpected-character");
+        assert.equal(commentDiagnostics[0]?.params.context, "comment");
     });
 
-    test("uses specific codes for invalid sigils", () => {
+    test("uses syntax.missing-name for invalid sigils", () => {
         const { diagnostics: variableDiagnostics } = new Lexer("$").tokenize();
         const { diagnostics: directiveDiagnostics } = new Lexer("@").tokenize();
 
-        assert.equal(variableDiagnostics[0]?.code, ErrorCode.LEX_INVALID_VARIABLE_TOKEN);
-        assert.equal(directiveDiagnostics[0]?.code, ErrorCode.LEX_INVALID_DIRECTIVE_TOKEN);
+        assert.equal(variableDiagnostics[0]?.code, "syntax.missing-name");
+        assert.equal(variableDiagnostics[0]?.params.sigil, "$");
+        assert.equal(directiveDiagnostics[0]?.code, "syntax.missing-name");
+        assert.equal(directiveDiagnostics[0]?.params.sigil, "@");
     });
 });

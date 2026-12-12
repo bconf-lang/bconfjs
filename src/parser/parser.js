@@ -24,14 +24,16 @@
  *   StringLiteralNode,
  *   VariablePathNode
  * } from "../ast/index.d.ts"
- * @import {ErrorCodeValue} from "../diagnostics/constants.js"
  * @import {
  *   Diagnostic,
- *   ErrorParams,
  *   ParseResult,
  *   RelatedInformation,
  *   SourceLocation
  * } from "../diagnostics/index.d.ts"
+ * @import {
+ *   ErrorCode,
+ *   ErrorParams
+ * } from "../diagnostics/types.d.ts"
  * @import {
  *   Token,
  *   TokenType
@@ -39,8 +41,8 @@
  * @import {ParserOpts} from "./types.d.ts"
  */
 
-import { ErrorCode } from "../diagnostics/constants.js";
 import { BconfError } from "../diagnostics/errors.js";
+import { describeToken } from "../diagnostics/utils.js";
 import { Char, Lexer, TokenTypes } from "../lexer/lexer.js";
 import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
 import {
@@ -184,10 +186,9 @@ export class Parser {
             }
 
             if (token.type === TokenTypes.Illegal) {
-                this.#raise(token, ErrorCode.PARSE_UNEXPECTED_CHARACTER, {
-                    literal: token.literal,
-                    context: "in a comment",
-                });
+                if (!this.#recover) {
+                    this.#unexpectedCharacter(token, "comment");
+                }
 
                 invalid = true;
                 text += token.literal;
@@ -336,13 +337,6 @@ export class Parser {
                 return;
             }
 
-            if (this.#recover && token.type === TokenTypes.Illegal) {
-                this.#raise(token, ErrorCode.PARSE_UNEXPECTED_CHARACTER, {
-                    literal: token.literal,
-                    context: "in source",
-                });
-            }
-
             if (token.type === TokenTypes.Comment) {
                 const comment = this.#parseComment();
                 (badNode.trailingComments ??= []).push(comment);
@@ -381,15 +375,16 @@ export class Parser {
      * Builds an error at `token`, throws it in fail-fast mode, or records it as a diagnostic in
      * recovery mode.
      *
+     * @template {ErrorCode} C
      * @param {Token} token
-     * @param {ErrorCodeValue} code
-     * @param {ErrorParams} [params]
+     * @param {C} code
+     * @param {ErrorParams[C]} params
      * @param {{
      *     related?: RelatedInformation[];
      * }} [opts]
-     * @returns {BconfError}
+     * @returns {BconfError<C>}
      */
-    #raise(token, code, params = {}, opts = {}) {
+    #raise(token, code, params, opts = {}) {
         const error = new BconfError(code, params, {
             loc: token.loc,
             length: token.literal.length,
@@ -405,16 +400,52 @@ export class Parser {
         return error;
     }
 
+    /**
+     * Reports an illegal token the lexer created and the parser was handed directly.
+     *
+     * @param {Token} token
+     * @param {"string" | "comment"} [context]
+     * @returns {never}
+     */
+    #unexpectedCharacter(token, context) {
+        throw new BconfError(
+            "syntax.unexpected-character",
+            { character: token.literal, context },
+            { loc: token.loc, length: token.literal.length, filename: this.#filename },
+        );
+    }
+
     /** @param {Diagnostic} diagnostic */
     #report(diagnostic) {
         this.#diagnostics.push(diagnostic);
     }
 
     /**
+     * Replaces an illegal token with a bad node. Recovery adds no diagnostic, because the lexer
+     * already reported the token.
+     *
      * @template {BadExpression | BadStatement} T
      * @param {Token} token
-     * @param {ErrorCodeValue} code
-     * @param {ErrorParams} params
+     * @param {(loc: SourceLocation) => T} createNode
+     * @param {ReadonlySet<TokenType>} [stopAt]
+     * @returns {T}
+     */
+    #illegalAt(token, createNode, stopAt = STATEMENT_STOP) {
+        if (!this.#recover) {
+            this.#unexpectedCharacter(token);
+        }
+
+        const badNode = createNode(token.loc);
+        this.#synchronize(stopAt, badNode);
+        return badNode;
+    }
+
+    /**
+     * @template {BadExpression | BadStatement} T
+     * @template {ErrorCode} C
+     * @param {Token} token
+     * @param {C} code
+     * @param {ErrorParams[C]} params
      * @param {(loc: SourceLocation) => T} createNode
      * @param {ReadonlySet<TokenType>} [stopAt]
      * @param {{ related?: RelatedInformation[] }} [opts]
@@ -491,8 +522,8 @@ export class Parser {
 
             this.#errorAt(
                 terminator,
-                ErrorCode.PARSE_EXPECTED_STATEMENT_TERMINATOR,
-                { found: terminator },
+                "syntax.expected-statement-terminator",
+                { found: describeToken(terminator) },
                 createBadStatement,
             );
 
@@ -527,18 +558,13 @@ export class Parser {
                 return this.#parseKeyValue();
             default:
                 if (token.type === TokenTypes.Illegal) {
-                    return this.#errorAt(
-                        token,
-                        ErrorCode.PARSE_UNEXPECTED_CHARACTER,
-                        { literal: token.literal, context: "in source" },
-                        createBadStatement,
-                    );
+                    return this.#illegalAt(token, createBadStatement);
                 }
 
                 return this.#errorAt(
                     token,
-                    ErrorCode.PARSE_EXPECTED_STATEMENT,
-                    { found: token },
+                    "syntax.expected-statement",
+                    { found: describeToken(token) },
                     createBadStatement,
                 );
         }
@@ -582,8 +608,8 @@ export class Parser {
                     segments.push(
                         this.#errorAt(
                             token,
-                            ErrorCode.PARSE_EXPECTED_DOT_AFTER_KEY,
-                            {},
+                            "syntax.unexpected-whitespace",
+                            { position: "before `.`" },
                             createBadExpression,
                         ),
                     );
@@ -597,8 +623,8 @@ export class Parser {
                     segments.push(
                         this.#errorAt(
                             next,
-                            ErrorCode.PARSE_EXPECTED_KEY_AFTER_DOT,
-                            { found: next, immediate: true },
+                            "syntax.unexpected-whitespace",
+                            { position: "after `.`" },
                             createBadExpression,
                         ),
                     );
@@ -614,8 +640,8 @@ export class Parser {
                     segments.push(
                         this.#errorAt(
                             token,
-                            ErrorCode.PARSE_EXPECTED_BRACKET_AFTER_KEY,
-                            {},
+                            "syntax.unexpected-whitespace",
+                            { position: "before `[`" },
                             createBadExpression,
                         ),
                     );
@@ -659,8 +685,8 @@ export class Parser {
                 if (afterDot) {
                     return this.#errorAt(
                         token,
-                        ErrorCode.PARSE_EXPECTED_KEY_AFTER_DOT,
-                        { found: token },
+                        "syntax.expected-key",
+                        { found: describeToken(token) },
                         createBadExpression,
                     );
                 }
@@ -670,7 +696,7 @@ export class Parser {
                 const key = this.#parseString();
 
                 if (key.type === "string" && key.chunks.length === 0) {
-                    this.#raise(token, ErrorCode.PARSE_EMPTY_QUOTED_KEY);
+                    this.#raise(token, "syntax.empty-key", {});
                     return createBadExpression(token.loc);
                 }
 
@@ -679,10 +705,8 @@ export class Parser {
             default:
                 return this.#errorAt(
                     token,
-                    afterDot
-                        ? ErrorCode.PARSE_EXPECTED_KEY_AFTER_DOT
-                        : ErrorCode.PARSE_EXPECTED_KEY_COMPONENT,
-                    { found: token },
+                    "syntax.expected-key",
+                    { found: describeToken(token) },
                     createBadExpression,
                 );
         }
@@ -691,17 +715,6 @@ export class Parser {
     /** @returns {KeyComponent} */
     #parseIndexComponent() {
         const open = this.#peek();
-
-        if (open.type !== TokenTypes.LeftSquareBracket) {
-            return this.#errorAt(
-                open,
-                ErrorCode.PARSE_EXPECTED_INDEX_OPEN_BRACKET,
-                { found: open },
-                createBadExpression,
-                INDEX_STOP,
-            );
-        }
-
         this.#advance();
         const comments = this.#createCommentState();
         this.#skipTrivia(comments, null);
@@ -711,8 +724,8 @@ export class Parser {
             this.#flushPendingComments(comments);
             const bad = this.#errorAt(
                 token,
-                ErrorCode.PARSE_EXPECTED_INTEGER_INDEX,
-                { found: token },
+                "syntax.expected-token",
+                { expected: "an integer array index", found: describeToken(token) },
                 createBadExpression,
                 INDEX_STOP,
             );
@@ -739,8 +752,8 @@ export class Parser {
             this.#flushPendingComments(comments);
             const bad = this.#errorAt(
                 close,
-                ErrorCode.PARSE_EXPECTED_INDEX_CLOSE_BRACKET,
-                { found: close },
+                "syntax.expected-token",
+                { expected: "`]` to close the array index", found: describeToken(close) },
                 createBadExpression,
                 INDEX_STOP,
             );
@@ -769,7 +782,7 @@ export class Parser {
         ) {
             return this.#errorAt(
                 token,
-                ErrorCode.PARSE_EMBEDDED_VALUE_INVALID,
+                "syntax.invalid-embedded-value",
                 {},
                 createBadExpression,
                 EMBEDDED_STOP,
@@ -814,19 +827,13 @@ export class Parser {
                 return this.#parseDirective(createBadExpression);
             default:
                 if (token.type === TokenTypes.Illegal) {
-                    return this.#errorAt(
-                        token,
-                        ErrorCode.PARSE_UNEXPECTED_CHARACTER,
-                        { literal: token.literal, context: "in source" },
-                        createBadExpression,
-                        stopAt,
-                    );
+                    return this.#illegalAt(token, createBadExpression, stopAt);
                 }
 
                 return this.#errorAt(
                     token,
-                    ErrorCode.PARSE_EXPECTED_VALUE,
-                    { found: token },
+                    "syntax.expected-value",
+                    { found: describeToken(token) },
                     createBadExpression,
                     stopAt,
                 );
@@ -840,15 +847,6 @@ export class Parser {
         if (token.type === TokenTypes.Float) {
             this.#advance();
             return this.#createNumberLiteral(token, token.literal, true);
-        }
-
-        if (token.type !== TokenTypes.Integer) {
-            return this.#errorAt(
-                token,
-                ErrorCode.PARSE_EXPECTED_NUMBER,
-                { found: token },
-                createBadExpression,
-            );
         }
 
         this.#advance();
@@ -888,7 +886,7 @@ export class Parser {
         if (!Number.isFinite(value)) {
             return this.#errorAt(
                 token,
-                ErrorCode.PARSE_NUMBER_OUT_OF_RANGE,
+                "syntax.number-out-of-range",
                 { literal: source },
                 createBadExpression,
             );
@@ -902,16 +900,6 @@ export class Parser {
     /** @returns {StringLiteralNode | BadExpression} */
     #parseString() {
         const open = this.#peek();
-
-        if (open.type !== TokenTypes.DoubleQuote && open.type !== TokenTypes.TripleQuote) {
-            return this.#errorAt(
-                open,
-                ErrorCode.PARSE_EXPECTED_STRING,
-                { found: open },
-                createBadExpression,
-            );
-        }
-
         this.#advance();
         /** @type {StringChunk[]} */
         const chunks = [];
@@ -933,8 +921,8 @@ export class Parser {
             if (token.type === TokenTypes.EOF) {
                 return this.#errorAt(
                     token,
-                    ErrorCode.PARSE_UNTERMINATED_STRING,
-                    {},
+                    "syntax.unclosed",
+                    { construct: "string", expected: "a closing quote" },
                     createBadExpression,
                     stringStop,
                     {
@@ -953,8 +941,8 @@ export class Parser {
                     const decoded = decodeEscapeSequence(token.literal);
                     if (!decoded.ok) {
                         const error = new BconfError(
-                            ErrorCode.PARSE_INVALID_ESCAPE_SEQUENCE,
-                            { literal: token.literal, detail: decoded.error },
+                            "syntax.invalid-escape",
+                            { sequence: token.literal, detail: decoded.error },
                             {
                                 loc: token.loc,
                                 filename: this.#filename,
@@ -986,18 +974,41 @@ export class Parser {
                     const close = this.#peek();
                     if (close.type !== TokenTypes.RightCurlyBrace) {
                         this.#flushPendingComments(comments);
-                        const bad = this.#errorAt(
-                            close,
+                        const bad =
                             close.type === TokenTypes.EOF
-                                ? ErrorCode.PARSE_UNTERMINATED_EMBEDDED_VALUE
-                                : ErrorCode.PARSE_EXPECTED_EMBEDDED_CLOSE_BRACE,
-                            { found: close },
-                            createBadExpression,
-                            stringStop,
-                            {
-                                related: [{ reason: "embedded value opened here", loc: token.loc }],
-                            },
-                        );
+                                ? this.#errorAt(
+                                      close,
+                                      "syntax.unclosed",
+                                      { construct: "embedded value", expected: "`}`" },
+                                      createBadExpression,
+                                      stringStop,
+                                      {
+                                          related: [
+                                              {
+                                                  reason: "embedded value opened here",
+                                                  loc: token.loc,
+                                              },
+                                          ],
+                                      },
+                                  )
+                                : this.#errorAt(
+                                      close,
+                                      "syntax.expected-token",
+                                      {
+                                          expected: "`}` to close the embedded value",
+                                          found: describeToken(close),
+                                      },
+                                      createBadExpression,
+                                      stringStop,
+                                      {
+                                          related: [
+                                              {
+                                                  reason: "embedded value opened here",
+                                                  loc: token.loc,
+                                              },
+                                          ],
+                                      },
+                                  );
                         this.#attachTrailingComments(bad, comments.inner);
                         return bad;
                     }
@@ -1011,21 +1022,10 @@ export class Parser {
                 }
                 default:
                     if (token.type === TokenTypes.Illegal) {
-                        const error = new BconfError(
-                            ErrorCode.PARSE_UNEXPECTED_CHARACTER,
-                            { literal: token.literal, context: "in a string" },
-                            {
-                                loc: token.loc,
-                                length: token.literal.length,
-                                filename: this.#filename,
-                            },
-                        );
-
                         if (!this.#recover) {
-                            throw error;
+                            this.#unexpectedCharacter(token, "string");
                         }
 
-                        this.#report(error.toDiagnostic());
                         chunks.push(createBadExpression(token.loc));
                         this.#advance();
                         break;
@@ -1033,8 +1033,8 @@ export class Parser {
 
                     return this.#errorAt(
                         token,
-                        ErrorCode.PARSE_UNEXPECTED_TOKEN,
-                        { found: token, context: "in a string" },
+                        "syntax.expected-token",
+                        { expected: "the end of the string", found: describeToken(token) },
                         createBadExpression,
                         stringStop,
                     );
@@ -1045,16 +1045,6 @@ export class Parser {
     /** @returns {VariablePathNode | BadExpression} */
     #parseVariable() {
         const token = this.#peek();
-
-        if (token.type !== TokenTypes.MutableVar && token.type !== TokenTypes.ConstantVar) {
-            return this.#errorAt(
-                token,
-                ErrorCode.PARSE_EXPECTED_VARIABLE,
-                { found: token },
-                createBadExpression,
-            );
-        }
-
         this.#advance();
 
         /** @type {KeyComponent[]} */
@@ -1075,8 +1065,8 @@ export class Parser {
                     segments.push(
                         this.#errorAt(
                             next,
-                            ErrorCode.PARSE_EXPECTED_DOT_AFTER_KEY,
-                            {},
+                            "syntax.unexpected-whitespace",
+                            { position: "before `.`" },
                             createBadExpression,
                         ),
                     );
@@ -1090,8 +1080,8 @@ export class Parser {
                     segments.push(
                         this.#errorAt(
                             afterDot,
-                            ErrorCode.PARSE_EXPECTED_KEY_AFTER_DOT,
-                            { found: afterDot, immediate: true },
+                            "syntax.unexpected-whitespace",
+                            { position: "after `.`" },
                             createBadExpression,
                         ),
                     );
@@ -1107,8 +1097,8 @@ export class Parser {
                     segments.push(
                         this.#errorAt(
                             next,
-                            ErrorCode.PARSE_EXPECTED_BRACKET_AFTER_KEY,
-                            {},
+                            "syntax.unexpected-whitespace",
+                            { position: "before `[`" },
                             createBadExpression,
                         ),
                     );
@@ -1128,25 +1118,17 @@ export class Parser {
     /** @returns {ModifierNode | BadExpression} */
     #parseModifier() {
         const name = this.#peek();
-
-        if (name.type !== TokenTypes.Identifier) {
-            return this.#errorAt(
-                name,
-                ErrorCode.PARSE_EXPECTED_MODIFIER_NAME,
-                { found: name },
-                createBadExpression,
-                MODIFIER_STOP,
-            );
-        }
-
         this.#advance();
 
         const open = this.#peek();
         if (open.type !== TokenTypes.LeftParen || !isAdjacent(name, open)) {
             return this.#errorAt(
                 open,
-                ErrorCode.PARSE_EXPECTED_MODIFIER_OPEN_PAREN,
-                { found: open },
+                "syntax.expected-token",
+                {
+                    expected: "`(` immediately after the modifier name",
+                    found: describeToken(open),
+                },
                 createBadExpression,
                 MODIFIER_STOP,
             );
@@ -1193,8 +1175,8 @@ export class Parser {
             if (token.type === TokenTypes.EOF) {
                 const bad = this.#errorAt(
                     token,
-                    ErrorCode.PARSE_UNTERMINATED_MODIFIER,
-                    {},
+                    "syntax.unclosed",
+                    { construct: "modifier arguments", expected: "`)`" },
                     createBadExpression,
                     MODIFIER_STOP,
                     {
@@ -1207,27 +1189,10 @@ export class Parser {
 
             const bad = this.#errorAt(
                 token,
-                ErrorCode.PARSE_EXPECTED_MODIFIER_SEPARATOR,
-                { found: token },
+                "syntax.expected-token",
+                { expected: "`,` or `)`", found: describeToken(token) },
                 createBadExpression,
                 MODIFIER_STOP,
-            );
-            this.#attachTrailingComments(bad, comments.inner);
-            return bad;
-        }
-
-        const close = this.#peek();
-        if (close.type !== TokenTypes.RightParen) {
-            this.#flushPendingComments(comments);
-            const bad = this.#errorAt(
-                close,
-                ErrorCode.PARSE_EXPECTED_MODIFIER_CLOSE_PAREN,
-                { found: close },
-                createBadExpression,
-                MODIFIER_STOP,
-                {
-                    related: [{ reason: "modifier arguments opened here", loc: open.loc }],
-                },
             );
             this.#attachTrailingComments(bad, comments.inner);
             return bad;
@@ -1254,17 +1219,6 @@ export class Parser {
     /** @returns {ResolverNode | BadExpression} */
     #parseResolver() {
         const open = this.#peek();
-
-        if (open.type !== TokenTypes.LeftParen) {
-            return this.#errorAt(
-                open,
-                ErrorCode.PARSE_EXPECTED_RESOLVER_OPEN_PAREN,
-                { found: open },
-                createBadExpression,
-                RESOLVER_STOP,
-            );
-        }
-
         this.#advance();
         const comments = this.#createCommentState();
         /** @type {ResolverBranchNode | null} */
@@ -1303,18 +1257,25 @@ export class Parser {
 
         const close = this.#peek();
         if (close.type !== TokenTypes.RightParen) {
-            const bad = this.#errorAt(
-                close,
+            const related = [{ reason: "resolver opened here", loc: open.loc }];
+            const bad =
                 close.type === TokenTypes.EOF
-                    ? ErrorCode.PARSE_UNTERMINATED_RESOLVER
-                    : ErrorCode.PARSE_EXPECTED_RESOLVER_CLOSE_PAREN,
-                { found: close },
-                createBadExpression,
-                RESOLVER_STOP,
-                {
-                    related: [{ reason: "resolver opened here", loc: open.loc }],
-                },
-            );
+                    ? this.#errorAt(
+                          close,
+                          "syntax.unclosed",
+                          { construct: "resolver", expected: "`)`" },
+                          createBadExpression,
+                          RESOLVER_STOP,
+                          { related },
+                      )
+                    : this.#errorAt(
+                          close,
+                          "syntax.expected-token",
+                          { expected: "`)` to close the resolver", found: describeToken(close) },
+                          createBadExpression,
+                          RESOLVER_STOP,
+                          { related },
+                      );
             this.#attachTrailingComments(bad, comments.inner);
             return bad;
         }
@@ -1362,7 +1323,7 @@ export class Parser {
 
         let condition = first;
         if (!this.#isResolverCondition(first)) {
-            this.#raise(firstToken, ErrorCode.PARSE_RESOLVER_CONDITION_TYPE);
+            this.#raise(firstToken, "syntax.invalid-resolver-condition", {});
 
             const badCondition = createBadExpression(first.loc);
             if (first.leadingComments) {
@@ -1391,17 +1352,6 @@ export class Parser {
     /** @returns {ArrayLiteralNode | BadExpression} */
     #parseArray() {
         const open = this.#peek();
-
-        if (open.type !== TokenTypes.LeftSquareBracket) {
-            return this.#errorAt(
-                open,
-                ErrorCode.PARSE_EXPECTED_ARRAY_OPEN_BRACKET,
-                { found: open },
-                createBadExpression,
-                ARRAY_STOP,
-            );
-        }
-
         this.#advance();
         /** @type {Expression[]} */
         const values = [];
@@ -1423,8 +1373,8 @@ export class Parser {
                 this.#flushPendingComments(comments);
                 const bad = this.#errorAt(
                     token,
-                    ErrorCode.PARSE_UNTERMINATED_ARRAY,
-                    {},
+                    "syntax.unclosed",
+                    { construct: "array", expected: "`]`" },
                     createBadExpression,
                     ARRAY_STOP,
                     {
@@ -1461,8 +1411,8 @@ export class Parser {
             if (next.type === TokenTypes.EOF) {
                 const bad = this.#errorAt(
                     next,
-                    ErrorCode.PARSE_UNTERMINATED_ARRAY,
-                    {},
+                    "syntax.unclosed",
+                    { construct: "array", expected: "`]`" },
                     createBadExpression,
                     ARRAY_STOP,
                     {
@@ -1475,26 +1425,10 @@ export class Parser {
 
             const bad = this.#errorAt(
                 next,
-                ErrorCode.PARSE_EXPECTED_ARRAY_SEPARATOR,
-                { found: next },
+                "syntax.expected-token",
+                { expected: "`,` or `]`", found: describeToken(next) },
                 createBadExpression,
                 ARRAY_STOP,
-            );
-            this.#attachTrailingComments(bad, comments.inner);
-            return bad;
-        }
-
-        const close = this.#peek();
-        if (close.type !== TokenTypes.RightSquareBracket) {
-            const bad = this.#errorAt(
-                close,
-                ErrorCode.PARSE_EXPECTED_ARRAY_CLOSE_BRACKET,
-                { found: close },
-                createBadExpression,
-                ARRAY_STOP,
-                {
-                    related: [{ reason: "array opened here", loc: open.loc }],
-                },
             );
             this.#attachTrailingComments(bad, comments.inner);
             return bad;
@@ -1509,29 +1443,17 @@ export class Parser {
     /** @returns {BlockLiteralNode | BadExpression} */
     #parseBlock() {
         const open = this.#peek();
-
-        if (open.type !== TokenTypes.LeftCurlyBrace) {
-            return this.#errorAt(
-                open,
-                ErrorCode.PARSE_EXPECTED_BLOCK_OPEN_BRACE,
-                { found: open },
-                createBadExpression,
-            );
-        }
-
         this.#advance();
         const { body, innerComments, unterminated } = this.#parseBlockBody(
             TokenTypes.RightCurlyBrace,
         );
-        const close = this.#peek();
 
-        if (unterminated || close.type !== TokenTypes.RightCurlyBrace) {
+        if (unterminated) {
+            const close = this.#peek();
             const bad = this.#errorAt(
                 close,
-                unterminated
-                    ? ErrorCode.PARSE_UNTERMINATED_BLOCK
-                    : ErrorCode.PARSE_EXPECTED_BLOCK_CLOSE_BRACE,
-                { found: close },
+                "syntax.unclosed",
+                { construct: "block", expected: "`}`" },
                 createBadExpression,
                 STATEMENT_STOP,
                 {
@@ -1556,17 +1478,6 @@ export class Parser {
      */
     #parseSpread(stopAt, createNode) {
         const token = this.#peek();
-
-        if (token.type !== TokenTypes.Spread) {
-            return this.#errorAt(
-                token,
-                ErrorCode.PARSE_EXPECTED_SPREAD,
-                { found: token },
-                createNode,
-                stopAt,
-            );
-        }
-
         this.#advance();
 
         const source = this.#peek();
@@ -1574,8 +1485,8 @@ export class Parser {
         if (!isAdjacent(token, source)) {
             return this.#errorAt(
                 source,
-                ErrorCode.PARSE_EXPECTED_SPREAD_SOURCE,
-                { found: source, immediate: true },
+                "syntax.unexpected-whitespace",
+                { position: "after `...`" },
                 createNode,
                 stopAt,
             );
@@ -1593,8 +1504,8 @@ export class Parser {
             default:
                 return this.#errorAt(
                     source,
-                    ErrorCode.PARSE_EXPECTED_SPREAD_SOURCE,
-                    { found: source },
+                    "syntax.expected-value",
+                    { found: describeToken(source) },
                     createNode,
                     stopAt,
                 );
@@ -1608,16 +1519,6 @@ export class Parser {
      */
     #parseDirective(createNode) {
         const token = this.#peek();
-
-        if (token.type !== TokenTypes.Directive) {
-            return this.#errorAt(
-                token,
-                ErrorCode.PARSE_EXPECTED_DIRECTIVE,
-                { found: token },
-                createNode,
-            );
-        }
-
         this.#advance();
 
         /** @type {(IdentifierNode | Expression)[]} */
@@ -1632,12 +1533,7 @@ export class Parser {
 
             const previous = this.#lastToken;
             if (previous === null || !hasWhitespaceBetween(previous, arg)) {
-                return this.#errorAt(
-                    arg,
-                    ErrorCode.PARSE_EXPECTED_DIRECTIVE_ARG_WHITESPACE,
-                    {},
-                    createNode,
-                );
+                return this.#errorAt(arg, "syntax.missing-whitespace", {}, createNode);
             }
 
             switch (arg.type) {
@@ -1712,14 +1608,7 @@ export function parse(input, opts) {
     const parser = new Parser(tokens, opts);
     const document = parser.parseDocument();
 
-    // Keep the lexer's more specific error for illegal tokens.
-    const lexicalOffsets = new Set(lexerDiagnostics.map((diagnostic) => diagnostic.loc?.offset));
-    const parserDiagnostics = parser.diagnostics.filter(
-        (diagnostic) =>
-            diagnostic.code !== ErrorCode.PARSE_UNEXPECTED_CHARACTER ||
-            !lexicalOffsets.has(diagnostic.loc?.offset),
-    );
-    const diagnostics = [...lexerDiagnostics, ...parserDiagnostics];
+    const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
 
     return { document, diagnostics };

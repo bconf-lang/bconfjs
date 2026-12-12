@@ -294,7 +294,7 @@ export const builtinModifiers = {
     env(args, ctx) {
         expectArgs(args, 1, 1, "env", ctx);
         const name = expectString(arg(args, 0), "env", 1, ctx);
-        const value = ctx.env[name];
+        const value = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
 
         if (value === undefined) {
             return fail(ctx, "eval.missing-env", { name });

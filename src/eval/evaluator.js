@@ -123,6 +123,21 @@ function isBconfError(error) {
     return error instanceof BconfError;
 }
 
+/**
+ * Whether the engine ran out of stack. V8 and Safari throw a `RangeError` and Firefox an
+ * `InternalError`, so the message tells it apart from other errors of those types.
+ *
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isStackOverflow(error) {
+    return (
+        error instanceof Error &&
+        (error.name === "RangeError" || error.name === "InternalError") &&
+        /call stack|too much recursion/i.test(error.message)
+    );
+}
+
 class EvaluationRuntime {
     /** @type {Record<string, ModifierFn | BuiltinModifierFn>} */ #modifiers;
     /** @type {Record<string, DirectiveFn | BuiltinDirectiveFn>} */ #directives;
@@ -162,7 +177,8 @@ class EvaluationRuntime {
      * @returns {ModifierFn | BuiltinModifierFn | undefined}
      */
     getModifier(name) {
-        return this.#modifiers[name];
+        // Inherited names such as `toString` are not modifiers.
+        return Object.hasOwn(this.#modifiers, name) ? this.#modifiers[name] : undefined;
     }
 
     /**
@@ -170,7 +186,7 @@ class EvaluationRuntime {
      * @returns {DirectiveFn | BuiltinDirectiveFn | undefined}
      */
     getDirective(name) {
-        return this.#directives[name];
+        return Object.hasOwn(this.#directives, name) ? this.#directives[name] : undefined;
     }
 
     /**
@@ -284,8 +300,13 @@ export class Evaluator {
      */
     async evaluate(document) {
         this.#reset();
-        const root = await this.#evaluateDocument(document);
-        return /** @type {T} */ (/** @type {unknown} */ (toResolvedValue(root)));
+
+        try {
+            const root = await this.#evaluateDocument(document);
+            return /** @type {T} */ (/** @type {unknown} */ (toResolvedValue(root)));
+        } catch (error) {
+            throw this.#attributeError(error);
+        }
     }
 
     /**
@@ -298,7 +319,12 @@ export class Evaluator {
     async load(specifier) {
         const { root, exports } = await this.evaluateFile(specifier);
         this.#exports = new Map(exports);
-        return /** @type {T} */ (/** @type {unknown} */ (toResolvedValue(root)));
+
+        try {
+            return /** @type {T} */ (/** @type {unknown} */ (toResolvedValue(root)));
+        } catch (error) {
+            throw this.#attributeError(error);
+        }
     }
 
     /**
@@ -335,6 +361,10 @@ export class Evaluator {
     #attributeError(error) {
         if (isBconfError(error)) {
             return attachFilename(error, this.#filename);
+        }
+
+        if (isStackOverflow(error)) {
+            return new BconfError("eval.too-deep", {}, { filename: this.#filename, cause: error });
         }
 
         return new BconfError(

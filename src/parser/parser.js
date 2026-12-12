@@ -92,6 +92,7 @@ const OPEN_TO_CLOSE = new Map([
     [TokenTypes.LeftParen, TokenTypes.RightParen],
     [TokenTypes.LeftSquareBracket, TokenTypes.RightSquareBracket],
     [TokenTypes.LeftCurlyBrace, TokenTypes.RightCurlyBrace],
+    [TokenTypes.DollarLeftCurlyBrace, TokenTypes.RightCurlyBrace],
 ]);
 
 /** @type {ReadonlySet<TokenType>} */
@@ -161,6 +162,25 @@ const STATEMENT_OPERATOR = new Set([
 /** @type {ReadonlySet<TokenType>} */
 const EMBEDDED_STOP = new Set([TokenTypes.RightCurlyBrace]);
 
+/**
+ * How deep values can nest, and how many segments a key path can have. Parsing and evaluation
+ * recurse once per level, so without a limit deep input would overflow the stack.
+ */
+const MAX_DEPTH = 256;
+
+/**
+ * Tokens that start a value which can contain other values. Strings are checked at each `${`.
+ *
+ * @type {ReadonlySet<TokenType>}
+ */
+const NESTING_START = new Set([
+    TokenTypes.LeftParen,
+    TokenTypes.LeftCurlyBrace,
+    TokenTypes.LeftSquareBracket,
+    TokenTypes.Identifier,
+    TokenTypes.Directive,
+]);
+
 export class Parser {
     /** @type {string} */ #source;
     /** @type {LineIndex} */ #lines;
@@ -174,6 +194,7 @@ export class Parser {
     /** @type {number} */ #end = 0;
     /** @type {number | null} */ #lastErrorOffset = null;
     /** @type {TokenType[]} */ #openDelimiters = [];
+    /** @type {number} */ #directiveDepth = 0;
 
     /**
      * @param {string} source
@@ -417,6 +438,11 @@ export class Parser {
         node.innerComments = pending.splice(0);
     }
 
+    /** @returns {boolean} Whether another nested value would go past the limit. */
+    #isAtMaxDepth() {
+        return this.#openDelimiters.length + this.#directiveDepth >= MAX_DEPTH;
+    }
+
     /** @returns {boolean} Whether the current token is the first token on its line. */
     #isFirstOnLine() {
         return this.#pos > 0 && this.#tokens[this.#pos - 1]?.type === TokenTypes.Newline;
@@ -584,6 +610,9 @@ export class Parser {
     #synchronize(stopAt, badNode) {
         /** @type {TokenType[]} */
         const closingDelimiters = [];
+        // How often each closer is in `closingDelimiters`, so a mismatched one needs no search.
+        /** @type {Map<TokenType | undefined, number>} */
+        const counts = new Map();
 
         while (true) {
             const token = this.#peek();
@@ -601,24 +630,22 @@ export class Parser {
             if (closingDelimiters.length > 0) {
                 const innermost = closingDelimiters[closingDelimiters.length - 1];
 
-                if (token.type === innermost) {
-                    closingDelimiters.pop();
-                    this.#advance();
-                    continue;
-                }
-
                 const nestedClose = OPEN_TO_CLOSE.get(token.type);
                 if (nestedClose !== undefined) {
                     closingDelimiters.push(nestedClose);
+                    counts.set(nestedClose, (counts.get(nestedClose) ?? 0) + 1);
                     this.#advance();
                     continue;
                 }
 
                 if (CLOSING_DELIMITERS.has(token.type)) {
-                    // A closer that matches a deeper entry closes everything nested inside it.
-                    const deeper = closingDelimiters.lastIndexOf(token.type);
-                    if (deeper !== -1) {
-                        closingDelimiters.length = deeper;
+                    // A matching closer also closes everything left open inside it.
+                    if ((counts.get(token.type) ?? 0) > 0) {
+                        let closed;
+                        do {
+                            closed = closingDelimiters.pop();
+                            counts.set(closed, (counts.get(closed) ?? 0) - 1);
+                        } while (closed !== token.type);
                         this.#advance();
                         continue;
                     }
@@ -656,6 +683,7 @@ export class Parser {
             const close = OPEN_TO_CLOSE.get(token.type);
             if (close !== undefined) {
                 closingDelimiters.push(close);
+                counts.set(close, (counts.get(close) ?? 0) + 1);
             }
 
             this.#advance();
@@ -904,7 +932,7 @@ export class Parser {
                     this.#endAt(start),
                 );
             case TokenTypes.LeftCurlyBrace:
-                return createKeyValueNode(path, "=", this.#parseBlock(), start, this.#endAt(start));
+                return createKeyValueNode(path, "=", this.#parseValue(), start, this.#endAt(start));
             default: {
                 const value = createBooleanLiteralNode(true, start, this.#endAt(start));
                 return createKeyValueNode(path, "=", value, start, this.#endAt(start));
@@ -921,6 +949,21 @@ export class Parser {
         while (true) {
             const token = this.#peek();
             const previous = this.#lastToken;
+
+            if (
+                segments.length >= MAX_DEPTH &&
+                (token.type === TokenTypes.Dot || token.type === TokenTypes.LeftSquareBracket)
+            ) {
+                segments.push(
+                    this.#errorAt(
+                        token,
+                        "syntax.too-deep",
+                        { limit: MAX_DEPTH },
+                        createBadExpression,
+                    ),
+                );
+                break;
+            }
 
             if (token.type === TokenTypes.Dot) {
                 if (previous !== null && !isAdjacent(previous, token)) {
@@ -1123,6 +1166,16 @@ export class Parser {
     #parseValue(stopAt = STATEMENT_STOP) {
         const token = this.#peek();
 
+        if (this.#isAtMaxDepth() && NESTING_START.has(token.type)) {
+            return this.#errorAt(
+                token,
+                "syntax.too-deep",
+                { limit: MAX_DEPTH },
+                createBadExpression,
+                stopAt,
+            );
+        }
+
         switch (token.type) {
             case TokenTypes.DoubleQuote:
             case TokenTypes.TripleQuote:
@@ -1308,6 +1361,19 @@ export class Parser {
                     break;
                 }
                 case TokenTypes.DollarLeftCurlyBrace: {
+                    if (this.#isAtMaxDepth()) {
+                        chunks.push(
+                            this.#errorAt(
+                                token,
+                                "syntax.too-deep",
+                                { limit: MAX_DEPTH },
+                                createBadExpression,
+                                stringStop,
+                            ),
+                        );
+                        break;
+                    }
+
                     this.#advance();
                     this.#openDelimiters.push(TokenTypes.RightCurlyBrace);
                     const comments = this.#createCommentState();
@@ -2083,13 +2149,15 @@ export class Parser {
 
             switch (arg.type) {
                 case TokenTypes.Directive:
-                    args.push(this.#parseDirective(createBadExpression));
+                    this.#directiveDepth++;
+                    args.push(this.#parseValue());
+                    this.#directiveDepth--;
                     continue;
                 case TokenTypes.Identifier: {
                     const next = this.#peek(1);
 
                     if (next.type === TokenTypes.LeftParen && isAdjacent(arg, next)) {
-                        args.push(this.#parseModifier());
+                        args.push(this.#parseValue());
                     } else {
                         this.#advance();
                         args.push(
@@ -2136,6 +2204,7 @@ export class Parser {
         this.#end = 0;
         this.#lastErrorOffset = null;
         this.#openDelimiters = [];
+        this.#directiveDepth = 0;
 
         const { body, innerComments } = this.#parseBlockBody(TokenTypes.EOF);
         const end = this.#endPositions ? this.#peek().offset : undefined;

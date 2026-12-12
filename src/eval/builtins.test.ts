@@ -132,6 +132,30 @@ describe("Built-in modifiers", () => {
                 BconfError,
             );
         });
+
+        test("reads env as own properties only", async () => {
+            await Promise.all(
+                ["toString", "constructor", "__proto__"].map(async (name) => {
+                    const error = await getRejection(
+                        evalSource(`value = env("${name}")`, { env: {} }),
+                    );
+
+                    expect(error.code).toBe("eval.missing-env");
+                    expect(error.params).toStrictEqual({ name });
+                }),
+            );
+
+            const own = await evalSource(`value = env("__proto__")`, {
+                env: JSON.parse(String.raw`{"__proto__":"own"}`) as Record<string, string>,
+            });
+            expect(own).toStrictEqual({ value: "own" });
+        });
+
+        test.skipIf(typeof process === "undefined")("reads process.env", async () => {
+            expect(await evalSource(`value = env("PATH")`, { env: process.env })).toStrictEqual({
+                value: process.env.PATH,
+            });
+        });
     });
 
     describe("Conversions", () => {

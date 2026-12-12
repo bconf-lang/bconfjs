@@ -87,7 +87,7 @@ describe("BconfError", () => {
         assert.deepEqual(error.toDiagnostic(), {
             severity: "error",
             code: ErrorCode.PARSE_UNTERMINATED_BLOCK,
-            reason: "Unclosed block",
+            reason: "Unclosed block: expected `}` before end of input",
             loc: loc(5),
             filename: "main.bconf",
             related,
@@ -212,7 +212,7 @@ describe("formatDiagnostic", () => {
         const diagnostic: Diagnostic = {
             severity: "error",
             code: ErrorCode.PARSE_UNTERMINATED_BLOCK,
-            reason: "Unclosed block",
+            reason: "Unclosed block: expected `}` before end of input",
             loc: loc(4),
             related: [{ reason: "block opened here", loc: loc(0), filename: "main.bconf" }],
         };

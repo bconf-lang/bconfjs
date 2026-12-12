@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { parse } from "../parser/index.js";
 import { Evaluator } from "./index.js";
@@ -21,7 +20,24 @@ async function rejectSource(
     matcher: RegExp | typeof BconfError,
     opts?: EvaluatorOpts,
 ): Promise<void> {
-    await assert.rejects(evalSource(source, opts), matcher);
+    const promise = evalSource(source, opts);
+
+    if (matcher instanceof RegExp) {
+        await expect(promise).rejects.toThrow(matcher);
+    } else {
+        await expect(promise).rejects.toBeInstanceOf(matcher);
+    }
+}
+
+async function getRejection(promise: Promise<unknown>): Promise<BconfError> {
+    try {
+        await promise;
+    } catch (error) {
+        expect(error).toBeInstanceOf(BconfError);
+        return error as BconfError;
+    }
+
+    throw new Error("Expected the promise to reject");
 }
 
 /**
@@ -44,7 +60,7 @@ function makeLoader(files: Record<string, string>): FileLoader {
 describe("Built-in modifiers", () => {
     describe("Reference and environment", () => {
         test("ref and defined support paths, null, and deep copies", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         server.port = 8080
                         server.timeout = null
@@ -63,23 +79,22 @@ describe("Built-in modifiers", () => {
                         copy.nested.x = 2
                         original = ref("config.nested.x")
                     `),
-                {
-                    server: { port: 8080, timeout: null },
-                    hosts: ["localhost"],
-                    config: { nested: { x: 1 } },
-                    port: 8080,
-                    timeout: null,
-                    host: "localhost",
-                    last: "localhost",
-                    has_port: true,
-                    has_timeout: true,
-                    has_missing: false,
-                    has_host: true,
-                    has_missing_index: false,
-                    copy: { nested: { x: 2 } },
-                    original: 1,
-                },
-            );
+            ).toStrictEqual({
+                server: { port: 8080, timeout: null },
+                hosts: ["localhost"],
+                config: { nested: { x: 1 } },
+                port: 8080,
+                timeout: null,
+                host: "localhost",
+                last: "localhost",
+                has_port: true,
+                has_timeout: true,
+                has_missing: false,
+                has_host: true,
+                has_missing_index: false,
+                copy: { nested: { x: 2 } },
+                original: 1,
+            });
 
             await rejectSource('value = ref("missing.path")', /Undefined key/);
             await rejectSource('value = defined("a..b")', /Invalid key path/);
@@ -88,7 +103,7 @@ describe("Built-in modifiers", () => {
         });
 
         test("ref resolves quoted keys and root paths from nested blocks", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         "host name" = "localhost"
                         root_port = 8080
@@ -97,31 +112,31 @@ describe("Built-in modifiers", () => {
                             port = ref("root_port")
                         }
                     `),
-                {
-                    "host name": "localhost",
-                    root_port: 8080,
-                    block: { host: "localhost", port: 8080 },
-                },
-            );
+            ).toStrictEqual({
+                "host name": "localhost",
+                root_port: 8080,
+                block: { host: "localhost", port: 8080 },
+            });
         });
 
         test("reads environment variables", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`value = env("APP_ENV")`, {
                     env: { APP_ENV: "prod" },
                 }),
-                { value: "prod" },
-            );
+            ).toStrictEqual({ value: "prod" });
         });
 
         test("throws when an environment variable is missing", async () => {
-            await assert.rejects(evalSource(`value = env("MISSING")`, { env: {} }), BconfError);
+            await expect(evalSource(`value = env("MISSING")`, { env: {} })).rejects.toBeInstanceOf(
+                BconfError,
+            );
         });
     });
 
     describe("Conversions", () => {
         test("converts all primitive values", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         a = string(42)
                         b = string(-1.5)
@@ -147,36 +162,35 @@ describe("Built-in modifiers", () => {
                         v = eq(float(5), 5)
                         w = eq(number("3.14"), 3.14)
                     `),
-                {
-                    a: "42",
-                    b: "-1.5",
-                    c: "1.0",
-                    d: "true",
-                    e: "null",
-                    f: 1,
-                    g: 0,
-                    h: 0,
-                    i: 3.14,
-                    j: 1000,
-                    k: 200,
-                    l: 3,
-                    m: -3,
-                    n: 19,
-                    o: 5,
-                    p: 3.14,
-                    q: false,
-                    r: true,
-                    s: false,
-                    t: true,
-                    u: false,
-                    v: false,
-                    w: true,
-                },
-            );
+            ).toStrictEqual({
+                a: "42",
+                b: "-1.5",
+                c: "1.0",
+                d: "true",
+                e: "null",
+                f: 1,
+                g: 0,
+                h: 0,
+                i: 3.14,
+                j: 1000,
+                k: 200,
+                l: 3,
+                m: -3,
+                n: 19,
+                o: 5,
+                p: 3.14,
+                q: false,
+                r: true,
+                s: false,
+                t: true,
+                u: false,
+                v: false,
+                w: true,
+            });
         });
 
         test("parses valid numeric strings and preserves numeric types", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         a = number("+1")
                         b = number("1e+2")
@@ -188,22 +202,21 @@ describe("Built-in modifiers", () => {
                         h = int("2.9e1")
                         i = float("+2e2")
                     `),
-                {
-                    a: 1,
-                    b: 100,
-                    c: 0.0012,
-                    d: 1_000_000,
-                    e: 5_349.123_456,
-                    f: true,
-                    g: false,
-                    h: 29,
-                    i: 200,
-                },
-            );
+            ).toStrictEqual({
+                a: 1,
+                b: 100,
+                c: 0.0012,
+                d: 1_000_000,
+                e: 5_349.123_456,
+                f: true,
+                g: false,
+                h: 29,
+                i: 200,
+            });
         });
 
         test("converts booleans, nulls, and floats consistently", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         a = float(true)
                         b = float(false)
@@ -215,18 +228,17 @@ describe("Built-in modifiers", () => {
                         h = string(-0.0)
                         i = string(1e3)
                     `),
-                {
-                    a: 1,
-                    b: 0,
-                    c: 0,
-                    d: false,
-                    e: false,
-                    f: true,
-                    g: "0.0",
-                    h: "-0.0",
-                    i: "1000.0",
-                },
-            );
+            ).toStrictEqual({
+                a: 1,
+                b: 0,
+                c: 0,
+                d: false,
+                e: false,
+                f: true,
+                g: "0.0",
+                h: "-0.0",
+                i: "1000.0",
+            });
         });
 
         test("rejects invalid conversion inputs", async () => {
@@ -265,7 +277,7 @@ describe("Built-in modifiers", () => {
 
     describe("Comparisons and logic", () => {
         test("supports comparisons, logic, and coalescing", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         a = eq("x", "x")
                         b = eq(1, 1.0)
@@ -289,29 +301,28 @@ describe("Built-in modifiers", () => {
                         s = coalesce([1], "x")
                         t = eq(-0.0, 0.0)
                     `),
-                {
-                    a: true,
-                    b: false,
-                    c: false,
-                    d: true,
-                    e: false,
-                    f: false,
-                    g: true,
-                    h: true,
-                    i: true,
-                    j: true,
-                    k: true,
-                    l: "x",
-                    m: true,
-                    n: true,
-                    o: false,
-                    p: false,
-                    q: false,
-                    r: { a: 1 },
-                    s: [1],
-                    t: true,
-                },
-            );
+            ).toStrictEqual({
+                a: true,
+                b: false,
+                c: false,
+                d: true,
+                e: false,
+                f: false,
+                g: true,
+                h: true,
+                i: true,
+                j: true,
+                k: true,
+                l: "x",
+                m: true,
+                n: true,
+                o: false,
+                p: false,
+                q: false,
+                r: { a: 1 },
+                s: [1],
+                t: true,
+            });
 
             await rejectSource('value = lt("1", 2)', /must be a number/);
             await rejectSource('value = gt(1, "2")', /must be a number/);
@@ -326,7 +337,7 @@ describe("Built-in modifiers", () => {
 
     describe("Collections", () => {
         test("supports collection helpers", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         $cfg = { host = "localhost"; port = 8080; tls = { enabled = true } }
                         a = keys($cfg)
@@ -352,34 +363,33 @@ describe("Built-in modifiers", () => {
                         r = contains(["a"], "a")
                         s = len("")
                     `),
-                {
-                    a: ["host", "port", "tls"],
-                    b: ["localhost", 8080, { enabled: true }],
-                    c: [
-                        ["host", "localhost"],
-                        ["port", 8080],
-                        ["tls", { enabled: true }],
-                    ],
-                    d: [],
-                    e: [],
-                    f: [],
-                    copy: ["localhost", 8080, { enabled: false }],
-                    original: true,
-                    g: true,
-                    h: true,
-                    i: false,
-                    j: false,
-                    k: 5,
-                    l: 1,
-                    m: 0,
-                    n: true,
-                    o: true,
-                    p: false,
-                    q: true,
-                    r: true,
-                    s: 0,
-                },
-            );
+            ).toStrictEqual({
+                a: ["host", "port", "tls"],
+                b: ["localhost", 8080, { enabled: true }],
+                c: [
+                    ["host", "localhost"],
+                    ["port", 8080],
+                    ["tls", { enabled: true }],
+                ],
+                d: [],
+                e: [],
+                f: [],
+                copy: ["localhost", 8080, { enabled: false }],
+                original: true,
+                g: true,
+                h: true,
+                i: false,
+                j: false,
+                k: 5,
+                l: 1,
+                m: 0,
+                n: true,
+                o: true,
+                p: false,
+                q: true,
+                r: true,
+                s: 0,
+            });
 
             await rejectSource('value = contains("hello", 1)', /must be a string/);
             await rejectSource('value = contains(42, "x")', /must be a string or array/);
@@ -393,7 +403,7 @@ describe("Built-in modifiers", () => {
 
     describe("String helpers", () => {
         test("supports string helpers", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         a = trim("  hello  ")
                         b = trim("  hello  ", "start")
@@ -404,17 +414,16 @@ describe("Built-in modifiers", () => {
                         g = lower("HÉLLO")
                         h = upper("héllo")
                     `),
-                {
-                    a: "hello",
-                    b: "hello  ",
-                    c: "  hello",
-                    d: "abc",
-                    e: "ABC",
-                    f: "hello",
-                    g: "héllo",
-                    h: "HÉLLO",
-                },
-            );
+            ).toStrictEqual({
+                a: "hello",
+                b: "hello  ",
+                c: "  hello",
+                d: "abc",
+                e: "ABC",
+                f: "hello",
+                g: "héllo",
+                h: "HÉLLO",
+            });
 
             await rejectSource('value = trim("x", "all")', /side must be/);
             await rejectSource("value = trim(42)", /must be a string/);
@@ -423,26 +432,25 @@ describe("Built-in modifiers", () => {
         });
 
         test("trim uses Unicode White_Space and keeps U+FEFF", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(String.raw`
                         a = trim("\u0085\u0085hello\u0085", "both")
                         b = trim("\u0085hello", "start")
                         c = trim("hello\u0085", "end")
                         d = trim("\uFEFFhello\uFEFF", "both")
                     `),
-                {
-                    a: "hello",
-                    b: "hello",
-                    c: "hello",
-                    d: "\uFEFFhello\uFEFF",
-                },
-            );
+            ).toStrictEqual({
+                a: "hello",
+                b: "hello",
+                c: "hello",
+                d: "\uFEFFhello\uFEFF",
+            });
         });
     });
 
     describe("Numeric helpers", () => {
         test("supports numeric helpers and validates their arguments", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         a = min(3, 1, 2)
                         b = min(3.14, 2.71)
@@ -460,24 +468,23 @@ describe("Built-in modifiers", () => {
                         n = clamp(-0.5, 0, 1)
                         o = clamp(0.5, 0, 1)
                     `),
-                {
-                    a: 1,
-                    b: 2.71,
-                    c: 3,
-                    d: 3.14,
-                    e: 5,
-                    f: 1,
-                    g: 10,
-                    h: 1,
-                    i: 10,
-                    j: 3,
-                    k: 3,
-                    l: 3.14,
-                    m: 2.71,
-                    n: 0,
-                    o: 0.5,
-                },
-            );
+            ).toStrictEqual({
+                a: 1,
+                b: 2.71,
+                c: 3,
+                d: 3.14,
+                e: 5,
+                f: 1,
+                g: 10,
+                h: 1,
+                i: 10,
+                j: 3,
+                k: 3,
+                l: 3.14,
+                m: 2.71,
+                n: 0,
+                o: 0.5,
+            });
 
             await rejectSource('value = min("1", 2)', /must be a number/);
             await rejectSource('value = max(1, "2")', /must be a number/);
@@ -521,7 +528,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $env = "dev"
@@ -531,8 +538,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { host: "example.com", port: 9000, root_env: "dev" },
-            );
+            ).toStrictEqual({ host: "example.com", port: 9000, root_env: "dev" });
         });
 
         test("merges @import append assignments without reapplying them", async () => {
@@ -543,7 +549,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @import "./base.bconf"
@@ -552,8 +558,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { list: [1, 2], nested: { list: [1, 2] } },
-            );
+            ).toStrictEqual({ list: [1, 2], nested: { list: [1, 2] } });
         });
 
         test("keeps imported values limited to resolved key-values", async () => {
@@ -565,7 +570,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $x = @import "./base.bconf"
@@ -573,8 +578,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { result: { nested: { value: 3 }, host: "example.com" } },
-            );
+            ).toStrictEqual({ result: { nested: { value: 3 }, host: "example.com" } });
 
             await rejectSource(
                 `
@@ -600,7 +604,7 @@ describe("Built-in directives", () => {
                 "/base.bconf": `host = "example.com"`,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             wrap {
@@ -610,8 +614,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { wrap: { host: "example.com", local: 1 } },
-            );
+            ).toStrictEqual({ wrap: { host: "example.com", local: 1 } });
         });
     });
 
@@ -625,7 +628,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @import "./config.bconf"
@@ -634,8 +637,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { server: { host: "localhost", port: 8080 } },
-            );
+            ).toStrictEqual({ server: { host: "localhost", port: 8080 } });
         });
 
         test("rejects aliased selections", async () => {
@@ -667,7 +669,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @import "./config.bconf" { host; $env }
@@ -675,8 +677,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { host: "localhost", result: "prod" },
-            );
+            ).toStrictEqual({ host: "localhost", result: "prod" });
         });
 
         test("captures unselected values and variables in a rest binding", async () => {
@@ -690,7 +691,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @import "./base.bconf" { host; $level; ...$rest }
@@ -699,8 +700,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { host: "localhost", port: 8080, debug: true },
-            );
+            ).toStrictEqual({ host: "localhost", port: 8080, debug: true });
         });
 
         test("keeps both channels on a rest binding in value form", async () => {
@@ -714,7 +714,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $cfg = @import "./base.bconf" { host; $level; ...$rest }
@@ -724,8 +724,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { port: 8080, debug: true, level: "info" },
-            );
+            ).toStrictEqual({ port: 8080, debug: true, level: "info" });
         });
 
         test("imports nothing for an empty selection", async () => {
@@ -737,7 +736,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @import "./config.bconf" { }
@@ -745,8 +744,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { result: 1 },
-            );
+            ).toStrictEqual({ result: 1 });
 
             await rejectSource(
                 `
@@ -785,7 +783,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $cfg = @import "./config.bconf"
@@ -793,8 +791,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { result: "localhost" },
-            );
+            ).toStrictEqual({ result: "localhost" });
         });
 
         test("rejects assignments in @import selections", async () => {
@@ -823,7 +820,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $cfg = @import "./config.bconf"
@@ -833,8 +830,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { host: "example.com", port: 8080 },
-            );
+            ).toStrictEqual({ host: "example.com", port: 8080 });
 
             await rejectSource(
                 `
@@ -854,7 +850,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @import "./config.bconf"
@@ -863,8 +859,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { result: "example.com" },
-            );
+            ).toStrictEqual({ result: "example.com" });
         });
 
         test("reports missing imports", async () => {
@@ -910,7 +905,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @import "./config.bconf"
@@ -918,8 +913,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { value: "constant" },
-            );
+            ).toStrictEqual({ value: "constant" });
 
             await rejectSource(
                 `
@@ -944,7 +938,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @import "./config.bconf"
@@ -953,8 +947,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { host: "inline", alias: "inline" },
-            );
+            ).toStrictEqual({ host: "inline", alias: "inline" });
         });
 
         test("rejects duplicate and undefined exports", async () => {
@@ -977,17 +970,15 @@ describe("Built-in directives", () => {
 
     describe("File loading", () => {
         test("throws when file access is disabled", async () => {
-            await assert.rejects(
-                evalSource('@import "./base.bconf"', { loadFile: null }),
+            await expect(evalSource('@import "./base.bconf"', { loadFile: null })).rejects.toThrow(
                 /No file loader/,
             );
         });
 
         test("uses the default loader when no loader is provided", async () => {
-            await assert.rejects(
+            await expect(
                 evalSource('@import "./base.bconf"', { filename: "/does-not-exist/main.bconf" }),
-                /Failed to load/,
-            );
+            ).rejects.toThrow(/Failed to load/);
         });
 
         test("detects a file that imports the root document", async () => {
@@ -996,13 +987,12 @@ describe("Built-in directives", () => {
                 "/other.bconf": `@import "./main.bconf"`,
             };
 
-            await assert.rejects(
+            await expect(
                 evalSource(files["/main.bconf"] ?? "", {
                     filename: "/main.bconf",
                     loadFile: makeLoader(files),
                 }),
-                /Circular file evaluation/,
-            );
+            ).rejects.toThrow(/Circular file evaluation/);
         });
 
         test("resolves dynamic file directive paths", async () => {
@@ -1014,7 +1004,7 @@ describe("Built-in directives", () => {
                     `,
             };
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $base_path = "./base.bconf"
@@ -1025,8 +1015,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-                { host: "example.com", result: "localhost" },
-            );
+            ).toStrictEqual({ host: "example.com", result: "localhost" });
         });
 
         test("reports a missing imported file", async () => {
@@ -1040,28 +1029,26 @@ describe("Built-in directives", () => {
 
 describe("Evaluation error details", () => {
     test("unknown modifiers carry code, location, and filename", async () => {
-        await assert.rejects(evalSource("value = nope(1)", { filename: "main.bconf" }), (error) => {
-            assert.ok(error instanceof BconfError);
-            assert.equal(error.code, "eval.unknown-modifier");
-            assert.equal(error.filename, "main.bconf");
-            assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
-            return true;
-        });
+        const error = await getRejection(evalSource("value = nope(1)", { filename: "main.bconf" }));
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.unknown-modifier");
+        expect(error.filename).toBe("main.bconf");
+        expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
     });
 
     test("index out-of-bounds errors include the index and length", async () => {
-        await assert.rejects(evalSource("$arr = [1, 2]\nvalue = $arr[5]"), (error) => {
-            const failure = error as BconfError<"eval.index-out-of-bounds">;
-            assert.ok(failure instanceof BconfError);
-            assert.equal(failure.code, "eval.index-out-of-bounds");
-            assert.equal(failure.params.index, 5);
-            assert.equal(failure.params.length, 2);
-            return true;
-        });
+        const error = await getRejection(evalSource("$arr = [1, 2]\nvalue = $arr[5]"));
+        expect(error).toBeDefined();
+        const failure = error as BconfError<"eval.index-out-of-bounds">;
+        expect(failure).toBeInstanceOf(BconfError);
+        expect(failure.code).toBe("eval.index-out-of-bounds");
+        expect(failure.params.index).toBe(5);
+        expect(failure.params.length).toBe(2);
     });
 
     test("wraps unexpected modifier throws and keeps the cause", async () => {
-        await assert.rejects(
+        const error = await getRejection(
             evalSource("value = boom()", {
                 modifiers: {
                     boom() {
@@ -1069,20 +1056,18 @@ describe("Evaluation error details", () => {
                     },
                 },
             }),
-            (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, "eval.function-threw");
-                const cause = error.cause;
-                assert.ok(cause instanceof Error);
-                assert.equal(cause.message, "kaboom");
-                assert.match(error.message, /Modifier `boom` threw during evaluation/);
-                return true;
-            },
         );
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.function-threw");
+        const cause = error.cause;
+        expect(cause).toBeInstanceOf(Error);
+        expect((cause as Error).message).toBe("kaboom");
+        expect(error.message).toMatch(/Modifier `boom` threw during evaluation/);
     });
 
     test("does not wrap errors raised through ctx.fail", async () => {
-        await assert.rejects(
+        const error = await getRejection(
             evalSource("value = fail()", {
                 modifiers: {
                     fail(_args, ctx) {
@@ -1090,33 +1075,29 @@ describe("Evaluation error details", () => {
                     },
                 },
             }),
-            (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, "eval.custom");
-                assert.match(error.message, /custom failure/);
-                return true;
-            },
         );
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.custom");
+        expect(error.message).toMatch(/custom failure/);
     });
 
     test("wraps file loader failures and keeps the cause", async () => {
-        await assert.rejects(
+        const error = await getRejection(
             evalSource('@import "missing.bconf"', {
                 filename: "/main.bconf",
                 loadFile() {
                     throw new Error("disk failure");
                 },
             }),
-            (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, "eval.file-load-failed");
-                assert.equal(error.filename, "/main.bconf");
-                const cause = error.cause;
-                assert.ok(cause instanceof Error);
-                assert.equal(cause.message, "disk failure");
-                return true;
-            },
         );
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.file-load-failed");
+        expect(error.filename).toBe("/main.bconf");
+        const cause = error.cause;
+        expect(cause).toBeInstanceOf(Error);
+        expect((cause as Error).message).toBe("disk failure");
     });
 
     test("reports circular file evaluation with a chain", async () => {
@@ -1125,22 +1106,20 @@ describe("Evaluation error details", () => {
             "/b.bconf": '@import "/a.bconf"',
         };
 
-        await assert.rejects(
+        const error = await getRejection(
             evalSource('@import "/a.bconf"', {
                 filename: "/main.bconf",
                 loadFile: makeLoader(files),
             }),
-            (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, "eval.circular-file");
-                assert.match(error.message, /a\.bconf.*b\.bconf.*a\.bconf/);
-                return true;
-            },
         );
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.circular-file");
+        expect(error.message).toMatch(/a\.bconf.*b\.bconf.*a\.bconf/);
     });
 
     test("ctx.fail accepts a plain message", async () => {
-        await assert.rejects(
+        const error = await getRejection(
             evalSource("value = fail()", {
                 modifiers: {
                     fail(_args, ctx) {
@@ -1148,13 +1127,11 @@ describe("Evaluation error details", () => {
                     },
                 },
             }),
-            (error) => {
-                assert.ok(error instanceof BconfError);
-                assert.equal(error.code, "eval.custom");
-                assert.match(error.message, /custom failure/);
-                return true;
-            },
         );
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.custom");
+        expect(error.message).toMatch(/custom failure/);
     });
 
     test("a thrown BconfError passes through and gets the filename", async () => {
@@ -1164,7 +1141,7 @@ describe("Evaluation error details", () => {
             { loc: { offset: 0, row: 1, col: 1 } },
         );
 
-        await assert.rejects(
+        const error = await getRejection(
             evalSource("value = fail()", {
                 filename: "main.bconf",
                 modifiers: {
@@ -1173,12 +1150,10 @@ describe("Evaluation error details", () => {
                     },
                 },
             }),
-            (error) => {
-                assert.equal(error, original);
-                assert.equal(error.filename, "main.bconf");
-                assert.match(error.message, /original failure at main\.bconf:1:1/);
-                return true;
-            },
         );
+        expect(error).toBeDefined();
+        expect(error).toBe(original);
+        expect(error.filename).toBe("main.bconf");
+        expect(error.message).toMatch(/original failure at main\.bconf:1:1/);
     });
 });

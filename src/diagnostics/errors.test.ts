@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, expect, test } from "vitest";
 import { BconfError, attachFilename, formatReason } from "./errors.js";
 import { formatDiagnostic } from "./format.js";
 import { describeToken, describeValue, quoteLiteral } from "./utils.js";
@@ -81,18 +80,18 @@ const messages = ErrorMessages as unknown as Record<string, (params: never) => s
 
 describe("ErrorMessages", () => {
     test("is frozen", () => {
-        assert.equal(Object.isFrozen(ErrorMessages), true);
+        expect(Object.isFrozen(ErrorMessages)).toBe(true);
     });
 
     test("formats every code with representative params", () => {
         const codes = Object.keys(ErrorMessages) as ErrorCode[];
 
-        assert.equal(codes.length, Object.keys(sampleParams).length);
+        expect(codes.length).toBe(Object.keys(sampleParams).length);
 
         for (const code of codes) {
             const text = messages[code]?.(sampleParams[code] as never) ?? "";
-            assert.ok(text.length > 0, `empty message for ${code}`);
-            assert.ok(!text.includes("undefined"), `undefined in message for ${code}: ${text}`);
+            expect(text.length, `empty message for ${code}`).toBeGreaterThan(0);
+            expect(text, `undefined in message for ${code}: ${text}`).not.toContain("undefined");
         }
     });
 });
@@ -105,13 +104,13 @@ describe("BconfError", () => {
             { loc: loc(8), filename: "main.bconf", length: 0 },
         );
 
-        assert.equal(error.name, "BconfError");
-        assert.equal(error.code, "syntax.expected-value");
-        assert.equal(error.reason, "Expected a value but found end of input");
-        assert.equal(error.message, "Expected a value but found end of input at main.bconf:1:9");
-        assert.deepEqual(error.loc, loc(8));
-        assert.equal(error.filename, "main.bconf");
-        assert.equal(error.length, 0);
+        expect(error.name).toBe("BconfError");
+        expect(error.code).toBe("syntax.expected-value");
+        expect(error.reason).toBe("Expected a value but found end of input");
+        expect(error.message).toBe("Expected a value but found end of input at main.bconf:1:9");
+        expect(error.loc).toStrictEqual(loc(8));
+        expect(error.filename).toBe("main.bconf");
+        expect(error.length).toBe(0);
     });
 
     test("omits the filename when none is provided", () => {
@@ -123,14 +122,14 @@ describe("BconfError", () => {
             },
         );
 
-        assert.equal(error.message, "Expected a value but found end of input at 1:5");
+        expect(error.message).toBe("Expected a value but found end of input at 1:5");
     });
 
     test("preserves the cause", () => {
         const cause = new Error("root cause");
         const error = new BconfError("eval.internal", { message: "boom" }, { cause });
 
-        assert.equal(error.cause, cause);
+        expect(error.cause).toBe(cause);
     });
 
     test("toDiagnostic returns serializable diagnostic fields including params", () => {
@@ -148,7 +147,7 @@ describe("BconfError", () => {
 
         const diagnostic = error.toDiagnostic();
 
-        assert.deepEqual(diagnostic, {
+        expect(diagnostic).toStrictEqual({
             severity: "error",
             code: "syntax.unclosed",
             params: { construct: "block", expected: "`}`" },
@@ -158,7 +157,7 @@ describe("BconfError", () => {
             related,
             length: 1,
         });
-        assert.deepEqual(JSON.parse(JSON.stringify(diagnostic)), diagnostic);
+        expect(JSON.parse(JSON.stringify(diagnostic))).toStrictEqual(diagnostic);
     });
 
     test("attachFilename adds the filename once", () => {
@@ -170,14 +169,14 @@ describe("BconfError", () => {
             },
         );
 
-        assert.equal(error.message, "Expected a value but found end of input at 1:3");
+        expect(error.message).toBe("Expected a value but found end of input at 1:3");
 
         attachFilename(error, "main.bconf");
-        assert.equal(error.filename, "main.bconf");
-        assert.equal(error.message, "Expected a value but found end of input at main.bconf:1:3");
+        expect(error.filename).toBe("main.bconf");
+        expect(error.message).toBe("Expected a value but found end of input at main.bconf:1:3");
 
         attachFilename(error, "other.bconf");
-        assert.equal(error.filename, "main.bconf");
+        expect(error.filename).toBe("main.bconf");
     });
 
     test("attachFilename is a no-op when filename is undefined", () => {
@@ -190,13 +189,13 @@ describe("BconfError", () => {
         );
 
         attachFilename(error, undefined);
-        assert.equal(error.filename, undefined);
+        expect(error.filename).toBe(undefined);
     });
 
     test("formats unknown runtime codes without failing to construct the error", () => {
         const error = new BconfError("missing.code" as ErrorCode, {});
 
-        assert.equal(error.message, "missing.code");
+        expect(error.message).toBe("missing.code");
     });
 
     test("the code identifies the phase for all errors", () => {
@@ -216,30 +215,30 @@ describe("BconfError", () => {
             { loc: loc(8), filename: "main.bconf" },
         );
 
-        assert.ok(lexical instanceof BconfError);
-        assert.ok(parse instanceof BconfError);
-        assert.ok(evaluation instanceof BconfError);
-        assert.equal(lexical.name, "BconfError");
-        assert.equal(parse.name, "BconfError");
-        assert.equal(evaluation.name, "BconfError");
-        assert.equal(lexical.code, "syntax.unexpected-character");
-        assert.equal(parse.params.found, "identifier `bad`");
-        assert.equal(evaluation.code, "eval.undefined-variable");
-        assert.equal(evaluation.message, "Undefined variable `$missing` at main.bconf:1:9");
+        expect(lexical).toBeInstanceOf(BconfError);
+        expect(parse).toBeInstanceOf(BconfError);
+        expect(evaluation).toBeInstanceOf(BconfError);
+        expect(lexical.name).toBe("BconfError");
+        expect(parse.name).toBe("BconfError");
+        expect(evaluation.name).toBe("BconfError");
+        expect(lexical.code).toBe("syntax.unexpected-character");
+        expect(parse.params.found).toBe("identifier `bad`");
+        expect(evaluation.code).toBe("eval.undefined-variable");
+        expect(evaluation.message).toBe("Undefined variable `$missing` at main.bconf:1:9");
     });
 });
 
 describe("formatReason", () => {
     test("returns the reason without a location", () => {
-        assert.equal(formatReason("boom", undefined, undefined), "boom");
+        expect(formatReason("boom", undefined, undefined)).toBe("boom");
     });
 
     test("includes row and column", () => {
-        assert.equal(formatReason("boom", loc(4), undefined), "boom at 1:5");
+        expect(formatReason("boom", loc(4), undefined)).toBe("boom at 1:5");
     });
 
     test("includes the filename", () => {
-        assert.equal(formatReason("boom", loc(4), "main.bconf"), "boom at main.bconf:1:5");
+        expect(formatReason("boom", loc(4), "main.bconf")).toBe("boom at main.bconf:1:5");
     });
 });
 
@@ -258,9 +257,9 @@ describe("formatDiagnostic", () => {
 
         const text = formatDiagnostic(diagnostic, source);
 
-        assert.match(text, /main\.bconf:1:11: error\[syntax\.expected-value\]/);
-        assert.match(text, /1 \| value = \$\{\}/);
-        assert.match(text, /\^/);
+        expect(text).toMatch(/main\.bconf:1:11: error\[syntax\.expected-value\]/);
+        expect(text).toMatch(/1 \| value = \$\{\}/);
+        expect(text).toMatch(/\^/);
     });
 
     test("underlines the requested span", () => {
@@ -275,7 +274,7 @@ describe("formatDiagnostic", () => {
 
         const text = formatDiagnostic(diagnostic, "abc");
 
-        assert.match(text, /\^\^\^/);
+        expect(text).toMatch(/\^\^\^/);
     });
 
     test("omits the source frame when no source is provided", () => {
@@ -289,7 +288,7 @@ describe("formatDiagnostic", () => {
 
         const text = formatDiagnostic(diagnostic);
 
-        assert.equal(text, "1:1: error[syntax.expected-value]: bad");
+        expect(text).toBe("1:1: error[syntax.expected-value]: bad");
     });
 
     test("renders related information", () => {
@@ -304,78 +303,74 @@ describe("formatDiagnostic", () => {
 
         const text = formatDiagnostic(diagnostic);
 
-        assert.match(text, /  = note: block opened here \(main\.bconf:1:1\)/);
+        expect(text).toMatch(/  = note: block opened here \(main\.bconf:1:1\)/);
     });
 });
 
 describe("quoteLiteral", () => {
     test("wraps plain text in backticks", () => {
-        assert.equal(quoteLiteral("abc"), "`abc`");
+        expect(quoteLiteral("abc")).toBe("`abc`");
     });
 
     test("escapes control characters", () => {
-        assert.equal(quoteLiteral("\x00"), "`\\u0000`");
-        assert.equal(quoteLiteral("\x7f"), "`\\u007f`");
+        expect(quoteLiteral("\x00")).toBe("`\\u0000`");
+        expect(quoteLiteral("\x7f")).toBe("`\\u007f`");
     });
 
     test("escapes newlines, carriage returns, and tabs", () => {
-        assert.equal(quoteLiteral("\n\r\t"), "`\\n\\r\\t`");
+        expect(quoteLiteral("\n\r\t")).toBe("`\\n\\r\\t`");
     });
 
     test("escapes backslashes and backticks", () => {
-        assert.equal(quoteLiteral("\\`"), "`\\\\\\``");
+        expect(quoteLiteral("\\`")).toBe("`\\\\\\``");
     });
 });
 
 describe("describeToken", () => {
     test("describes EOF and newlines", () => {
-        assert.equal(describeToken(token("EOF", "", 0)), "end of input");
-        assert.equal(describeToken(token("Newline", "\n", 0)), "a newline");
+        expect(describeToken(token("EOF", "", 0))).toBe("end of input");
+        expect(describeToken(token("Newline", "\n", 0))).toBe("a newline");
     });
 
     test("describes identifiers, variables, and directives", () => {
-        assert.equal(describeToken(token("Identifier", "foo", 0)), "identifier `foo`");
-        assert.equal(describeToken(token("MutableVar", "$foo", 0)), "variable `$foo`");
-        assert.equal(describeToken(token("Directive", "@foo", 0)), "directive `@foo`");
+        expect(describeToken(token("Identifier", "foo", 0))).toBe("identifier `foo`");
+        expect(describeToken(token("MutableVar", "$foo", 0))).toBe("variable `$foo`");
+        expect(describeToken(token("Directive", "@foo", 0))).toBe("directive `@foo`");
     });
 
     test("describes punctuation", () => {
-        assert.equal(describeToken(token("Semicolon", ";", 0)), "`;`");
-        assert.equal(describeToken(token("RightParen", ")", 0)), "`)`");
+        expect(describeToken(token("Semicolon", ";", 0))).toBe("`;`");
+        expect(describeToken(token("RightParen", ")", 0))).toBe("`)`");
     });
 
     test("describes illegal characters safely", () => {
-        assert.equal(describeToken(token("Illegal", "\x01", 0)), "illegal character `\\u0001`");
+        expect(describeToken(token("Illegal", "\x01", 0))).toBe("illegal character `\\u0001`");
     });
 
     test("handles missing tokens", () => {
-        assert.equal(describeToken(undefined), "end of input");
-        assert.equal(describeToken(null), "end of input");
+        expect(describeToken(undefined)).toBe("end of input");
+        expect(describeToken(null)).toBe("end of input");
     });
 });
 
 describe("describeValue", () => {
     test("describes primitive values", () => {
-        assert.equal(
-            describeValue({ type: "string", chunks: [], isMulti: false, loc: loc(0) }),
+        expect(describeValue({ type: "string", chunks: [], isMulti: false, loc: loc(0) })).toBe(
             "a string",
         );
-        assert.equal(describeValue({ type: "int", value: 1, loc: loc(0) }), "int (1)");
-        assert.equal(describeValue({ type: "float", value: 1.5, loc: loc(0) }), "float (1.5)");
-        assert.equal(
-            describeValue({ type: "boolean", value: true, loc: loc(0) }),
-            "boolean (true)",
-        );
-        assert.equal(describeValue({ type: "null", loc: loc(0) }), "null");
+        expect(describeValue({ type: "int", value: 1, loc: loc(0) })).toBe("int (1)");
+        expect(describeValue({ type: "float", value: 1.5, loc: loc(0) })).toBe("float (1.5)");
+        expect(describeValue({ type: "boolean", value: true, loc: loc(0) })).toBe("boolean (true)");
+        expect(describeValue({ type: "null", loc: loc(0) })).toBe("null");
     });
 
     test("describes composite values", () => {
-        assert.equal(describeValue({ type: "array", values: [], loc: loc(0) }), "an array");
-        assert.equal(describeValue({ type: "block", body: [], loc: loc(0) }), "a block");
+        expect(describeValue({ type: "array", values: [], loc: loc(0) })).toBe("an array");
+        expect(describeValue({ type: "block", body: [], loc: loc(0) })).toBe("a block");
     });
 
     test("handles missing values", () => {
-        assert.equal(describeValue(undefined), "no value");
-        assert.equal(describeValue(null), "null");
+        expect(describeValue(undefined)).toBe("no value");
+        expect(describeValue(null)).toBe("null");
     });
 });

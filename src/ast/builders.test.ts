@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, expect, test } from "vitest";
 import {
     createArrayLiteralNode,
     createBadExpression,
@@ -78,7 +77,7 @@ const embeddedChunk: StringChunk = {
 
 describe("Node builders", () => {
     test("createDocumentNode", () => {
-        assert.deepEqual(createDocumentNode([statementNode], location), {
+        expect(createDocumentNode([statementNode], location)).toStrictEqual({
             type: "doc",
             body: [statementNode],
             loc: location,
@@ -86,7 +85,7 @@ describe("Node builders", () => {
     });
 
     test("createCommentNode", () => {
-        assert.deepEqual(createCommentNode("comment", location), {
+        expect(createCommentNode("comment", location)).toStrictEqual({
             type: "comment",
             text: "comment",
             loc: location,
@@ -94,7 +93,7 @@ describe("Node builders", () => {
     });
 
     test("createKeyValueNode", () => {
-        assert.deepEqual(createKeyValueNode(keyPathNode, "?=", expressionNode, location), {
+        expect(createKeyValueNode(keyPathNode, "?=", expressionNode, location)).toStrictEqual({
             type: "keyValue",
             path: keyPathNode,
             op: "?=",
@@ -104,7 +103,9 @@ describe("Node builders", () => {
     });
 
     test("createDirectiveNode", () => {
-        assert.deepEqual(createDirectiveNode("@name", [identifierNode, expressionNode], location), {
+        expect(
+            createDirectiveNode("@name", [identifierNode, expressionNode], location),
+        ).toStrictEqual({
             type: "directive",
             name: "@name",
             args: [identifierNode, expressionNode],
@@ -113,7 +114,7 @@ describe("Node builders", () => {
     });
 
     test("createSpreadNode", () => {
-        assert.deepEqual(createSpreadNode(expressionNode, location), {
+        expect(createSpreadNode(expressionNode, location)).toStrictEqual({
             type: "spread",
             source: expressionNode,
             loc: location,
@@ -121,7 +122,7 @@ describe("Node builders", () => {
     });
 
     test("createKeyPathNode", () => {
-        assert.deepEqual(createKeyPathNode([identifierNode, indexComponent], location), {
+        expect(createKeyPathNode([identifierNode, indexComponent], location)).toStrictEqual({
             type: "keyPath",
             segments: [identifierNode, indexComponent],
             loc: location,
@@ -129,7 +130,7 @@ describe("Node builders", () => {
     });
 
     test("createBlockLiteralNode", () => {
-        assert.deepEqual(createBlockLiteralNode([statementNode], location), {
+        expect(createBlockLiteralNode([statementNode], location)).toStrictEqual({
             type: "block",
             body: [statementNode],
             loc: location,
@@ -137,7 +138,7 @@ describe("Node builders", () => {
     });
 
     test("createArrayLiteralNode", () => {
-        assert.deepEqual(createArrayLiteralNode([expressionNode, spreadNode], location), {
+        expect(createArrayLiteralNode([expressionNode, spreadNode], location)).toStrictEqual({
             type: "array",
             values: [expressionNode, spreadNode],
             loc: location,
@@ -145,7 +146,7 @@ describe("Node builders", () => {
     });
 
     test("createIntLiteralNode", () => {
-        assert.deepEqual(createIntLiteralNode(42, location), {
+        expect(createIntLiteralNode(42, location)).toStrictEqual({
             type: "int",
             value: 42,
             loc: location,
@@ -153,7 +154,7 @@ describe("Node builders", () => {
     });
 
     test("createFloatLiteralNode", () => {
-        assert.deepEqual(createFloatLiteralNode(3.14, location), {
+        expect(createFloatLiteralNode(3.14, location)).toStrictEqual({
             type: "float",
             value: 3.14,
             loc: location,
@@ -161,7 +162,7 @@ describe("Node builders", () => {
     });
 
     test("createBooleanLiteralNode", () => {
-        assert.deepEqual(createBooleanLiteralNode(true, location), {
+        expect(createBooleanLiteralNode(true, location)).toStrictEqual({
             type: "boolean",
             value: true,
             loc: location,
@@ -169,26 +170,25 @@ describe("Node builders", () => {
     });
 
     test("createNullLiteralNode", () => {
-        assert.deepEqual(createNullLiteralNode(location), {
+        expect(createNullLiteralNode(location)).toStrictEqual({
             type: "null",
             loc: location,
         });
     });
 
     test("createStringLiteralNode", () => {
-        assert.deepEqual(
+        expect(
             createStringLiteralNode([textChunk, escapeChunk, embeddedChunk], true, location),
-            {
-                type: "string",
-                chunks: [textChunk, escapeChunk, embeddedChunk],
-                isMulti: true,
-                loc: location,
-            },
-        );
+        ).toStrictEqual({
+            type: "string",
+            chunks: [textChunk, escapeChunk, embeddedChunk],
+            isMulti: true,
+            loc: location,
+        });
     });
 
     test("createTextChunk", () => {
-        assert.deepEqual(createTextChunk("text", location), {
+        expect(createTextChunk("text", location)).toStrictEqual({
             type: "textChunk",
             text: "text",
             loc: location,
@@ -196,7 +196,7 @@ describe("Node builders", () => {
     });
 
     test("createEmbeddedValueChunk", () => {
-        assert.deepEqual(createEmbeddedValueChunk(expressionNode, location), {
+        expect(createEmbeddedValueChunk(expressionNode, location)).toStrictEqual({
             type: "embeddedValueChunk",
             value: expressionNode,
             loc: location,
@@ -204,7 +204,7 @@ describe("Node builders", () => {
     });
 
     test("createEscapeSequenceChunk", () => {
-        assert.deepEqual(createEscapeSequenceChunk("\n", location), {
+        expect(createEscapeSequenceChunk("\n", location)).toStrictEqual({
             type: "escapeSequenceChunk",
             value: "\n",
             loc: location,
@@ -212,18 +212,19 @@ describe("Node builders", () => {
     });
 
     test("createVariablePathNode", () => {
-        assert.deepEqual(
+        expect(
             createVariablePathNode([variableKey, identifierNode, indexComponent], location),
-            {
-                type: "variable",
-                segments: [variableKey, identifierNode, indexComponent],
-                loc: location,
-            },
-        );
+        ).toStrictEqual({
+            type: "variable",
+            segments: [variableKey, identifierNode, indexComponent],
+            loc: location,
+        });
     });
 
     test("createModifierNode", () => {
-        assert.deepEqual(createModifierNode("modifier", [expressionNode, spreadNode], location), {
+        expect(
+            createModifierNode("modifier", [expressionNode, spreadNode], location),
+        ).toStrictEqual({
             type: "modifier",
             name: "modifier",
             args: [expressionNode, spreadNode],
@@ -232,7 +233,7 @@ describe("Node builders", () => {
     });
 
     test("createResolverNode", () => {
-        assert.deepEqual(createResolverNode([branchNode], location), {
+        expect(createResolverNode([branchNode], location)).toStrictEqual({
             type: "resolver",
             branches: [branchNode],
             loc: location,
@@ -240,7 +241,7 @@ describe("Node builders", () => {
     });
 
     test("createResolverBranchNode with a condition", () => {
-        assert.deepEqual(createResolverBranchNode(expressionNode, location, conditionNode), {
+        expect(createResolverBranchNode(expressionNode, location, conditionNode)).toStrictEqual({
             type: "resolverBranch",
             condition: conditionNode,
             value: expressionNode,
@@ -249,7 +250,7 @@ describe("Node builders", () => {
     });
 
     test("createResolverBranchNode without a condition", () => {
-        assert.deepEqual(createResolverBranchNode(expressionNode, location), {
+        expect(createResolverBranchNode(expressionNode, location)).toStrictEqual({
             type: "resolverBranch",
             value: expressionNode,
             loc: location,
@@ -257,7 +258,7 @@ describe("Node builders", () => {
     });
 
     test("createIdentifierNode", () => {
-        assert.deepEqual(createIdentifierNode("identifier", location), {
+        expect(createIdentifierNode("identifier", location)).toStrictEqual({
             type: "identifier",
             name: "identifier",
             loc: location,
@@ -265,7 +266,7 @@ describe("Node builders", () => {
     });
 
     test("createVariableKeyComponent", () => {
-        assert.deepEqual(createVariableKeyComponent("$constant", true, location), {
+        expect(createVariableKeyComponent("$constant", true, location)).toStrictEqual({
             type: "variableKey",
             name: "$constant",
             isConstant: true,
@@ -274,7 +275,7 @@ describe("Node builders", () => {
     });
 
     test("createIndexKeyComponent", () => {
-        assert.deepEqual(createIndexKeyComponent(-3, location), {
+        expect(createIndexKeyComponent(-3, location)).toStrictEqual({
             type: "indexKey",
             index: -3,
             loc: location,
@@ -282,14 +283,14 @@ describe("Node builders", () => {
     });
 
     test("createBadStatement", () => {
-        assert.deepEqual(createBadStatement(location), {
+        expect(createBadStatement(location)).toStrictEqual({
             type: "badStatement",
             loc: location,
         });
     });
 
     test("createBadExpression", () => {
-        assert.deepEqual(createBadExpression(location), {
+        expect(createBadExpression(location)).toStrictEqual({
             type: "badExpression",
             loc: location,
         });

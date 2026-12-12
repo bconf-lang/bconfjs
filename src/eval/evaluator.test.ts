@@ -1,6 +1,4 @@
-import assert from "node:assert/strict";
-import { describe, test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import { describe, expect, test } from "vitest";
 import { parse } from "../parser/index.js";
 import { BconfError, type ErrorCode, type ErrorParams } from "../diagnostics/index.js";
 import { Evaluator } from "./index.js";
@@ -21,6 +19,12 @@ import {
 import type { DirectiveResult, EvaluatedValue, EvaluatorOpts, FileLoader } from "./types.d.ts";
 import type { Expression, KeyValueNode } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/index.d.ts";
+
+function delay(milliseconds: number): Promise<void> {
+    return new Promise((resolve) => {
+        setTimeout(resolve, milliseconds);
+    });
+}
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     const document = parse(source).document;
@@ -65,7 +69,24 @@ async function rejectSource(
     matcher: RegExp | typeof BconfError,
     opts?: EvaluatorOpts,
 ): Promise<void> {
-    await assert.rejects(evalSource(source, opts), matcher);
+    const promise = evalSource(source, opts);
+
+    if (matcher instanceof RegExp) {
+        await expect(promise).rejects.toThrow(matcher);
+    } else {
+        await expect(promise).rejects.toBeInstanceOf(matcher);
+    }
+}
+
+async function getRejection(promise: Promise<unknown>): Promise<BconfError> {
+    try {
+        await promise;
+    } catch (error) {
+        expect(error).toBeInstanceOf(BconfError);
+        return error as BconfError;
+    }
+
+    throw new Error("Expected the promise to reject");
 }
 
 /**
@@ -75,8 +96,8 @@ async function rejectSource(
  */
 function expectParams<C extends ErrorCode>(error: unknown, code: C): ErrorParams[C] {
     const failure = error as BconfError<C>;
-    assert.ok(failure instanceof BconfError);
-    assert.equal(failure.code, code);
+    expect(failure).toBeInstanceOf(BconfError);
+    expect(failure.code).toBe(code);
     return failure.params;
 }
 
@@ -95,9 +116,9 @@ function makeEntry(name: string, value: EvaluatedValue, loc: SourceLocation): Ke
 
 describe("Documents", () => {
     test("evaluates empty documents and empty statements", async () => {
-        assert.deepEqual(await evalSource(""), {});
-        assert.deepEqual(await evalSource("   \n\t\n// only a comment\n"), {});
-        assert.deepEqual(await evalSource(";;;\na = 1;;;\n;;;"), { a: 1 });
+        expect(await evalSource("")).toStrictEqual({});
+        expect(await evalSource("   \n\t\n// only a comment\n")).toStrictEqual({});
+        expect(await evalSource(";;;\na = 1;;;\n;;;")).toStrictEqual({ a: 1 });
     });
 });
 
@@ -105,8 +126,8 @@ describe("File evaluation", () => {
     test("reparses a file when the loader returns different source", async () => {
         const evaluator = new Evaluator({ loadFile: makeSequenceLoader(["v = 1", "v = 2"]) });
 
-        assert.deepEqual(await evaluator.load("config"), { v: 1 });
-        assert.deepEqual(await evaluator.load("config"), { v: 2 });
+        expect(await evaluator.load("config")).toStrictEqual({ v: 1 });
+        expect(await evaluator.load("config")).toStrictEqual({ v: 2 });
     });
 
     test("evaluates a shared file concurrently without a false circular error", async () => {
@@ -127,8 +148,8 @@ describe("File evaluation", () => {
 
         const [first, second] = await Promise.all([evaluator.load("a"), evaluator.load("b")]);
 
-        assert.deepEqual(first, { shared: true, a: 1 });
-        assert.deepEqual(second, { shared: true, b: 1 });
+        expect(first).toStrictEqual({ shared: true, a: 1 });
+        expect(second).toStrictEqual({ shared: true, b: 1 });
     });
 
     test("evaluates the same file concurrently from a directive", async () => {
@@ -147,7 +168,7 @@ describe("File evaluation", () => {
             },
         });
 
-        assert.deepEqual(await evaluator.evaluate(parse("value = @twice").document), {
+        expect(await evaluator.evaluate(parse("value = @twice").document)).toStrictEqual({
             value: 2,
         });
     });
@@ -158,7 +179,7 @@ describe("File evaluation", () => {
             loadFile: makeLoader({ "/a": "a = 1" }),
         });
 
-        assert.deepEqual(await evaluator.load("/a"), { a: 1 });
+        expect(await evaluator.load("/a")).toStrictEqual({ a: 1 });
     });
 
     test("still rejects real circular file evaluation", async () => {
@@ -168,12 +189,11 @@ describe("File evaluation", () => {
         };
         const evaluator = new Evaluator({ loadFile: makeLoader(files) });
 
-        await assert.rejects(evaluator.load("/a"), (error) => {
-            assert.ok(error instanceof BconfError);
-            assert.equal(error.code, "eval.circular-file");
-            assert.equal(error.message, "Circular file evaluation: /a -> /b -> /a");
-            return true;
-        });
+        const error = await getRejection(evaluator.load("/a"));
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.circular-file");
+        expect(error.message).toBe("Circular file evaluation: /a -> /b -> /a");
     });
 });
 
@@ -186,67 +206,61 @@ describe("Malformed nodes from custom functions", () => {
         ["an array containing an unknown node", createArrayLiteralNode([unknown], loc)],
     ] as const) {
         test(`rejects ${name} returned by a directive`, async () => {
-            await assert.rejects(
+            const error = await getRejection(
                 evalSource("value = @custom", { directives: { custom: () => result } }),
-                (error) => {
-                    assert.ok(error instanceof BconfError);
-                    assert.equal(error.code, "eval.invalid-node");
-                    assert.deepEqual(error.loc, loc);
-                    return true;
-                },
             );
+            expect(error).toBeDefined();
+            expect(error).toBeInstanceOf(BconfError);
+            expect(error.code).toBe("eval.invalid-node");
+            expect(error.loc).toStrictEqual(loc);
         });
     }
 });
 
 describe("Key-value pairs", () => {
     test("supports boolean and block shorthand", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     enabled
                     config { host = "localhost" }
                 `),
-            { enabled: true, config: { host: "localhost" } },
-        );
+        ).toStrictEqual({ enabled: true, config: { host: "localhost" } });
     });
 
     test("uses last-assign-wins for repeated assignments", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     a = 1
                     a = 2
                     example = "first"
                     "example" = "second"
                 `),
-            { a: 2, example: "second" },
-        );
+        ).toStrictEqual({ a: 2, example: "second" });
     });
 
     describe("Assignment operators", () => {
         test("skips conditional assignments when the target exists", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         b ?= 1
                         b ?= 2
                     `),
-                { b: 1 },
-            );
+            ).toStrictEqual({ b: 1 });
         });
 
         test("appends values with the push operator", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         c << 1
                         c << 2
                         d = 1
                         d << 2
                     `),
-                { c: [1, 2], d: [2] },
-            );
+            ).toStrictEqual({ c: [1, 2], d: [2] });
         });
 
         test("conditional assignment does not evaluate an unused fallback", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             a = 1
@@ -257,12 +271,11 @@ describe("Key-value pairs", () => {
                         `,
                     { env: {} },
                 ),
-                { a: 1, b: 2 },
-            );
+            ).toStrictEqual({ a: 1, b: 2 });
         });
 
         test("conditional assignment is lazy for nested paths", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             server.port = 8080
@@ -278,17 +291,16 @@ describe("Key-value pairs", () => {
                         `,
                     { env: {} },
                 ),
-                {
-                    server: { port: 8080 },
-                    arr: [1, "second"],
-                    missing: { value: "created" },
-                    cfg_missing: "fallback",
-                },
-            );
+            ).toStrictEqual({
+                server: { port: 8080 },
+                arr: [1, "second"],
+                missing: { value: "created" },
+                cfg_missing: "fallback",
+            });
         });
 
         test("conditional assignment is lazy in variable declarations", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $x = 1
@@ -297,12 +309,11 @@ describe("Key-value pairs", () => {
                         `,
                     { env: {} },
                 ),
-                { value: "fallback" },
-            );
+            ).toStrictEqual({ value: "fallback" });
         });
 
         test("treats null as defined for conditional assignment", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         a = null
                         a ?= 1
@@ -310,13 +321,12 @@ describe("Key-value pairs", () => {
                         arr[0] ?= 2
                         missing[0] ?= "x"
                     `),
-                { a: null, arr: [null], missing: ["x"] },
-            );
+            ).toStrictEqual({ a: null, arr: [null], missing: ["x"] });
         });
     });
 
     test("appends through variables and block keys", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $ports << 8080
                     $ports << 443
@@ -326,14 +336,13 @@ describe("Key-value pairs", () => {
                     scalar = 1
                     scalar << 2
                 `),
-            { ports: [8080, 443], list: [1, 2], scalar: [2] },
-        );
+        ).toStrictEqual({ ports: [8080, 443], list: [1, 2], scalar: [2] });
     });
 });
 
 describe("Keys", () => {
     test("evaluates bare, keyword, numeric, unicode, quoted, and variable keys", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     true = "yes"
                     false = false
@@ -345,26 +354,24 @@ describe("Keys", () => {
                     $var = 1
                     "$var" = 2
                 `),
-            {
-                true: "yes",
-                false: false,
-                null: null,
-                1234: "numeric",
-                例: "unicode",
-                example: "second",
-                $var: 2,
-            },
-        );
+        ).toStrictEqual({
+            true: "yes",
+            false: false,
+            null: null,
+            1234: "numeric",
+            例: "unicode",
+            example: "second",
+            $var: 2,
+        });
     });
 
     test("evaluates quoted keys with embedded values and rejects empty resolved keys", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $prefix = "prod"
                     "\${$prefix}_name" = "value"
                 `),
-            { prod_name: "value" },
-        );
+        ).toStrictEqual({ prod_name: "value" });
 
         await rejectSource(
             `
@@ -376,7 +383,7 @@ describe("Keys", () => {
     });
 
     test("builds dotted keys and replaces block values on assignment", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     a."b".c = 1
                     a.d = 2
@@ -384,16 +391,15 @@ describe("Keys", () => {
                     a = { c = 321 }
                     after = ref("a")
                 `),
-            {
-                a: { c: 321 },
-                before: { b: { c: 1 }, d: 2 },
-                after: { c: 321 },
-            },
-        );
+        ).toStrictEqual({
+            a: { c: 321 },
+            before: { b: { c: 1 }, d: 2 },
+            after: { c: 321 },
+        });
     });
 
     test("handles positive, negative, padded, and multidimensional indexes", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     foo[0] = "first"
                     foo[1] = "second"
@@ -403,17 +409,16 @@ describe("Keys", () => {
                     foo[-7] = "fifth"
                     multi[1][1] = "nested"
                 `),
-            {
-                foo: ["fifth", null, "first", "second", null, "fourth", "third"],
-                multi: [null, [null, "nested"]],
-            },
-        );
+        ).toStrictEqual({
+            foo: ["fifth", null, "first", "second", null, "fourth", "third"],
+            multi: [null, [null, "nested"]],
+        });
     });
 });
 
 describe("Variables", () => {
     test("variables are scoped, copied, and excluded from output", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $x = 1
                     first = $x
@@ -423,12 +428,11 @@ describe("Variables", () => {
                     copy = $obj
                     copy.nested = 9
                 `),
-            { first: 1, second: 2, copy: { nested: 9 } },
-        );
+        ).toStrictEqual({ first: 1, second: 2, copy: { nested: 9 } });
     });
 
     test("block-local appends do not mutate outer variables", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $list = [1]
                     $child = {
@@ -438,12 +442,11 @@ describe("Variables", () => {
                     outer = $list
                     inner = $child.local
                 `),
-            { outer: [1], inner: [1, 2] },
-        );
+        ).toStrictEqual({ outer: [1], inner: [1, 2] });
     });
 
     test("copies constants and supports mutable nested assignment", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $$CONFIG = { port = 8080 }
                     server.port = $$CONFIG.port
@@ -452,8 +455,7 @@ describe("Variables", () => {
                     a = $mutable.port
                     b = $$CONFIG.port
                 `),
-            { server: { port: 8080 }, a: 443, b: 8080 },
-        );
+        ).toStrictEqual({ server: { port: 8080 }, a: 443, b: 8080 });
     });
 
     test("does not expose block-local variables to the parent scope", async () => {
@@ -467,29 +469,27 @@ describe("Variables", () => {
     });
 
     test("child assignments shadow parent variables", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $x = 1
                     block { $x = 2; inner = $x }
                     outer = $x
                 `),
-            { block: { inner: 2 }, outer: 1 },
-        );
+        ).toStrictEqual({ block: { inner: 2 }, outer: 1 });
     });
 
     test("child assignments shadow parent constants", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $$X = 1
                     block { $$X = 2; inner = $$X }
                     outer = $$X
                 `),
-            { block: { inner: 2 }, outer: 1 },
-        );
+        ).toStrictEqual({ block: { inner: 2 }, outer: 1 });
     });
 
     test("path writes in a nested block shadow parent variables", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $x = { a = 1 }
                     block {
@@ -498,12 +498,11 @@ describe("Variables", () => {
                     }
                     outer = $x.a
                 `),
-            { block: { inner: 2 }, outer: 1 },
-        );
+        ).toStrictEqual({ block: { inner: 2 }, outer: 1 });
     });
 
     test("appends in a nested block shadow parent variables", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $list = [1]
                     block {
@@ -512,12 +511,11 @@ describe("Variables", () => {
                     }
                     outer = $list
                 `),
-            { block: { inner: [1, 2] }, outer: [1] },
-        );
+        ).toStrictEqual({ block: { inner: [1, 2] }, outer: [1] });
     });
 
     test("writes through variable keys at any path position", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $c = { $s = 1; nested = { $b = 1 } }
                     $c.$s = 2
@@ -528,12 +526,11 @@ describe("Variables", () => {
                     a.$b = 2
                     updated = ref("a.$b")
                 `),
-            { first: 2, second: 3, a: {}, updated: 2 },
-        );
+        ).toStrictEqual({ first: 2, second: 3, a: {}, updated: 2 });
     });
 
     test("supports append and conditional assignment through variable keys", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $c = { $list = [1]; $flag = 1 }
                     $c.$list << 2
@@ -541,8 +538,7 @@ describe("Variables", () => {
                     list = $c.$list
                     flag = $c.$flag
                 `),
-            { list: [1, 2], flag: 1 },
-        );
+        ).toStrictEqual({ list: [1, 2], flag: 1 });
     });
 
     test("rejects writes to undeclared and constant block variables", async () => {
@@ -551,7 +547,7 @@ describe("Variables", () => {
     });
 
     test("assigns through mutable variable paths", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $arr = []
                     $arr[1] = "one"
@@ -562,12 +558,11 @@ describe("Variables", () => {
                     port = $cfg.port
                     tls = $cfg.tls.enabled
                 `),
-            { arr_value: [null, "one"], port: 443, tls: true },
-        );
+        ).toStrictEqual({ arr_value: [null, "one"], port: 443, tls: true });
     });
 
     test("reads variable arrays, negative indexes, and quoted properties", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $arr = [1, 2]
                     first = $arr[0]
@@ -575,24 +570,22 @@ describe("Variables", () => {
                     $cfg = { "host name" = "localhost" }
                     host = $cfg."host name"
                 `),
-            { first: 1, last: 2, host: "localhost" },
-        );
+        ).toStrictEqual({ first: 1, last: 2, host: "localhost" });
     });
 
     test("deep-copies nested variable values", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $cfg = { nested = { x = 1 } }
                     copy = $cfg
                     copy.nested.x = 2
                     source = $cfg.nested.x
                 `),
-            { copy: { nested: { x: 2 } }, source: 1 },
-        );
+        ).toStrictEqual({ copy: { nested: { x: 2 } }, source: 1 });
     });
 
     test("variable copies do not share nested values", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $a = { k = 1 }
                     $b = $a
@@ -600,30 +593,27 @@ describe("Variables", () => {
                     original = $a.k
                     copy = $b.k
                 `),
-            { original: 1, copy: 2 },
-        );
+        ).toStrictEqual({ original: 1, copy: 2 });
     });
 
     test("rejects reassignment and nested modification of constants", async () => {
-        await assert.rejects(
+        await expect(
             evalSource(`
                     $$x = 1
                     $$x = 2
                 `),
-            BconfError,
-        );
+        ).rejects.toBeInstanceOf(BconfError);
 
-        await assert.rejects(
+        await expect(
             evalSource(`
                     $$cfg = { port = 8080 }
                     $$cfg.port = 443
                 `),
-            BconfError,
-        );
+        ).rejects.toBeInstanceOf(BconfError);
     });
 
     test("rejects undefined variables", async () => {
-        await assert.rejects(evalSource("value = $missing"), /Undefined variable/);
+        await expect(evalSource("value = $missing")).rejects.toThrow(/Undefined variable/);
     });
 });
 
@@ -637,13 +627,14 @@ describe("Integers", () => {
                 e = +0
             `);
 
-        assert.ok(typeof value === "object" && value !== null);
+        expect(value).not.toBeNull();
+        expect(value).toBeTypeOf("object");
         const result = value as Record<string, number>;
-        assert.equal(result.a, 1);
-        assert.equal(result.b, 1_000_000);
-        assert.equal(result.c, 17);
-        assert.ok(Object.is(result.d, -0));
-        assert.ok(Object.is(result.e, 0));
+        expect(result.a).toBe(1);
+        expect(result.b).toBe(1_000_000);
+        expect(result.c).toBe(17);
+        expect(result.d).toBe(-0);
+        expect(result.e).toBe(0);
     });
 });
 
@@ -658,52 +649,51 @@ describe("Floats", () => {
                 f = +0.0
             `);
 
-        assert.ok(typeof value === "object" && value !== null);
+        expect(value).not.toBeNull();
+        expect(value).toBeTypeOf("object");
         const result = value as Record<string, number>;
-        assert.equal(result.a, 1.5);
-        assert.equal(result.b, 5_349.123_456);
-        assert.equal(result.c, 1.2e10);
-        assert.equal(result.d, -2e-2);
-        assert.ok(Object.is(result.e, -0));
-        assert.ok(Object.is(result.f, 0));
+        expect(result.a).toBe(1.5);
+        expect(result.b).toBe(5_349.123_456);
+        expect(result.c).toBe(1.2e10);
+        expect(result.d).toBe(-2e-2);
+        expect(result.e).toBe(-0);
+        expect(result.f).toBe(0);
     });
 });
 
 describe("Booleans", () => {
     test("evaluates boolean literals", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     a = true
                     b = false
                 `),
-            { a: true, b: false },
-        );
+        ).toStrictEqual({ a: true, b: false });
     });
 });
 
 describe("Null", () => {
     test("evaluates null", async () => {
-        assert.deepEqual(await evalSource(`a = null`), { a: null });
+        expect(await evalSource(`a = null`)).toStrictEqual({ a: null });
     });
 });
 
 describe("Strings", () => {
     test("evaluates multi-line strings and escape sequences", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(String.raw`
                     message = """hello
 world"""
                     escaped = "\" \\ \$ \n \t \u0041 \U0001F600"
                 `),
-            {
-                message: "hello\nworld",
-                escaped: '" \\ $ \n \t A 😀',
-            },
-        );
+        ).toStrictEqual({
+            message: "hello\nworld",
+            escaped: '" \\ $ \n \t A 😀',
+        });
     });
 
     test("evaluates embedded primitive values and bare dollars", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $name = "world"
                     $n = 2
@@ -715,14 +705,13 @@ world"""
                     d = "none=\${$none}"
                     price = "$10.99"
                 `),
-            {
-                a: "Hello, world!",
-                b: "n=2",
-                c: "flag=true",
-                d: "none=null",
-                price: "$10.99",
-            },
-        );
+        ).toStrictEqual({
+            a: "Hello, world!",
+            b: "n=2",
+            c: "flag=true",
+            d: "none=null",
+            price: "$10.99",
+        });
     });
 
     test("rejects blocks and arrays inside embedded values", async () => {
@@ -746,25 +735,23 @@ world"""
 
 describe("Blocks", () => {
     test("block values retain their local variables", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $cfg = { $host = "localhost"; port = 8080 }
                     host = $cfg.$host
                     port = $cfg.port
                 `),
-            { host: "localhost", port: 8080 },
-        );
+        ).toStrictEqual({ host: "localhost", port: 8080 });
     });
 
     test("arrays do not create scopes but block literals do", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $x = 1
                     items = [$x, { $x = 2; inner = $x }]
                     outer = $x
                 `),
-            { items: [1, { inner: 2 }], outer: 1 },
-        );
+        ).toStrictEqual({ items: [1, { inner: 2 }], outer: 1 });
     });
 
     test("reassigning an early key keeps its position in large blocks", async () => {
@@ -784,7 +771,7 @@ describe("Blocks", () => {
                     k0 = 100
                 `)) as Record<string, unknown>;
 
-        assert.deepEqual(result, {
+        expect(result).toStrictEqual({
             k0: 100,
             k1: 1,
             k2: 2,
@@ -798,12 +785,12 @@ describe("Blocks", () => {
             k10: 10,
             k11: 11,
         });
-        assert.deepEqual(Object.keys(result).slice(0, 2), ["k0", "k1"]);
-        assert.equal(Object.keys(result).length, 12);
+        expect(Object.keys(result).slice(0, 2)).toStrictEqual(["k0", "k1"]);
+        expect(Object.keys(result).length).toBe(12);
     });
 
     test("appends and conditional assignments target existing keys in large blocks", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     k0 = 0
                     k1 = 1
@@ -819,39 +806,37 @@ describe("Blocks", () => {
                     missing ?= 7
                     list << 2
                 `),
-            {
-                k0: 0,
-                k1: 1,
-                k2: 2,
-                k3: 3,
-                k4: 4,
-                k5: 5,
-                k6: 6,
-                k7: 7,
-                k8: 8,
-                list: [1, 2],
-                missing: 7,
-            },
-        );
+        ).toStrictEqual({
+            k0: 0,
+            k1: 1,
+            k2: 2,
+            k3: 3,
+            k4: 4,
+            k5: 5,
+            k6: 6,
+            k7: 7,
+            k8: 8,
+            list: [1, 2],
+            missing: 7,
+        });
     });
 });
 
 describe("Arrays", () => {
     test("evaluates mixed arrays with trailing commas", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     $one = 1
                     mixed = [1.2, "hello", true, null, ["a"], { foo = "bar" }, ...[$one],]
                 `),
-            { mixed: [1.2, "hello", true, null, ["a"], { foo: "bar" }, 1] },
-        );
+        ).toStrictEqual({ mixed: [1.2, "hello", true, null, ["a"], { foo: "bar" }, 1] });
     });
 });
 
 describe("Modifiers", () => {
     describe("Custom modifiers", () => {
         test("supports synchronous and asynchronous custom modifiers", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             a = sync("x")
@@ -861,23 +846,22 @@ describe("Modifiers", () => {
                         modifiers: {
                             sync: (args, ctx) => {
                                 const value = args[0];
-                                assert.ok(value);
-                                return makeString(`sync:${value.type}`, ctx.loc);
+                                expect(value).toBeDefined();
+                                return makeString(`sync:${value!.type}`, ctx.loc);
                             },
                             async: async (args, ctx) => {
                                 const value = args[0];
-                                assert.ok(value);
-                                return makeString(`async:${value.type}`, ctx.loc);
+                                expect(value).toBeDefined();
+                                return makeString(`async:${value!.type}`, ctx.loc);
                             },
                         },
                     },
                 ),
-                { a: "sync:string", b: "async:int" },
-            );
+            ).toStrictEqual({ a: "sync:string", b: "async:int" });
         });
 
         test("supports structured modifier results and rejects invalid returns", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             a = array()
@@ -907,8 +891,7 @@ describe("Modifiers", () => {
                         },
                     },
                 ),
-                { a: [1, 2], b: { fromModifier: 6 } },
-            );
+            ).toStrictEqual({ a: [1, 2], b: { fromModifier: 6 } });
 
             await rejectSource("value = invalid()", /must return a value/, {
                 modifiers: {
@@ -920,34 +903,32 @@ describe("Modifiers", () => {
 
         test("rejects null and undefined modifier results at the call location", async () => {
             await Promise.all(
-                [null, undefined].map((result) =>
-                    assert.rejects(
+                [null, undefined].map(async (result) => {
+                    const error = await getRejection(
                         evalSource("value = invalid()", {
                             modifiers: {
                                 // @ts-expect-error intentionally forcing the incorrect type
                                 invalid: () => result,
                             },
                         }),
-                        (error) => {
-                            assert.ok(error instanceof BconfError);
-                            assert.equal(error.code, "eval.invalid-result");
-                            assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
-                            return true;
-                        },
-                    ),
-                ),
+                    );
+                    expect(error).toBeDefined();
+                    expect(error).toBeInstanceOf(BconfError);
+                    expect(error.code).toBe("eval.invalid-result");
+                    expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+                }),
             );
         });
 
         test("throws for unknown modifiers", async () => {
-            await assert.rejects(evalSource("value = nope()"), /Unknown modifier/);
+            await expect(evalSource("value = nope()")).rejects.toThrow(/Unknown modifier/);
         });
     });
 });
 
 describe("Resolvers", () => {
     test("evaluates unconditional, leading-pipe, conditional, and nested branches", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     a = ("value")
                     b = (| "a" | "b")
@@ -957,8 +938,7 @@ describe("Resolvers", () => {
                     c = (| eq($env, "prod") => (eq($region, "us-east") => "us" | "other") | "fallback")
                     port = ($is_prod => 443 | 8080)
                 `),
-            { a: "value", b: "a", c: "us", port: 443 },
-        );
+        ).toStrictEqual({ a: "value", b: "a", c: "us", port: 443 });
     });
 
     test("rejects non-boolean conditions and missing fallbacks", async () => {
@@ -986,39 +966,36 @@ describe("Resolvers", () => {
     });
 
     test("does not evaluate later conditions after a match", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     a = (true => "yes" | eq($missing, "x") => "no")
                 `),
-            { a: "yes" },
-        );
+        ).toStrictEqual({ a: "yes" });
     });
 
     test("does not evaluate later values after a match", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     a = (true => "yes" | $missing)
                     b = (false => "no" | "fallback")
                 `),
-            { a: "yes", b: "fallback" },
-        );
+        ).toStrictEqual({ a: "yes", b: "fallback" });
     });
 
     test("supports resolvers inside arrays and modifier arguments", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     arr = [(true => 1 | 2), 3]
                     value = coalesce((false => null | "fallback"), "x")
                 `),
-            { arr: [1, 3], value: "fallback" },
-        );
+        ).toStrictEqual({ arr: [1, 3], value: "fallback" });
     });
 });
 
 describe("Directives", () => {
     describe("Custom directives", () => {
         test("merges blocks returned by statement directives", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource("@add\nvalue = 1", {
                     directives: {
                         add: (_args, ctx) =>
@@ -1028,12 +1005,11 @@ describe("Directives", () => {
                             ),
                     },
                 }),
-                { added: 42, value: 1 },
-            );
+            ).toStrictEqual({ added: 42, value: 1 });
         });
 
         test("merges documents returned by statement directives", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource("@doc\nvalue = 1", {
                     directives: {
                         doc: (_args, ctx) =>
@@ -1043,36 +1019,33 @@ describe("Directives", () => {
                             ),
                     },
                 }),
-                { fromDoc: 7, value: 1 },
-            );
+            ).toStrictEqual({ fromDoc: 7, value: 1 });
         });
 
         test("uses expression nodes returned by value directives", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource("value = @answer", {
                     directives: {
                         answer: (_args, ctx) => createIntLiteralNode(9, ctx.loc),
                     },
                 }),
-                { value: 9 },
-            );
+            ).toStrictEqual({ value: 9 });
         });
 
         test("treats no directive node as null in value position", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource("value = @nothing", {
                     directives: { nothing: () => undefined },
                 }),
-                { value: null },
-            );
+            ).toStrictEqual({ value: null });
         });
 
         test("throws for unknown directives", async () => {
-            await assert.rejects(evalSource("@nope"), /Unknown directive/);
+            await expect(evalSource("@nope")).rejects.toThrow(/Unknown directive/);
         });
 
         test("treats directive results according to their context", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             value = @array
@@ -1114,10 +1087,9 @@ describe("Directives", () => {
                         },
                     },
                 ),
-                { value: [3, 4], fromKeyValue: 3, fromSpread: 4 },
-            );
+            ).toStrictEqual({ value: [3, 4], fromKeyValue: 3, fromSpread: 4 });
 
-            assert.deepEqual(
+            expect(
                 await evalSource("arr = [@none, @array, @null]", {
                     directives: {
                         array: (_args, ctx) =>
@@ -1132,10 +1104,9 @@ describe("Directives", () => {
                         null: (_args, ctx) => createNullLiteralNode(ctx.loc),
                     },
                 }),
-                { arr: [null, [3, 4], null] },
-            );
+            ).toStrictEqual({ arr: [null, [3, 4], null] });
 
-            assert.deepEqual(
+            expect(
                 await evalSource("value = @block", {
                     directives: {
                         block: (_args, ctx) =>
@@ -1151,15 +1122,13 @@ describe("Directives", () => {
                             ),
                     },
                 }),
-                { value: { fromDirective: 5 } },
-            );
+            ).toStrictEqual({ value: { fromDirective: 5 } });
 
-            assert.deepEqual(
+            expect(
                 await evalSource("value = @null", {
                     directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc) },
                 }),
-                { value: null },
-            );
+            ).toStrictEqual({ value: null });
 
             await rejectSource("@array", /must return a statement/, {
                 directives: {
@@ -1183,48 +1152,44 @@ describe("Directives", () => {
 
         test("rejects null and primitive statement directive results", async () => {
             await Promise.all(
-                [null, 42].map((result) =>
-                    assert.rejects(
+                [null, 42].map(async (result) => {
+                    const error = await getRejection(
                         evalSource("@invalid", {
                             directives: {
                                 // @ts-expect-error intentionally forcing the incorrect type
                                 invalid: () => result,
                             },
                         }),
-                        (error) => {
-                            assert.ok(error instanceof BconfError);
-                            assert.equal(error.code, "eval.invalid-result");
-                            assert.deepEqual(error.loc, { offset: 0, row: 1, col: 1 });
-                            return true;
-                        },
-                    ),
-                ),
+                    );
+                    expect(error).toBeDefined();
+                    expect(error).toBeInstanceOf(BconfError);
+                    expect(error.code).toBe("eval.invalid-result");
+                    expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
+                }),
             );
         });
 
         test("rejects null and primitive value directive results", async () => {
             await Promise.all(
-                [null, 42].map((result) =>
-                    assert.rejects(
+                [null, 42].map(async (result) => {
+                    const error = await getRejection(
                         evalSource("value = @invalid", {
                             directives: {
                                 // @ts-expect-error intentionally forcing the incorrect type
                                 invalid: () => result,
                             },
                         }),
-                        (error) => {
-                            assert.ok(error instanceof BconfError);
-                            assert.equal(error.code, "eval.invalid-result");
-                            assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
-                            return true;
-                        },
-                    ),
-                ),
+                    );
+                    expect(error).toBeDefined();
+                    expect(error).toBeInstanceOf(BconfError);
+                    expect(error.code).toBe("eval.invalid-result");
+                    expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+                }),
             );
         });
 
         test("does not evaluate unused directive arguments", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @none $missing
@@ -1232,12 +1197,11 @@ describe("Directives", () => {
                         `,
                     { directives: { none: () => undefined } },
                 ),
-                { value: 1 },
-            );
+            ).toStrictEqual({ value: 1 });
         });
 
         test("merges variables from directive blocks into the current scope", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             @variable
@@ -1269,10 +1233,9 @@ describe("Directives", () => {
                         },
                     },
                 ),
-                { value: "merged" },
-            );
+            ).toStrictEqual({ value: "merged" });
 
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             wrap {
@@ -1306,8 +1269,7 @@ describe("Directives", () => {
                         },
                     },
                 ),
-                { wrap: { inner: "merged" } },
-            );
+            ).toStrictEqual({ wrap: { inner: "merged" } });
 
             await rejectSource(
                 `
@@ -1351,7 +1313,7 @@ describe("Directives", () => {
         test("shares decorated state with nested evaluation", async () => {
             const state: Record<string, unknown> = {};
 
-            assert.deepEqual(
+            expect(
                 await evalSource("value = @withState readState()", {
                     state,
                     modifiers: {
@@ -1376,10 +1338,9 @@ describe("Directives", () => {
                         },
                     },
                 }),
-                { value: "shared" },
-            );
+            ).toStrictEqual({ value: "shared" });
 
-            assert.deepEqual(state, { marker: "shared" });
+            expect(state).toStrictEqual({ marker: "shared" });
         });
     });
 });
@@ -1387,7 +1348,7 @@ describe("Directives", () => {
 describe("Spreads", () => {
     describe("Arrays", () => {
         test("spreads variables, literals, modifiers, directives, and resolvers into arrays", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $items = [2, 3]
@@ -1420,24 +1381,22 @@ describe("Spreads", () => {
                         },
                     },
                 ),
-                { a: [1, 2, 3, 4], b: [5, 6, 7], c: [1, 2], d: [3, 4], e: [8, 9] },
-            );
+            ).toStrictEqual({ a: [1, 2, 3, 4], b: [5, 6, 7], c: [1, 2], d: [3, 4], e: [8, 9] });
         });
 
         test("arrays and spreads evaluate in order", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         $items = [2, 3]
                         values = [1, ...$items, 4]
                     `),
-                { values: [1, 2, 3, 4] },
-            );
+            ).toStrictEqual({ values: [1, 2, 3, 4] });
         });
     });
 
     describe("Blocks", () => {
         test("spreads variables, literals, modifiers, directives, and resolvers into blocks", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(
                     `
                             $base = { host = "localhost"; port = 8080 }
@@ -1479,21 +1438,20 @@ describe("Spreads", () => {
                         },
                     },
                 ),
-                {
-                    server: {
-                        host: "localhost",
-                        port: 9000,
-                        tls: true,
-                        fromModifier: 6,
-                        fromDirective: 5,
-                        timeout: 30,
-                    },
+            ).toStrictEqual({
+                server: {
+                    host: "localhost",
+                    port: 9000,
+                    tls: true,
+                    fromModifier: 6,
+                    fromDirective: 5,
+                    timeout: 30,
                 },
-            );
+            });
         });
 
         test("block spreads merge key-values", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         $base = { host = "localhost"; port = 8080 }
                         server {
@@ -1501,12 +1459,11 @@ describe("Spreads", () => {
                             port = 9000
                         }
                     `),
-                { server: { host: "localhost", port: 9000 } },
-            );
+            ).toStrictEqual({ server: { host: "localhost", port: 9000 } });
         });
 
         test("block spreads copy final values and keep block scopes", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         $base = {
                             list << 1
@@ -1520,12 +1477,11 @@ describe("Spreads", () => {
                         host = $copy.data.$host
                         port = $copy.data.port
                     `),
-                { list: [1, 2], host: "localhost", port: 8080 },
-            );
+            ).toStrictEqual({ list: [1, 2], host: "localhost", port: 8080 });
         });
 
         test("block spreads do not copy variables", async () => {
-            await assert.rejects(
+            await expect(
                 evalSource(`
                         $base = { $secret = 1; public = $secret }
                         copy {
@@ -1533,26 +1489,24 @@ describe("Spreads", () => {
                             leaked = $secret
                         }
                     `),
-                /Undefined variable/,
-            );
+            ).rejects.toThrow(/Undefined variable/);
         });
     });
 
     describe("Ordering", () => {
         test("spread values are deep copies", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         $base = { nested = { x = 1 } }
                         copy { ...$base }
                         copy.nested.x = 2
                         source = $base.nested.x
                     `),
-                { copy: { nested: { x: 2 } }, source: 1 },
-            );
+            ).toStrictEqual({ copy: { nested: { x: 2 } }, source: 1 });
         });
 
         test("applies spreads in order with last-assign-wins", async () => {
-            assert.deepEqual(
+            expect(
                 await evalSource(`
                         $a = { host = "localhost"; port = 1 }
                         $b = { port = 2; timeout = 3 }
@@ -1560,12 +1514,11 @@ describe("Spreads", () => {
                         server2 { port = 4; ...$a }
                         arr = [...[1, 2], ...[3, 4]]
                     `),
-                {
-                    server: { host: "localhost", port: 4, timeout: 3 },
-                    server2: { port: 1, host: "localhost" },
-                    arr: [1, 2, 3, 4],
-                },
-            );
+            ).toStrictEqual({
+                server: { host: "localhost", port: 4, timeout: 3 },
+                server2: { port: 1, host: "localhost" },
+                arr: [1, 2, 3, 4],
+            });
         });
     });
 
@@ -1616,17 +1569,16 @@ describe("Spreads", () => {
 
 describe("Comments", () => {
     test("ignores comments", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     // comment
                     a = 1 // trailing
                 `),
-            { a: 1 },
-        );
+        ).toStrictEqual({ a: 1 });
     });
 
     test("ignores comments inside nested structures", async () => {
-        assert.deepEqual(
+        expect(
             await evalSource(`
                     a = 1 // trailing
                     block {
@@ -1638,21 +1590,16 @@ describe("Comments", () => {
                         2,
                     ]
                 `),
-            { a: 1, block: { b: 2 }, arr: [1, 2] },
-        );
+        ).toStrictEqual({ a: 1, block: { b: 2 }, arr: [1, 2] });
     });
 });
 
 describe("Error handling", () => {
     test("reports key path syntax errors without a duplicated location", async () => {
-        await assert.rejects(evalSource('value = ref("x..y")'), (error) => {
-            assert.ok(error instanceof BconfError);
-            assert.equal(
-                error.message,
-                "Invalid key path `x..y`: Expected a key but found `.` at 1:9",
-            );
-            return true;
-        });
+        const error = await getRejection(evalSource('value = ref("x..y")'));
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.message).toBe("Invalid key path `x..y`: Expected a key but found `.` at 1:9");
     });
 
     test("rejects bad syntax in key segments with the segment location", async () => {
@@ -1662,73 +1609,76 @@ describe("Error handling", () => {
         ];
 
         await Promise.all(
-            cases.map(({ source, offset }) => {
+            cases.map(async ({ source, offset }) => {
                 const document = parse(source, { recover: true }).document;
-                return assert.rejects(new Evaluator().evaluate(document), (error) => {
-                    assert.ok(error instanceof BconfError);
-                    assert.equal(error.code, "eval.invalid-syntax");
-                    assert.equal(error.loc?.offset, offset);
-                    return true;
-                });
+                const error = await getRejection(new Evaluator().evaluate(document));
+                expect(error).toBeDefined();
+                expect(error).toBeInstanceOf(BconfError);
+                expect(error.code).toBe("eval.invalid-syntax");
+                expect(error.loc?.offset).toBe(offset);
             }),
         );
     });
 
     test("rejects bad syntax nodes", async () => {
-        await assert.rejects(() => {
+        const rejection = (async (): Promise<unknown> => {
             const document = parse("value = ", { recover: true }).document;
             return new Evaluator().evaluate(document);
-        }, /Cannot evaluate.*invalid syntax/);
+        })();
+
+        await expect(rejection).rejects.toThrow(/Cannot evaluate.*invalid syntax/);
     });
 
     test("reports undefined keys for missing block entries", async () => {
-        await assert.rejects(evalSource("$cfg = { a = 1 }\nvalue = $cfg.missing"), (error) => {
-            assert.deepEqual(expectParams(error, "eval.undefined-key"), { path: "missing" });
-            return true;
-        });
+        const error = await getRejection(evalSource("$cfg = { a = 1 }\nvalue = $cfg.missing"));
+        expect(error).toBeDefined();
+        expect(expectParams(error, "eval.undefined-key")).toStrictEqual({ path: "missing" });
     });
 
     test("reports type mismatches for indexed and accessed values", async () => {
-        await assert.rejects(evalSource("$x = 1\nvalue = $x[0]"), (error) => {
+        {
+            const error = await getRejection(evalSource("$x = 1\nvalue = $x[0]"));
+            expect(error).toBeDefined();
             const params = expectParams(error, "eval.type-mismatch");
-            assert.equal(params.subject, "Value indexed with `0`");
-            assert.equal(params.expected, "an array");
-            return true;
-        });
+            expect(params.subject).toBe("Value indexed with `0`");
+            expect(params.expected).toBe("an array");
+        }
 
-        await assert.rejects(evalSource("$x = 1\nvalue = $x.a"), (error) => {
+        {
+            const error = await getRejection(evalSource("$x = 1\nvalue = $x.a"));
+            expect(error).toBeDefined();
             const params = expectParams(error, "eval.type-mismatch");
-            assert.equal(params.subject, "Value accessed with `a`");
-            assert.equal(params.expected, "a block");
-            return true;
-        });
+            expect(params.subject).toBe("Value accessed with `a`");
+            expect(params.expected).toBe("a block");
+        }
     });
 
     test("reports type mismatches for assignment targets", async () => {
-        await assert.rejects(evalSource("$x = 1\n$x[0] = 2"), (error) => {
+        {
+            const error = await getRejection(evalSource("$x = 1\n$x[0] = 2"));
+            expect(error).toBeDefined();
             const params = expectParams(error, "eval.type-mismatch");
-            assert.equal(params.subject, "Assignment target");
-            assert.equal(params.expected, "an array");
-            return true;
-        });
+            expect(params.subject).toBe("Assignment target");
+            expect(params.expected).toBe("an array");
+        }
 
-        await assert.rejects(evalSource("$x = 1\n$x.a = 2"), (error) => {
+        {
+            const error = await getRejection(evalSource("$x = 1\n$x.a = 2"));
+            expect(error).toBeDefined();
             const params = expectParams(error, "eval.type-mismatch");
-            assert.equal(params.subject, "Assignment target");
-            assert.equal(params.expected, "a block");
-            return true;
-        });
+            expect(params.subject).toBe("Assignment target");
+            expect(params.expected).toBe("a block");
+        }
     });
 
     test("reports unknown directives with their name", async () => {
-        await assert.rejects(evalSource("@nope"), (error) => {
-            assert.deepEqual(expectParams(error, "eval.unknown-directive"), { name: "@nope" });
-            return true;
-        });
+        const error = await getRejection(evalSource("@nope"));
+        expect(error).toBeDefined();
+        expect(expectParams(error, "eval.unknown-directive")).toStrictEqual({ name: "@nope" });
     });
 
     test("wraps directive throws with the directive name", async () => {
-        await assert.rejects(
+        const error = await getRejection(
             evalSource("@boom", {
                 directives: {
                     boom() {
@@ -1736,14 +1686,12 @@ describe("Error handling", () => {
                     },
                 },
             }),
-            (error) => {
-                assert.deepEqual(expectParams(error, "eval.function-threw"), {
-                    kind: "directive",
-                    name: "@boom",
-                    message: "kaboom",
-                });
-                return true;
-            },
         );
+        expect(error).toBeDefined();
+        expect(expectParams(error, "eval.function-threw")).toStrictEqual({
+            kind: "directive",
+            name: "@boom",
+            message: "kaboom",
+        });
     });
 });

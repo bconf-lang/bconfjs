@@ -1,31 +1,33 @@
-import assert from "node:assert/strict";
-import { afterEach, describe, test } from "node:test";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import bconf from "bconfjs";
 import type { LoadedFile } from "../types.d.ts";
 
 // default.browser.js reads `window`, which only the browser tsconfig declares. It is loaded at
 // runtime so the Node type-check never reaches it.
 const { defaultFileLoader } = (await import(
-    new URL("./default.browser.js", import.meta.url).href
+    /* @vite-ignore */ new URL("./default.browser.js", import.meta.url).href
 )) as {
     defaultFileLoader: (specifier: string, from?: string) => Promise<LoadedFile>;
 };
 
 function stubFetch(handler: (url: string) => Response): string[] {
     const requested: string[] = [];
-    globalThis.fetch = async (input: string | URL | Request): Promise<Response> => {
+    vi.stubGlobal("fetch", async (input: string | URL | Request): Promise<Response> => {
         const url =
             typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         requested.push(url);
         return handler(url);
-    };
+    });
     return requested;
 }
 
-describe("browser loader", () => {
-    const originalFetch = globalThis.fetch;
+function pageUrl(): string {
+    return (globalThis as unknown as { location: { href: string } }).location.href;
+}
 
+describe("browser loader", () => {
     afterEach(() => {
-        globalThis.fetch = originalFetch;
+        vi.unstubAllGlobals();
     });
 
     test("resolves relative specifiers against the importing URL", async () => {
@@ -33,23 +35,30 @@ describe("browser loader", () => {
 
         const file = await defaultFileLoader("./b.bconf", "https://example.com/app/main.bconf");
 
-        assert.deepEqual(requested, ["https://example.com/app/b.bconf"]);
-        assert.equal(file.id, "https://example.com/app/b.bconf");
-        assert.equal(file.source, "x = 1\n");
+        expect(requested).toStrictEqual(["https://example.com/app/b.bconf"]);
+        expect(file.id).toBe("https://example.com/app/b.bconf");
+        expect(file.source).toBe("x = 1\n");
     });
 
     test("reports non-success responses", async () => {
         stubFetch(() => new Response("nope", { status: 404 }));
 
-        await assert.rejects(
+        await expect(
             defaultFileLoader("./missing.bconf", "https://example.com/main.bconf"),
-            /status 404/,
-        );
+        ).rejects.toThrow(/status 404/);
     });
 
-    test("requires a base URL when there is no importing file", async () => {
-        stubFetch(() => new Response(""));
+    test("resolves relative specifiers against the page URL", async () => {
+        const requested = stubFetch(() => new Response(""));
 
-        await assert.rejects(defaultFileLoader("./main.bconf"), /without a base URL/);
+        await defaultFileLoader("./main.bconf");
+
+        expect(requested).toStrictEqual([new URL("./main.bconf", pageUrl()).href]);
+    });
+
+    test("loads through the real default loader", async () => {
+        const url = URL.createObjectURL(new Blob(["a = 1"]));
+
+        await expect(bconf.load(url)).resolves.toStrictEqual({ a: 1 });
     });
 });

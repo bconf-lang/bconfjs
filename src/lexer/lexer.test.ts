@@ -1,8 +1,18 @@
-import assert from "node:assert/strict";
-import { describe, test } from "node:test";
-import { BconfError } from "../diagnostics/index.js";
+import { describe, expect, test } from "vitest";
+import { BconfError, type Diagnostic } from "../diagnostics/index.js";
 import { Lexer, TokenTypes } from "./lexer.js";
 import type { Token, TokenType, LexerOpts } from "./types.d.ts";
+
+function getThrown(run: () => unknown): BconfError {
+    try {
+        run();
+    } catch (error) {
+        expect(error).toBeInstanceOf(BconfError);
+        return error as BconfError;
+    }
+
+    throw new Error("Expected the callback to throw");
+}
 
 type ExpectedToken = {
     type: TokenType;
@@ -17,21 +27,19 @@ function t(type: TokenType, literal: string, offset: number, row = 1): ExpectedT
 
 function assertTokens(actual: Token[] | { tokens: Token[] }, expected: ExpectedToken[]): void {
     const tokens = Array.isArray(actual) ? actual : actual.tokens;
-    assert.equal(
-        tokens.length,
+    expect(tokens.length, `expected ${expected.length} token(s), got ${tokens.length}`).toBe(
         expected.length,
-        `expected ${expected.length} token(s), got ${tokens.length}`,
     );
 
     expected.forEach((want, i) => {
         const got = tokens[i];
         const tokenNum = i + 1;
 
-        assert.ok(got, `missing token #${tokenNum}`);
-        assert.equal(got.type, want.type, `mismatch between token #${tokenNum} type`);
-        assert.equal(got.literal, want.literal, `mismatch between token #${tokenNum} literal`);
-        assert.equal(got.loc.offset, want.offset, `mismatch between token #${tokenNum} offset`);
-        assert.equal(got.loc.row, want.row, `mismatch between token #${tokenNum} row`);
+        expect(got, `missing token #${tokenNum}`).toBeDefined();
+        expect(got!.type, `mismatch between token #${tokenNum} type`).toBe(want.type);
+        expect(got!.literal, `mismatch between token #${tokenNum} literal`).toBe(want.literal);
+        expect(got!.loc.offset, `mismatch between token #${tokenNum} offset`).toBe(want.offset);
+        expect(got!.loc.row, `mismatch between token #${tokenNum} row`).toBe(want.row);
     });
 }
 
@@ -2178,8 +2186,7 @@ describe("Edge cases", () => {
 
 describe("Lexer options", () => {
     test("throws when throwOnIllegal is true and an illegal token is encountered", () => {
-        assert.throws(
-            () => new Lexer("\x00", { throwOnIllegal: true }).tokenize(),
+        expect(() => new Lexer("\x00", { throwOnIllegal: true }).tokenize()).toThrow(
             /Unexpected character/,
         );
     });
@@ -2198,7 +2205,7 @@ describe("Lexer options", () => {
         const lexer = new Lexer("ident \x00", { throwOnIllegal: true });
 
         assertTokens([lexer.nextToken()], [t(TokenTypes.Identifier, "ident", 0)]);
-        assert.throws(() => lexer.nextToken(), /Unexpected character/);
+        expect(() => lexer.nextToken()).toThrow(/Unexpected character/);
     });
 
     test("collects illegal tokens when throwOnIllegal is false even when using nextToken", () => {
@@ -2255,7 +2262,7 @@ describe("Reset", () => {
         lexer.tokenize();
         lexer.reset("\x00");
 
-        assert.throws(() => lexer.tokenize(), /Unexpected character/);
+        expect(() => lexer.tokenize()).toThrow(/Unexpected character/);
     });
 
     test("still returns partial tokens after reset when throwOnIllegal is true", () => {
@@ -2265,7 +2272,7 @@ describe("Reset", () => {
         lexer.reset("ident \x00");
 
         assertTokens([lexer.nextToken()], [t(TokenTypes.Identifier, "ident", 0)]);
-        assert.throws(() => lexer.nextToken(), /Unexpected character/);
+        expect(() => lexer.nextToken()).toThrow(/Unexpected character/);
     });
 
     test("can be reset multiple times", () => {
@@ -2296,54 +2303,64 @@ describe("Lexer diagnostics", () => {
     test("uses 1-based columns", () => {
         const { tokens } = new Lexer("a = 1").tokenize();
 
-        assert.equal(tokens[0]?.loc.col, 1);
-        assert.equal(tokens[1]?.loc.col, 3);
-        assert.equal(tokens[2]?.loc.col, 5);
+        expect(tokens[0]?.loc.col).toBe(1);
+        expect(tokens[1]?.loc.col).toBe(3);
+        expect(tokens[2]?.loc.col).toBe(5);
     });
 
     test("throws a BconfError with structured location and filename", () => {
         const lexer = new Lexer("\x00", { throwOnIllegal: true, filename: "main.bconf" });
 
-        assert.throws(
-            () => lexer.nextToken(),
-            (error) => {
-                const failure = error as BconfError<"syntax.unexpected-character">;
-                assert.ok(failure instanceof BconfError);
-                assert.equal(failure.code, "syntax.unexpected-character");
-                assert.deepEqual(failure.loc, { offset: 0, row: 1, col: 1 });
-                assert.equal(failure.params.character, "\x00");
-                assert.equal(failure.filename, "main.bconf");
-                return true;
-            },
-        );
+        const error = getThrown(() => lexer.nextToken());
+        expect(error).toBeDefined();
+        const failure = error as BconfError<"syntax.unexpected-character">;
+        expect(failure).toBeInstanceOf(BconfError);
+        expect(failure.code).toBe("syntax.unexpected-character");
+        expect(failure.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
+        expect(failure.params.character).toBe("\x00");
+        expect(failure.filename).toBe("main.bconf");
     });
 
     test("collects diagnostics without throwing", () => {
         const { diagnostics } = new Lexer("ident \x01", { filename: "main.bconf" }).tokenize();
 
-        assert.equal(diagnostics.length, 1);
-        assert.equal(diagnostics[0]?.code, "syntax.unexpected-character");
-        assert.equal(diagnostics[0]?.filename, "main.bconf");
-        assert.deepEqual(diagnostics[0]?.loc, { offset: 6, row: 1, col: 7 });
+        expect(diagnostics.length).toBe(1);
+        expect(diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(diagnostics[0]?.filename).toBe("main.bconf");
+        expect(diagnostics[0]?.loc).toStrictEqual({ offset: 6, row: 1, col: 7 });
     });
 
     test("distinguishes string and comment contexts", () => {
         const { diagnostics: stringDiagnostics } = new Lexer('"a\x01b"').tokenize();
         const { diagnostics: commentDiagnostics } = new Lexer("// a\x7Fb").tokenize();
 
-        assert.equal(stringDiagnostics[0]?.code, "syntax.unexpected-character");
-        assert.equal(stringDiagnostics[0]?.params.context, "string");
-        assert.equal(commentDiagnostics[0]?.code, "syntax.unexpected-character");
-        assert.equal(commentDiagnostics[0]?.params.context, "comment");
+        const stringDiagnostic = stringDiagnostics[0] as
+            | Diagnostic<"syntax.unexpected-character">
+            | undefined;
+        const commentDiagnostic = commentDiagnostics[0] as
+            | Diagnostic<"syntax.unexpected-character">
+            | undefined;
+
+        expect(stringDiagnostic?.code).toBe("syntax.unexpected-character");
+        expect(stringDiagnostic?.params.context).toBe("string");
+        expect(commentDiagnostic?.code).toBe("syntax.unexpected-character");
+        expect(commentDiagnostic?.params.context).toBe("comment");
     });
 
     test("uses syntax.missing-name for invalid sigils", () => {
         const { diagnostics: variableDiagnostics } = new Lexer("$").tokenize();
         const { diagnostics: directiveDiagnostics } = new Lexer("@").tokenize();
 
-        assert.equal(variableDiagnostics[0]?.code, "syntax.missing-name");
-        assert.equal(variableDiagnostics[0]?.params.sigil, "$");
-        assert.equal(directiveDiagnostics[0]?.code, "syntax.missing-name");
-        assert.equal(directiveDiagnostics[0]?.params.sigil, "@");
+        const variableDiagnostic = variableDiagnostics[0] as
+            | Diagnostic<"syntax.missing-name">
+            | undefined;
+        const directiveDiagnostic = directiveDiagnostics[0] as
+            | Diagnostic<"syntax.missing-name">
+            | undefined;
+
+        expect(variableDiagnostic?.code).toBe("syntax.missing-name");
+        expect(variableDiagnostic?.params.sigil).toBe("$");
+        expect(directiveDiagnostic?.code).toBe("syntax.missing-name");
+        expect(directiveDiagnostic?.params.sigil).toBe("@");
     });
 });

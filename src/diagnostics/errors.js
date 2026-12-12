@@ -1,8 +1,8 @@
 /**
  * @import {
+ *   BconfErrorOptions,
  *   Diagnostic,
  *   ErrorCode,
- *   ErrorOptions,
  *   ErrorParams,
  *   RelatedInformation,
  *   SourceLocation
@@ -28,7 +28,7 @@ export class BconfError extends Error {
     /**
      * @param {C} code
      * @param {ErrorParams[C]} params
-     * @param {ErrorOptions} [opts]
+     * @param {BconfErrorOptions} [opts]
      */
     constructor(code, params, opts = {}) {
         super(formatReason(getErrorMessage(code, params), opts.loc, opts.filename), {

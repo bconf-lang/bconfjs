@@ -1,5 +1,5 @@
 import type { DocumentNode } from "./ast/index.d.ts";
-import type { EvaluatorOpts, ResolvedValue } from "./eval/index.d.ts";
+import type { EvaluatorOpts, ResolvedObject } from "./eval/index.d.ts";
 import type { ParserOpts } from "./parser/index.d.ts";
 
 export { BconfError } from "./diagnostics/index.js";
@@ -18,6 +18,7 @@ export type {
     FileLoader,
     LoadedFile,
     ModifierFn,
+    ResolvedObject,
     ResolvedValue,
     EvaluatorOpts,
 } from "./eval/index.d.ts";
@@ -28,13 +29,17 @@ export interface Bconf {
     parse(source: string, opts?: ParserOpts): DocumentNode;
 
     /**
-     * Evaluates a parsed document. `@import` uses `opts.loadFile`, or the default loader for the
-     * current environment when it is omitted. Pass `null` to disallow file access.
+     * Evaluates a parsed document and returns a plain value. `@import` uses `opts.loadFile`, or the
+     * default loader for the current environment when it is omitted. Pass `null` to disallow file
+     * access.
      */
-    evaluate(document: DocumentNode, opts?: EvaluatorOpts): Promise<ResolvedValue>;
+    evaluate<T extends object = ResolvedObject>(
+        document: DocumentNode,
+        opts?: EvaluatorOpts,
+    ): Promise<T>;
 
-    /** Loads a file through the file loader, then parses and evaluates it. */
-    load(specifier: string, opts?: EvaluatorOpts): Promise<ResolvedValue>;
+    /** Loads a bconf file through the file loader, then parses and evaluates it. */
+    load<T extends object = ResolvedObject>(specifier: string, opts?: EvaluatorOpts): Promise<T>;
 }
 
 declare const bconf: Readonly<Bconf>;

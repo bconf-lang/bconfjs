@@ -1,40 +1,26 @@
 import type { DocumentNode } from "../ast/index.d.ts";
-import type { SourceLocation } from "../diagnostics/index.d.ts";
 
-import type {
-    DirectiveFn,
-    EvaluatorOpts,
-    ExportedVariable,
-    FileEvaluation,
-    FileLoader,
-    ModifierFn,
-    ResolvedValue,
-} from "./types.d.ts";
+import type { EvaluationResult, EvaluatorOpts, FileLoader, ResolvedObject } from "./types.d.ts";
 
 export type * from "./types.d.ts";
 
-export declare const builtinDirectives: Readonly<Record<string, DirectiveFn>>;
-export declare const builtinModifiers: Readonly<Record<string, ModifierFn>>;
+/** File loader used by `@import` when no `loadFile` option is given. */
 export declare const defaultFileLoader: FileLoader;
 
-export declare class Evaluator {
-    constructor(opts?: EvaluatorOpts);
-
-    readonly exports: ReadonlyMap<string, ExportedVariable>;
-
-    evaluate(document: DocumentNode): Promise<ResolvedValue>;
-
-    load<T extends Record<string, unknown>>(specifier: string): Promise<T>;
-
-    evaluateFile(specifier: string, loc?: SourceLocation): Promise<FileEvaluation>;
-}
-
-export declare function evaluate(
+/**
+ * Evaluates a parsed document and returns the plain value and the variables exported with
+ * `@export`.
+ */
+export declare function evaluate<T extends object = ResolvedObject>(
     document: DocumentNode,
     opts?: EvaluatorOpts,
-): Promise<ResolvedValue>;
+): Promise<EvaluationResult<T>>;
 
-export declare function load<T extends Record<string, unknown>>(
+/**
+ * Loads a bconf file through the file loader, then parses and evaluates it. Returns the plain value
+ * and the variables exported with `@export`.
+ */
+export declare function load<T extends object = ResolvedObject>(
     specifier: string,
     opts?: EvaluatorOpts,
-): Promise<T>;
+): Promise<EvaluationResult<T>>;

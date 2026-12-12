@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
-import { parse } from "../parser/index.js";
-import { Evaluator } from "./index.js";
+import { parseStrict } from "../parser/parser.js";
+import { evaluate } from "./index.js";
 import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    const document = parse(source).document;
-    return new Evaluator(opts).evaluate(document);
+    const document = parseStrict(source);
+    return (await evaluate(document, opts)).value;
 }
 
 /**

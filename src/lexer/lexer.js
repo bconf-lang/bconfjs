@@ -4,14 +4,22 @@
  *   SourceLocation
  * } from "../diagnostics/index.js"
  * @import {
- *   LexerOpts,
  *   Token,
+ *   TokenizeOpts,
+ *   TokenizeResult,
  *   TokenType
  * } from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
 import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
+
+/**
+ * @typedef {object} LexerOpts
+ * @property {boolean} [throwOnIllegal] Whether to throw on an illegal token instead of collecting
+ *   it
+ * @property {string | undefined} [filename] Optional filename attached to diagnostics
+ */
 
 const EOF = -1;
 const UNICODE_SHORT_ESCAPE_LENGTH = 4;
@@ -610,24 +618,7 @@ export class Lexer {
         }
     }
 
-    /**
-     * @param {string} input
-     * @param {LexerOpts} [opts]
-     */
-    reset(input, opts) {
-        this.#input = input;
-        if (opts !== undefined) {
-            this.#opts = { ...defaultLexerOpts, ...structuredClone(opts) };
-        }
-        this.#offset = 0;
-        this.#row = 1;
-        this.#col = 1;
-        this.#skipByteOrderMark();
-        this.#contextStack.clear();
-        this.#diagnostics.length = 0;
-    }
-
-    /** @returns {{ tokens: Token[]; diagnostics: Diagnostic[] }} */
+    /** @returns {TokenizeResult} */
     tokenize() {
         /** @type {Token[]} */
         const tokens = [];
@@ -687,10 +678,15 @@ class ContextStack {
     pop() {
         this.#stack.pop();
     }
+}
 
-    clear() {
-        this.#stack.length = 0;
-    }
+/**
+ * @param {string} input
+ * @param {TokenizeOpts} [opts]
+ * @returns {TokenizeResult}
+ */
+export function tokenize(input, opts) {
+    return new Lexer(input, opts).tokenize();
 }
 
 /**

@@ -115,10 +115,7 @@ describe("Built-in modifiers", () => {
         });
 
         test("throws when an environment variable is missing", async () => {
-            await assert.rejects(
-                evalSource(`value = env("MISSING")`, { env: {} }),
-                BconfError,
-            );
+            await assert.rejects(evalSource(`value = env("MISSING")`, { env: {} }), BconfError);
         });
     });
 

@@ -1752,11 +1752,7 @@ function parseKeyPath(source, loc) {
         statement.value.type !== "null" ||
         statement.value.loc.offset !== source.length + 3
     ) {
-        throw new BconfError(
-            ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID,
-            { path: source },
-            { loc },
-        );
+        throw new BconfError(ErrorCode.EVAL_KEY_PATH_SOURCE_INVALID, { path: source }, { loc });
     }
 
     return statement.path;

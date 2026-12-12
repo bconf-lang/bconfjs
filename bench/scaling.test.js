@@ -69,6 +69,10 @@ describe("scaling", () => {
     const broken = [
         { name: "many errors on one line", source: (size) => "]; ".repeat(size) },
         { name: "many unclosed brackets", source: (size) => `x = [\n${"a[\n".repeat(size)}` },
+        {
+            name: "many mismatched brackets",
+            source: (size) => `x = ${"[".repeat(size)}${")".repeat(size)}`,
+        },
     ];
 
     test.each(broken)("recovering from $name is linear", async ({ source }) => {

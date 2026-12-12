@@ -43,6 +43,7 @@ export const ErrorMessages = Object.freeze({
     "syntax.invalid-embedded-value": () => "Embedded values cannot contain block or array literals",
     "syntax.invalid-resolver-condition": () =>
         "Resolver conditions must be a boolean or dynamic value",
+    "syntax.too-deep": ({ limit }) => `Nesting is deeper than ${limit} levels`,
 
     // Evaluator: values and paths
     "eval.invalid-syntax": () => "Cannot evaluate a document containing invalid syntax",
@@ -85,5 +86,6 @@ export const ErrorMessages = Object.freeze({
 
     // Evaluator: internal
     "eval.custom": ({ message }) => message,
+    "eval.too-deep": () => "Value is nested too deeply",
     "eval.internal": ({ message }) => `Internal evaluation error${message ? `: ${message}` : ""}`,
 });

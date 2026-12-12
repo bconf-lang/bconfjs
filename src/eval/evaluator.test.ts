@@ -29,6 +29,7 @@ import type {
     EvaluatorOpts,
     FileLoader,
     LoadedFile,
+    ModifierFn,
     ResolvedValue,
 } from "./types.d.ts";
 import type { DocumentNode, Expression, KeyValueNode } from "../ast/index.d.ts";
@@ -132,6 +133,21 @@ function expectParams<C extends ErrorCode>(error: unknown, code: C): ErrorParams
 
 function makeString(value: string, start: number): EvaluatedValue {
     return createStringLiteralNode([createTextChunk(value, start)], false, start);
+}
+
+/**
+ * A plain value nested far past any engine's call stack.
+ *
+ * @returns {ResolvedValue}
+ */
+function makeDeepValue(): ResolvedValue {
+    let value: ResolvedValue = 1;
+
+    for (let i = 0; i < 20_000; i++) {
+        value = [value];
+    }
+
+    return value;
 }
 
 function makeEntry(name: string, value: EvaluatedValue, start: number): KeyValueNode {
@@ -507,6 +523,27 @@ describe("Keys", () => {
             foo: ["fifth", null, "first", "second", null, "fourth", "third"],
             multi: [null, [null, "nested"]],
         });
+    });
+
+    test("treats __proto__ as an ordinary key", async () => {
+        expect(await evalSource("__proto__ { x = 1 }")).toStrictEqual(
+            JSON.parse(String.raw`{"__proto__":{"x":1}}`),
+        );
+        expect(await evalSource("a.__proto__.x = 1")).toStrictEqual(
+            JSON.parse(String.raw`{"a":{"__proto__":{"x":1}}}`),
+        );
+
+        const result = (await evalSource('"__proto__" { y = 2 }')) as Record<string, object>;
+
+        expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+        expect(Object.hasOwn(result, "__proto__")).toBe(true);
+        expect(Object.getOwnPropertyDescriptor(result, "__proto__")?.enumerable).toBe(true);
+        expect(Object.getPrototypeOf(result["__proto__"])).toBe(Object.prototype);
+        expect(Object.keys(result)).toStrictEqual(["__proto__"]);
+
+        const plain: Record<string, unknown> = {};
+        expect(plain["x"]).toBe(undefined);
+        expect(plain["y"]).toBe(undefined);
     });
 });
 
@@ -1225,6 +1262,60 @@ describe("Modifiers", () => {
         test("throws for unknown modifiers", async () => {
             await expect(evalSource("value = nope()")).rejects.toThrow(/Unknown modifier/);
         });
+
+        test("looks up modifiers as own properties only", async () => {
+            expect(
+                await evalSource("value = toString(1)", {
+                    modifiers: { toString: () => "mine" },
+                }),
+            ).toStrictEqual({ value: "mine" });
+
+            const inherited = [
+                { source: "value = toString(1)", name: "toString" },
+                { source: "value = constructor(1)", name: "constructor" },
+            ];
+
+            await Promise.all(
+                inherited.map(async ({ source, name }) => {
+                    const error = await getRejection(evalSource(source));
+                    expect(expectParams(error, "eval.unknown-modifier")).toStrictEqual({ name });
+                }),
+            );
+
+            const notAFunction = await getRejection(
+                evalSource("value = nope(1)", {
+                    modifiers: { nope: 42 as unknown as ModifierFn },
+                }),
+            );
+            expect(expectParams(notAFunction, "eval.function-threw").name).toBe("nope");
+        });
+
+        test("round-trips an own __proto__ key returned by a modifier", async () => {
+            const value = JSON.parse(String.raw`{"__proto__":{"x":1},"y":2}`) as Record<
+                string,
+                ResolvedValue
+            >;
+            let seen: Record<string, unknown> | undefined;
+
+            const result = (await evalSource("a = echo({ __proto__ { x = 1 } })\nb = echoPlain()", {
+                modifiers: {
+                    echo: (args) => {
+                        seen = args[0] as Record<string, unknown>;
+                        return args[0] ?? null;
+                    },
+                    echoPlain: () => value,
+                },
+            })) as Record<string, Record<string, unknown>>;
+
+            expect(seen).toBeDefined();
+            expect(Object.hasOwn(seen ?? {}, "__proto__")).toBe(true);
+            expect(Object.getPrototypeOf(seen ?? {})).toBe(Object.prototype);
+            expect(result).toStrictEqual(
+                JSON.parse(String.raw`{"a":{"__proto__":{"x":1}},"b":{"__proto__":{"x":1},"y":2}}`),
+            );
+            expect(Object.getPrototypeOf(result["b"])).toBe(Object.prototype);
+            expect(Object.hasOwn(result["b"] ?? {}, "__proto__")).toBe(true);
+        });
     });
 });
 
@@ -1536,6 +1627,23 @@ describe("Directives", () => {
 
         test("throws for unknown directives", async () => {
             await expect(evalSource("@nope")).rejects.toThrow(/Unknown directive/);
+        });
+
+        test("looks up directives as own properties only", async () => {
+            expect(
+                await evalSource("@toString", {
+                    directives: { toString: () => undefined },
+                }),
+            ).toStrictEqual({});
+
+            await Promise.all(
+                ["toString", "constructor"].map(async (name) => {
+                    const error = await getRejection(evalSource(`@${name}`));
+                    expect(expectParams(error, "eval.unknown-directive")).toStrictEqual({
+                        name: `@${name}`,
+                    });
+                }),
+            );
         });
 
         test("treats directive results according to their context", async () => {
@@ -2232,6 +2340,74 @@ describe("Error handling", () => {
                 expect(error.code).toBe("eval.invalid-syntax");
             }),
         );
+    });
+
+    test("reports values that nest past the engine stack as eval.too-deep", async () => {
+        const source = `$x = 1\n${"$x = [$x]\n".repeat(5_000)}value = $x\n`;
+        const cases: (() => Promise<unknown>)[] = [
+            (): Promise<unknown> => new Evaluator().evaluate(parse(source)),
+            (): Promise<unknown> =>
+                new Evaluator({
+                    filename: "deep.bconf",
+                    loadFile: makeLoader({ "deep.bconf": source }),
+                }).load("deep.bconf"),
+        ];
+
+        await Promise.all(
+            cases.map(async (run) => {
+                const error = await getRejection(run());
+                expect(error).toBeDefined();
+                expect(error.code).toBe("eval.too-deep");
+                expect(error.params).toStrictEqual({});
+            }),
+        );
+    });
+
+    test("reports a deeply nested plain value from a modifier", async () => {
+        const error = await getRejection(
+            evalSource("value = deep()", { modifiers: { deep: makeDeepValue } }),
+        );
+        expect(error).toBeDefined();
+        expect(error.code).toBe("eval.too-deep");
+    });
+
+    test("recognizes stack overflows from other engines", async () => {
+        const overflows = [
+            Object.assign(new RangeError("Maximum call stack size exceeded"), {
+                name: "RangeError",
+            }),
+            Object.assign(new Error("too much recursion"), { name: "InternalError" }),
+        ];
+
+        await Promise.all(
+            overflows.map(async (overflow) => {
+                const value = {
+                    get key(): never {
+                        throw overflow;
+                    },
+                };
+
+                const error = await getRejection(
+                    evalSource("value = boom()", { modifiers: { boom: () => value } }),
+                );
+                expect(error).toBeDefined();
+                expect(error.code).toBe("eval.too-deep");
+            }),
+        );
+    });
+
+    test("keeps RangeErrors that are not stack overflows", async () => {
+        const value = {
+            get key(): never {
+                throw new RangeError("out of range");
+            },
+        };
+
+        const error = await getRejection(
+            evalSource("value = boom()", { modifiers: { boom: () => value } }),
+        );
+        expect(error).toBeDefined();
+        expect(error.code).toBe("eval.internal");
     });
 
     test("reports undefined keys for missing block entries", async () => {

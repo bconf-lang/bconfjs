@@ -20,6 +20,7 @@ export type ErrorParams = {
     "syntax.empty-key": NoParams;
     "syntax.invalid-embedded-value": NoParams;
     "syntax.invalid-resolver-condition": NoParams;
+    "syntax.too-deep": { limit: number };
     "eval.invalid-syntax": NoParams;
     "eval.invalid-node": { detail: string };
     "eval.empty-key": NoParams;
@@ -54,6 +55,7 @@ export type ErrorParams = {
         message: string;
     };
     "eval.custom": { message: string };
+    "eval.too-deep": NoParams;
     "eval.internal": { message: string };
 };
 

@@ -114,6 +114,50 @@ const RESOLVER_STOP = new Set([TokenTypes.Pipe, TokenTypes.RightParen]);
 /** @type {ReadonlySet<TokenType>} */
 const INDEX_STOP = new Set([TokenTypes.RightSquareBracket]);
 
+/**
+ * Recovery from a missing `]` after an index stops where the surrounding key path can continue,
+ * like the assignment operator or the end of the line.
+ *
+ * @type {ReadonlySet<TokenType>}
+ */
+const INDEX_CLOSE_STOP = new Set([
+    TokenTypes.RightSquareBracket,
+    TokenTypes.AssignOp,
+    TokenTypes.ConditionalAssignmentOp,
+    TokenTypes.AppendOp,
+    TokenTypes.LeftCurlyBrace,
+    TokenTypes.Semicolon,
+    TokenTypes.RightCurlyBrace,
+    TokenTypes.Newline,
+]);
+
+/** @type {ReadonlySet<TokenType>} */
+const CLOSING_DELIMITERS = new Set([
+    TokenTypes.RightSquareBracket,
+    TokenTypes.RightParen,
+    TokenTypes.RightCurlyBrace,
+]);
+
+/** @type {ReadonlySet<TokenType>} */
+const KEY_START = new Set([
+    TokenTypes.Identifier,
+    TokenTypes.Integer,
+    TokenTypes.Float,
+    TokenTypes.Boolean,
+    TokenTypes.Null,
+    TokenTypes.MutableVar,
+    TokenTypes.ConstantVar,
+    TokenTypes.DoubleQuote,
+]);
+
+/** @type {ReadonlySet<TokenType>} */
+const STATEMENT_OPERATOR = new Set([
+    TokenTypes.AssignOp,
+    TokenTypes.ConditionalAssignmentOp,
+    TokenTypes.AppendOp,
+    TokenTypes.LeftCurlyBrace,
+]);
+
 /** @type {ReadonlySet<TokenType>} */
 const EMBEDDED_STOP = new Set([TokenTypes.RightCurlyBrace]);
 
@@ -128,6 +172,8 @@ export class Parser {
     /** @type {number} */ #pos = 0;
     /** @type {Token | null} */ #lastToken = null;
     /** @type {number} */ #end = 0;
+    /** @type {number | null} */ #lastErrorOffset = null;
+    /** @type {TokenType[]} */ #openDelimiters = [];
 
     /**
      * @param {string} source
@@ -371,6 +417,166 @@ export class Parser {
         node.innerComments = pending.splice(0);
     }
 
+    /** @returns {boolean} Whether the current token is the first token on its line. */
+    #isFirstOnLine() {
+        return this.#pos > 0 && this.#tokens[this.#pos - 1]?.type === TokenTypes.Newline;
+    }
+
+    /**
+     * Whether one of the containers enclosing the current one is waiting for `type`.
+     *
+     * @param {TokenType} type
+     * @returns {boolean}
+     */
+    #closesOuterContainer(type) {
+        // The top of the stack belongs to the container currently being parsed.
+        for (let i = this.#openDelimiters.length - 2; i >= 0; i--) {
+            if (this.#openDelimiters[i] === type) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the token at `pos` starts a key-value statement: a key, any `.key` or `[...]` parts,
+     * then an assignment operator or a block. Directives and spreads are values, so they do not
+     * start a statement here.
+     *
+     * @param {number} [pos]
+     * @returns {boolean}
+     */
+    #startsStatement(pos = this.#pos) {
+        const token = this.#tokens[pos];
+
+        if (token === undefined || !KEY_START.has(token.type)) {
+            return false;
+        }
+
+        let i = pos;
+        if (token.type === TokenTypes.DoubleQuote) {
+            i = this.#skipBalanced(i);
+            if (i === -1) {
+                return false;
+            }
+        } else {
+            i++;
+        }
+
+        while (true) {
+            const next = this.#tokens[i];
+
+            if (next === undefined) {
+                return false;
+            }
+
+            if (next.type === TokenTypes.Dot) {
+                const key = this.#tokens[i + 1];
+
+                if (key === undefined || !KEY_START.has(key.type)) {
+                    return false;
+                }
+
+                if (key.type === TokenTypes.DoubleQuote) {
+                    i = this.#skipBalanced(i + 1);
+                    if (i === -1) {
+                        return false;
+                    }
+                } else {
+                    i += 2;
+                }
+
+                continue;
+            }
+
+            if (next.type === TokenTypes.LeftSquareBracket) {
+                i = this.#skipBalanced(i);
+                if (i === -1) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            break;
+        }
+
+        const operator = this.#tokens[i];
+        return operator !== undefined && STATEMENT_OPERATOR.has(operator.type);
+    }
+
+    /**
+     * Returns the index just past the closer that matches the token at `index`, or `-1` when it is
+     * not on the same line. Looking no further than the line keeps recovery linear when many
+     * delimiters are left open.
+     *
+     * @param {number} index
+     * @returns {number}
+     */
+    #skipBalanced(index) {
+        /** @type {TokenType[]} */
+        const expected = [];
+
+        for (let i = index; i < this.#tokens.length; i++) {
+            const { type } = /** @type {Token} */ (this.#tokens[i]);
+
+            if (type === TokenTypes.Newline) {
+                return -1;
+            }
+
+            if (type === expected[expected.length - 1]) {
+                expected.pop();
+                if (expected.length === 0) {
+                    return i + 1;
+                }
+                continue;
+            }
+
+            const isQuote = type === TokenTypes.DoubleQuote || type === TokenTypes.TripleQuote;
+            const close = isQuote ? type : OPEN_TO_CLOSE.get(type);
+            if (close !== undefined) {
+                expected.push(close);
+            }
+        }
+
+        return -1;
+    }
+
+    /**
+     * Whether the current token cannot belong to the container being parsed: it closes a container
+     * around the current one, or it starts a new statement on its own line. EOF is handled by the
+     * callers.
+     *
+     * @param {TokenType} endType Closer of the container being parsed.
+     * @param {boolean} isBlock
+     * @returns {boolean}
+     */
+    #belongsOutside(endType, isBlock) {
+        const token = this.#peek();
+
+        if (
+            token.type !== endType &&
+            CLOSING_DELIMITERS.has(token.type) &&
+            this.#closesOuterContainer(token.type)
+        ) {
+            return true;
+        }
+
+        return !isBlock && this.#isFirstOnLine() && this.#startsStatement();
+    }
+
+    /**
+     * Whether the last reported error is at `token`. The list parsers use it to avoid reporting the
+     * same token twice when an item already recovered up to it.
+     *
+     * @param {Token} token
+     * @returns {boolean}
+     */
+    #reportedAt(token) {
+        return this.#lastErrorOffset === token.offset;
+    }
+
     /**
      * @param {ReadonlySet<TokenType>} stopAt
      * @param {BadExpression | BadStatement} badNode
@@ -392,15 +598,43 @@ export class Parser {
                 continue;
             }
 
-            const expected = closingDelimiters[closingDelimiters.length - 1];
-            if (expected !== undefined) {
-                if (token.type === expected) {
+            if (closingDelimiters.length > 0) {
+                const innermost = closingDelimiters[closingDelimiters.length - 1];
+
+                if (token.type === innermost) {
                     closingDelimiters.pop();
-                } else {
-                    const close = OPEN_TO_CLOSE.get(token.type);
-                    if (close !== undefined) {
-                        closingDelimiters.push(close);
+                    this.#advance();
+                    continue;
+                }
+
+                const nestedClose = OPEN_TO_CLOSE.get(token.type);
+                if (nestedClose !== undefined) {
+                    closingDelimiters.push(nestedClose);
+                    this.#advance();
+                    continue;
+                }
+
+                if (CLOSING_DELIMITERS.has(token.type)) {
+                    // A closer that matches a deeper entry closes everything nested inside it.
+                    const deeper = closingDelimiters.lastIndexOf(token.type);
+                    if (deeper !== -1) {
+                        closingDelimiters.length = deeper;
+                        this.#advance();
+                        continue;
                     }
+
+                    // A closer that only an enclosing container waits for ends the skipping.
+                    if (this.#closesOuterContainer(token.type)) {
+                        return;
+                    }
+                }
+
+                if (
+                    innermost !== TokenTypes.RightCurlyBrace &&
+                    this.#isFirstOnLine() &&
+                    this.#startsStatement()
+                ) {
+                    return;
                 }
 
                 this.#advance();
@@ -408,6 +642,14 @@ export class Parser {
             }
 
             if (stopAt.has(token.type)) {
+                return;
+            }
+
+            if (CLOSING_DELIMITERS.has(token.type) && this.#closesOuterContainer(token.type)) {
+                return;
+            }
+
+            if (this.#isFirstOnLine() && this.#startsStatement()) {
                 return;
             }
 
@@ -444,6 +686,7 @@ export class Parser {
             throw error;
         }
 
+        this.#lastErrorOffset = token.offset;
         this.#report(error.toDiagnostic());
         return error;
     }
@@ -520,12 +763,31 @@ export class Parser {
                 };
             }
 
+            if (this.#recover && this.#belongsOutside(endType, true)) {
+                // A closer of an enclosing container ends the block it did not close. Report
+                // what strict mode reports for this statement position, then let the caller
+                // report the unclosed block.
+                this.#errorAt(
+                    token,
+                    "syntax.expected-statement",
+                    { found: describeToken(token) },
+                    createBadStatement,
+                );
+                this.#flushPendingComments(comments);
+                return {
+                    body: statements,
+                    innerComments: comments.inner,
+                    unterminated: true,
+                };
+            }
+
             if (token.type === TokenTypes.Semicolon) {
                 this.#flushPendingComments(comments);
                 this.#advance();
                 continue;
             }
 
+            const statementStart = this.#pos;
             const statement = this.#parseStatement();
             this.#attachLeadingComments(statement, comments);
             statements.push(statement);
@@ -545,16 +807,30 @@ export class Parser {
                 continue;
             }
 
-            if (sawNewline) {
+            // A container inside the statement may have consumed the newline before it stopped.
+            // Only accept that when the statement itself made progress; otherwise the token is
+            // the one it already failed on.
+            if (sawNewline || (this.#pos !== statementStart && this.#isFirstOnLine())) {
                 continue;
             }
 
-            this.#errorAt(
-                terminator,
-                "syntax.expected-statement-terminator",
-                { found: describeToken(terminator) },
-                createBadStatement,
-            );
+            if (!(this.#recover && this.#reportedAt(terminator))) {
+                this.#errorAt(
+                    terminator,
+                    "syntax.expected-statement-terminator",
+                    { found: describeToken(terminator) },
+                    createBadStatement,
+                );
+            }
+
+            if (this.#recover && this.#belongsOutside(endType, true)) {
+                this.#flushPendingComments(comments);
+                return {
+                    body: statements,
+                    innerComments: comments.inner,
+                    unterminated: true,
+                };
+            }
 
             // Recovery may stop on the offending token itself. Consume it so the body loop
             // always makes progress.
@@ -760,6 +1036,7 @@ export class Parser {
     #parseIndexComponent() {
         const open = this.#peek();
         this.#advance();
+        this.#openDelimiters.push(TokenTypes.RightSquareBracket);
         const comments = this.#createCommentState();
         this.#skipTrivia(comments, null);
 
@@ -781,6 +1058,7 @@ export class Parser {
                 this.#advance();
             }
 
+            this.#openDelimiters.pop();
             return bad;
         }
 
@@ -799,7 +1077,7 @@ export class Parser {
                 "syntax.expected-token",
                 { expected: "`]` to close the array index", found: describeToken(close) },
                 createBadExpression,
-                INDEX_STOP,
+                INDEX_CLOSE_STOP,
             );
             this.#attachTrailingComments(bad, comments.inner);
 
@@ -807,12 +1085,14 @@ export class Parser {
                 this.#advance();
             }
 
+            this.#openDelimiters.pop();
             return bad;
         }
 
         this.#flushPendingComments(comments);
         this.#attachInnerComments(component, comments.inner);
         this.#advance();
+        this.#openDelimiters.pop();
         return this.#withEnd(component, open.offset);
     }
 
@@ -1029,6 +1309,7 @@ export class Parser {
                 }
                 case TokenTypes.DollarLeftCurlyBrace: {
                     this.#advance();
+                    this.#openDelimiters.push(TokenTypes.RightCurlyBrace);
                     const comments = this.#createCommentState();
                     this.#skipTrivia(comments, null);
 
@@ -1075,11 +1356,13 @@ export class Parser {
                                       },
                                   );
                         this.#attachTrailingComments(bad, comments.inner);
+                        this.#openDelimiters.pop();
                         return bad;
                     }
 
                     this.#flushPendingComments(comments);
                     this.#advance();
+                    this.#openDelimiters.pop();
                     const chunk = createEmbeddedValueChunk(
                         embedded,
                         token.offset,
@@ -1201,6 +1484,7 @@ export class Parser {
         }
 
         this.#advance();
+        this.#openDelimiters.push(TokenTypes.RightParen);
         /** @type {Expression[]} */
         const args = [];
         const comments = this.#createCommentState();
@@ -1210,9 +1494,25 @@ export class Parser {
         while (true) {
             this.#skipTrivia(comments, previous);
 
-            if (this.#peek().type === TokenTypes.RightParen) {
+            const token = this.#peek();
+
+            if (token.type === TokenTypes.RightParen) {
                 this.#flushPendingComments(comments);
-                break;
+                this.#advance();
+                return this.#finishModifier(name, args, comments);
+            }
+
+            if (this.#recover && this.#belongsOutside(TokenTypes.RightParen, false)) {
+                const bad = this.#errorAt(
+                    token,
+                    "syntax.expected-value",
+                    { found: describeToken(token) },
+                    createBadExpression,
+                    MODIFIER_STOP,
+                );
+                this.#attachLeadingComments(bad, comments);
+                args.push(bad);
+                return this.#finishModifier(name, args, comments);
             }
 
             const arg = this.#parseArgument(MODIFIER_STOP);
@@ -1222,25 +1522,31 @@ export class Parser {
 
             this.#skipTrivia(comments, previous);
 
-            const token = this.#peek();
+            const next = this.#peek();
 
-            if (token.type === TokenTypes.Comma) {
+            if (next.type === TokenTypes.Comma) {
                 this.#flushPendingComments(comments);
                 this.#advance();
                 previous = null;
                 continue;
             }
 
-            if (token.type === TokenTypes.RightParen) {
+            if (next.type === TokenTypes.RightParen) {
                 this.#flushPendingComments(comments);
-                break;
+                this.#advance();
+                return this.#finishModifier(name, args, comments);
+            }
+
+            if (this.#recover && next.type !== TokenTypes.EOF && this.#reportedAt(next)) {
+                this.#flushPendingComments(comments);
+                return this.#finishModifier(name, args, comments);
             }
 
             this.#flushPendingComments(comments);
 
-            if (token.type === TokenTypes.EOF) {
+            if (next.type === TokenTypes.EOF) {
                 const bad = this.#errorAt(
-                    token,
+                    next,
                     "syntax.unclosed",
                     { construct: "modifier arguments", expected: "`)`" },
                     createBadExpression,
@@ -1255,21 +1561,44 @@ export class Parser {
                     },
                 );
                 this.#attachTrailingComments(bad, comments.inner);
-                return bad;
+                args.push(bad);
+                return this.#finishModifier(name, args, comments);
             }
 
             const bad = this.#errorAt(
-                token,
+                next,
                 "syntax.expected-token",
-                { expected: "`,` or `)`", found: describeToken(token) },
+                { expected: "`,` or `)`", found: describeToken(next) },
                 createBadExpression,
                 MODIFIER_STOP,
             );
             this.#attachTrailingComments(bad, comments.inner);
-            return bad;
-        }
+            args.push(bad);
 
-        this.#advance();
+            const after = this.#peek();
+            if (after.type === TokenTypes.Comma) {
+                this.#advance();
+                previous = null;
+                continue;
+            }
+
+            if (after.type === TokenTypes.RightParen) {
+                this.#advance();
+            }
+
+            return this.#finishModifier(name, args, comments);
+        }
+    }
+
+    /**
+     * @param {Token} name
+     * @param {Expression[]} args
+     * @param {CommentState} comments
+     * @returns {ModifierNode}
+     */
+    #finishModifier(name, args, comments) {
+        this.#flushPendingComments(comments);
+        this.#openDelimiters.pop();
         const modifier = createModifierNode(
             name.literal,
             args,
@@ -1292,10 +1621,11 @@ export class Parser {
         return this.#parseValue(stopAt);
     }
 
-    /** @returns {ResolverNode | BadExpression} */
+    /** @returns {ResolverNode} */
     #parseResolver() {
         const open = this.#peek();
         this.#advance();
+        this.#openDelimiters.push(TokenTypes.RightParen);
         const comments = this.#createCommentState();
         /** @type {ResolverBranchNode | null} */
         let previous = null;
@@ -1312,6 +1642,19 @@ export class Parser {
         const branches = [];
 
         while (true) {
+            if (this.#recover && this.#belongsOutside(TokenTypes.RightParen, false)) {
+                const bad = this.#errorAt(
+                    this.#peek(),
+                    "syntax.expected-value",
+                    { found: describeToken(this.#peek()) },
+                    createBadExpression,
+                    RESOLVER_STOP,
+                );
+                this.#attachLeadingComments(bad, comments);
+                branches.push(createResolverBranchNode(bad, undefined, bad.start, bad.end));
+                return this.#finishResolver(open, branches, comments);
+            }
+
             const resolverBranch = this.#parseResolverBranch();
             this.#attachLeadingComments(resolverBranch, comments);
             branches.push(resolverBranch);
@@ -1319,46 +1662,88 @@ export class Parser {
 
             this.#skipTrivia(comments, previous);
 
-            if (this.#peek().type !== TokenTypes.Pipe) {
-                break;
+            if (this.#peek().type === TokenTypes.Pipe) {
+                this.#flushPendingComments(comments);
+                this.#advance();
+                previous = null;
+                this.#skipTrivia(comments, previous);
+                continue;
+            }
+
+            const close = this.#peek();
+
+            if (close.type === TokenTypes.RightParen) {
+                this.#flushPendingComments(comments);
+                this.#advance();
+                return this.#finishResolver(open, branches, comments);
+            }
+
+            if (this.#recover && close.type !== TokenTypes.EOF && this.#reportedAt(close)) {
+                this.#flushPendingComments(comments);
+                return this.#finishResolver(open, branches, comments);
             }
 
             this.#flushPendingComments(comments);
-            this.#advance();
-            previous = null;
-            this.#skipTrivia(comments, previous);
-        }
-
-        this.#flushPendingComments(comments);
-
-        const close = this.#peek();
-        if (close.type !== TokenTypes.RightParen) {
-            const related = [
-                { reason: "resolver opened here", loc: this.#lines.locationAt(open.offset) },
-            ];
-            const bad =
-                close.type === TokenTypes.EOF
-                    ? this.#errorAt(
-                          close,
-                          "syntax.unclosed",
-                          { construct: "resolver", expected: "`)`" },
-                          createBadExpression,
-                          RESOLVER_STOP,
-                          { related },
-                      )
-                    : this.#errorAt(
-                          close,
-                          "syntax.expected-token",
-                          { expected: "`)` to close the resolver", found: describeToken(close) },
-                          createBadExpression,
-                          RESOLVER_STOP,
-                          { related },
-                      );
+            const bad = this.#missingResolverClose(close, open);
             this.#attachTrailingComments(bad, comments.inner);
-            return bad;
-        }
+            branches.push(createResolverBranchNode(bad, undefined, bad.start, bad.end));
 
-        this.#advance();
+            const after = this.#peek();
+            if (after.type === TokenTypes.Pipe) {
+                this.#advance();
+                previous = null;
+                this.#skipTrivia(comments, previous);
+                continue;
+            }
+
+            if (after.type === TokenTypes.RightParen) {
+                this.#advance();
+            }
+
+            return this.#finishResolver(open, branches, comments);
+        }
+    }
+
+    /**
+     * Reports the same error as a missing resolver closer did before children were kept.
+     *
+     * @param {Token} close
+     * @param {Token} open
+     * @returns {BadExpression}
+     */
+    #missingResolverClose(close, open) {
+        const related = [
+            { reason: "resolver opened here", loc: this.#lines.locationAt(open.offset) },
+        ];
+
+        return close.type === TokenTypes.EOF
+            ? this.#errorAt(
+                  close,
+                  "syntax.unclosed",
+                  { construct: "resolver", expected: "`)`" },
+                  createBadExpression,
+                  RESOLVER_STOP,
+                  { related },
+              )
+            : this.#errorAt(
+                  close,
+                  "syntax.expected-token",
+                  { expected: "`)` to close the resolver", found: describeToken(close) },
+                  createBadExpression,
+                  RESOLVER_STOP,
+                  { related },
+              );
+    }
+
+    /**
+     * @param {Token} open
+     * @param {ResolverBranchNode[]} branches
+     * @param {CommentState} comments
+     * @returns {ResolverNode}
+     */
+    #finishResolver(open, branches, comments) {
+        this.#flushPendingComments(comments);
+        this.#openDelimiters.pop();
         const resolver = createResolverNode(branches, open.offset, this.#endAt(open.offset));
         this.#attachInnerComments(resolver, comments.inner);
         return resolver;
@@ -1427,10 +1812,11 @@ export class Parser {
         return branch;
     }
 
-    /** @returns {ArrayLiteralNode | BadExpression} */
+    /** @returns {ArrayLiteralNode} */
     #parseArray() {
         const open = this.#peek();
         this.#advance();
+        this.#openDelimiters.push(TokenTypes.RightSquareBracket);
         /** @type {Expression[]} */
         const values = [];
         const comments = this.#createCommentState();
@@ -1444,11 +1830,11 @@ export class Parser {
 
             if (token.type === TokenTypes.RightSquareBracket) {
                 this.#flushPendingComments(comments);
-                break;
+                this.#advance();
+                return this.#finishArray(open, values, comments);
             }
 
             if (token.type === TokenTypes.EOF) {
-                this.#flushPendingComments(comments);
                 const bad = this.#errorAt(
                     token,
                     "syntax.unclosed",
@@ -1464,8 +1850,23 @@ export class Parser {
                         ],
                     },
                 );
+                this.#flushPendingComments(comments);
                 this.#attachTrailingComments(bad, comments.inner);
-                return bad;
+                values.push(bad);
+                return this.#finishArray(open, values, comments);
+            }
+
+            if (this.#recover && this.#belongsOutside(TokenTypes.RightSquareBracket, false)) {
+                const bad = this.#errorAt(
+                    token,
+                    "syntax.expected-value",
+                    { found: describeToken(token) },
+                    createBadExpression,
+                    ARRAY_STOP,
+                );
+                this.#attachLeadingComments(bad, comments);
+                values.push(bad);
+                return this.#finishArray(open, values, comments);
             }
 
             const value = this.#parseArgument(ARRAY_STOP);
@@ -1486,7 +1887,13 @@ export class Parser {
 
             if (next.type === TokenTypes.RightSquareBracket) {
                 this.#flushPendingComments(comments);
-                break;
+                this.#advance();
+                return this.#finishArray(open, values, comments);
+            }
+
+            if (this.#recover && next.type !== TokenTypes.EOF && this.#reportedAt(next)) {
+                this.#flushPendingComments(comments);
+                return this.#finishArray(open, values, comments);
             }
 
             this.#flushPendingComments(comments);
@@ -1508,7 +1915,8 @@ export class Parser {
                     },
                 );
                 this.#attachTrailingComments(bad, comments.inner);
-                return bad;
+                values.push(bad);
+                return this.#finishArray(open, values, comments);
             }
 
             const bad = this.#errorAt(
@@ -1519,19 +1927,42 @@ export class Parser {
                 ARRAY_STOP,
             );
             this.#attachTrailingComments(bad, comments.inner);
-            return bad;
-        }
+            values.push(bad);
 
-        this.#advance();
+            const after = this.#peek();
+            if (after.type === TokenTypes.Comma) {
+                this.#advance();
+                previous = null;
+                continue;
+            }
+
+            if (after.type === TokenTypes.RightSquareBracket) {
+                this.#advance();
+            }
+
+            return this.#finishArray(open, values, comments);
+        }
+    }
+
+    /**
+     * @param {Token} open
+     * @param {Expression[]} values
+     * @param {CommentState} comments
+     * @returns {ArrayLiteralNode}
+     */
+    #finishArray(open, values, comments) {
+        this.#flushPendingComments(comments);
+        this.#openDelimiters.pop();
         const array = createArrayLiteralNode(values, open.offset, this.#endAt(open.offset));
         this.#attachInnerComments(array, comments.inner);
         return array;
     }
 
-    /** @returns {BlockLiteralNode | BadExpression} */
+    /** @returns {BlockLiteralNode} */
     #parseBlock() {
         const open = this.#peek();
         this.#advance();
+        this.#openDelimiters.push(TokenTypes.RightCurlyBrace);
         const { body, innerComments, unterminated } = this.#parseBlockBody(
             TokenTypes.RightCurlyBrace,
         );
@@ -1542,7 +1973,7 @@ export class Parser {
                 close,
                 "syntax.unclosed",
                 { construct: "block", expected: "`}`" },
-                createBadExpression,
+                createBadStatement,
                 STATEMENT_STOP,
                 {
                     related: [
@@ -1550,11 +1981,15 @@ export class Parser {
                     ],
                 },
             );
-            this.#attachTrailingComments(bad, innerComments);
-            return bad;
+            body.push(bad);
+            this.#openDelimiters.pop();
+            const block = createBlockLiteralNode(body, open.offset, this.#endAt(open.offset));
+            this.#attachInnerComments(block, innerComments);
+            return block;
         }
 
         this.#advance();
+        this.#openDelimiters.pop();
         const block = createBlockLiteralNode(body, open.offset, this.#endAt(open.offset));
         this.#attachInnerComments(block, innerComments);
         return block;
@@ -1619,6 +2054,17 @@ export class Parser {
         const args = [];
 
         while (true) {
+            // A container inside an earlier argument may have consumed the newline before it
+            // stopped. That token starts the next statement, not another directive argument.
+            if (this.#recover && this.#isFirstOnLine()) {
+                return createDirectiveNode(
+                    token.literal,
+                    args,
+                    token.offset,
+                    this.#endAt(token.offset),
+                );
+            }
+
             const arg = this.#peek();
 
             if (!isDirectiveArgStart(arg.type)) {
@@ -1688,6 +2134,8 @@ export class Parser {
         this.#pos = 0;
         this.#lastToken = null;
         this.#end = 0;
+        this.#lastErrorOffset = null;
+        this.#openDelimiters = [];
 
         const { body, innerComments } = this.#parseBlockBody(TokenTypes.EOF);
         const end = this.#endPositions ? this.#peek().offset : undefined;

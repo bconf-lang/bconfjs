@@ -37,262 +37,270 @@ import type {
     StringChunk,
     VariableKeyComponent,
 } from "./types.d.ts";
-import type { SourceLocation } from "../diagnostics/index.d.ts";
-
-const location: SourceLocation = { offset: 10, row: 2, col: 3 };
-const identifierNode: IdentifierNode = { type: "identifier", name: "key", loc: location };
+const start = 10;
+const end = 20;
+const source = "source";
+const identifierNode: IdentifierNode = { type: "identifier", name: "key", start };
 const keyPathNode: KeyPathNode = {
     type: "keyPath",
     segments: [identifierNode],
-    loc: location,
+    start,
 };
-const expressionNode: Expression = { type: "int", value: 1, loc: location };
-const conditionNode: Expression = { type: "boolean", value: true, loc: location };
-const statementNode: Statement = { type: "badStatement", loc: location };
+const expressionNode: Expression = { type: "int", value: 1, start };
+const conditionNode: Expression = { type: "boolean", value: true, start };
+const statementNode: Statement = { type: "badStatement", start };
 const variableKey: VariableKeyComponent = {
     type: "variableKey",
     name: "$var",
     isConstant: true,
-    loc: location,
+    start,
 };
-const indexComponent: IndexKeyComponent = { type: "indexKey", index: 7, loc: location };
-const spreadNode: SpreadNode = { type: "spread", source: expressionNode, loc: location };
+const indexComponent: IndexKeyComponent = { type: "indexKey", index: 7, start };
+const spreadNode: SpreadNode = { type: "spread", source: expressionNode, start };
 const branchNode: ResolverBranchNode = {
     type: "resolverBranch",
     condition: conditionNode,
     value: expressionNode,
-    loc: location,
+    start,
 };
-const textChunk: StringChunk = { type: "textChunk", text: "text", loc: location };
+const textChunk: StringChunk = { type: "textChunk", text: "text", start };
 const escapeChunk: StringChunk = {
     type: "escapeSequenceChunk",
     value: "\n",
-    loc: location,
+    start,
 };
 const embeddedChunk: StringChunk = {
     type: "embeddedValueChunk",
     value: expressionNode,
-    loc: location,
+    start,
 };
 
 describe("Node builders", () => {
     test("createDocumentNode", () => {
-        expect(createDocumentNode([statementNode], location)).toStrictEqual({
+        expect(createDocumentNode([statementNode], source, start)).toStrictEqual({
             type: "doc",
             body: [statementNode],
-            loc: location,
+            source,
+            start,
+        });
+    });
+
+    test("adds an end offset only when one is given", () => {
+        expect(createIntLiteralNode(1, start, end)).toStrictEqual({
+            type: "int",
+            value: 1,
+            start,
+            end,
         });
     });
 
     test("createCommentNode", () => {
-        expect(createCommentNode("comment", location)).toStrictEqual({
+        expect(createCommentNode("comment", start)).toStrictEqual({
             type: "comment",
             text: "comment",
-            loc: location,
+            start,
         });
     });
 
     test("createKeyValueNode", () => {
-        expect(createKeyValueNode(keyPathNode, "?=", expressionNode, location)).toStrictEqual({
+        expect(createKeyValueNode(keyPathNode, "?=", expressionNode, start)).toStrictEqual({
             type: "keyValue",
             path: keyPathNode,
             op: "?=",
             value: expressionNode,
-            loc: location,
+            start,
         });
     });
 
     test("createDirectiveNode", () => {
-        expect(
-            createDirectiveNode("@name", [identifierNode, expressionNode], location),
-        ).toStrictEqual({
-            type: "directive",
-            name: "@name",
-            args: [identifierNode, expressionNode],
-            loc: location,
-        });
+        expect(createDirectiveNode("@name", [identifierNode, expressionNode], start)).toStrictEqual(
+            {
+                type: "directive",
+                name: "@name",
+                args: [identifierNode, expressionNode],
+                start,
+            },
+        );
     });
 
     test("createSpreadNode", () => {
-        expect(createSpreadNode(expressionNode, location)).toStrictEqual({
+        expect(createSpreadNode(expressionNode, start)).toStrictEqual({
             type: "spread",
             source: expressionNode,
-            loc: location,
+            start,
         });
     });
 
     test("createKeyPathNode", () => {
-        expect(createKeyPathNode([identifierNode, indexComponent], location)).toStrictEqual({
+        expect(createKeyPathNode([identifierNode, indexComponent], start)).toStrictEqual({
             type: "keyPath",
             segments: [identifierNode, indexComponent],
-            loc: location,
+            start,
         });
     });
 
     test("createBlockLiteralNode", () => {
-        expect(createBlockLiteralNode([statementNode], location)).toStrictEqual({
+        expect(createBlockLiteralNode([statementNode], start)).toStrictEqual({
             type: "block",
             body: [statementNode],
-            loc: location,
+            start,
         });
     });
 
     test("createArrayLiteralNode", () => {
-        expect(createArrayLiteralNode([expressionNode, spreadNode], location)).toStrictEqual({
+        expect(createArrayLiteralNode([expressionNode, spreadNode], start)).toStrictEqual({
             type: "array",
             values: [expressionNode, spreadNode],
-            loc: location,
+            start,
         });
     });
 
     test("createIntLiteralNode", () => {
-        expect(createIntLiteralNode(42, location)).toStrictEqual({
+        expect(createIntLiteralNode(42, start)).toStrictEqual({
             type: "int",
             value: 42,
-            loc: location,
+            start,
         });
     });
 
     test("createFloatLiteralNode", () => {
-        expect(createFloatLiteralNode(3.14, location)).toStrictEqual({
+        expect(createFloatLiteralNode(3.14, start)).toStrictEqual({
             type: "float",
             value: 3.14,
-            loc: location,
+            start,
         });
     });
 
     test("createBooleanLiteralNode", () => {
-        expect(createBooleanLiteralNode(true, location)).toStrictEqual({
+        expect(createBooleanLiteralNode(true, start)).toStrictEqual({
             type: "boolean",
             value: true,
-            loc: location,
+            start,
         });
     });
 
     test("createNullLiteralNode", () => {
-        expect(createNullLiteralNode(location)).toStrictEqual({
+        expect(createNullLiteralNode(start)).toStrictEqual({
             type: "null",
-            loc: location,
+            start,
         });
     });
 
     test("createStringLiteralNode", () => {
         expect(
-            createStringLiteralNode([textChunk, escapeChunk, embeddedChunk], true, location),
+            createStringLiteralNode([textChunk, escapeChunk, embeddedChunk], true, start),
         ).toStrictEqual({
             type: "string",
             chunks: [textChunk, escapeChunk, embeddedChunk],
             isMulti: true,
-            loc: location,
+            start,
         });
     });
 
     test("createTextChunk", () => {
-        expect(createTextChunk("text", location)).toStrictEqual({
+        expect(createTextChunk("text", start)).toStrictEqual({
             type: "textChunk",
             text: "text",
-            loc: location,
+            start,
         });
     });
 
     test("createEmbeddedValueChunk", () => {
-        expect(createEmbeddedValueChunk(expressionNode, location)).toStrictEqual({
+        expect(createEmbeddedValueChunk(expressionNode, start)).toStrictEqual({
             type: "embeddedValueChunk",
             value: expressionNode,
-            loc: location,
+            start,
         });
     });
 
     test("createEscapeSequenceChunk", () => {
-        expect(createEscapeSequenceChunk("\n", location)).toStrictEqual({
+        expect(createEscapeSequenceChunk("\n", start)).toStrictEqual({
             type: "escapeSequenceChunk",
             value: "\n",
-            loc: location,
+            start,
         });
     });
 
     test("createVariablePathNode", () => {
         expect(
-            createVariablePathNode([variableKey, identifierNode, indexComponent], location),
+            createVariablePathNode([variableKey, identifierNode, indexComponent], start),
         ).toStrictEqual({
             type: "variable",
             segments: [variableKey, identifierNode, indexComponent],
-            loc: location,
+            start,
         });
     });
 
     test("createModifierNode", () => {
-        expect(
-            createModifierNode("modifier", [expressionNode, spreadNode], location),
-        ).toStrictEqual({
+        expect(createModifierNode("modifier", [expressionNode, spreadNode], start)).toStrictEqual({
             type: "modifier",
             name: "modifier",
             args: [expressionNode, spreadNode],
-            loc: location,
+            start,
         });
     });
 
     test("createResolverNode", () => {
-        expect(createResolverNode([branchNode], location)).toStrictEqual({
+        expect(createResolverNode([branchNode], start)).toStrictEqual({
             type: "resolver",
             branches: [branchNode],
-            loc: location,
+            start,
         });
     });
 
     test("createResolverBranchNode with a condition", () => {
-        expect(createResolverBranchNode(expressionNode, location, conditionNode)).toStrictEqual({
+        expect(createResolverBranchNode(expressionNode, conditionNode, start)).toStrictEqual({
             type: "resolverBranch",
             condition: conditionNode,
             value: expressionNode,
-            loc: location,
+            start,
         });
     });
 
     test("createResolverBranchNode without a condition", () => {
-        expect(createResolverBranchNode(expressionNode, location)).toStrictEqual({
+        expect(createResolverBranchNode(expressionNode, undefined, start)).toStrictEqual({
             type: "resolverBranch",
             value: expressionNode,
-            loc: location,
+            start,
         });
     });
 
     test("createIdentifierNode", () => {
-        expect(createIdentifierNode("identifier", location)).toStrictEqual({
+        expect(createIdentifierNode("identifier", start)).toStrictEqual({
             type: "identifier",
             name: "identifier",
-            loc: location,
+            start,
         });
     });
 
     test("createVariableKeyComponent", () => {
-        expect(createVariableKeyComponent("$constant", true, location)).toStrictEqual({
+        expect(createVariableKeyComponent("$constant", true, start)).toStrictEqual({
             type: "variableKey",
             name: "$constant",
             isConstant: true,
-            loc: location,
+            start,
         });
     });
 
     test("createIndexKeyComponent", () => {
-        expect(createIndexKeyComponent(-3, location)).toStrictEqual({
+        expect(createIndexKeyComponent(-3, start)).toStrictEqual({
             type: "indexKey",
             index: -3,
-            loc: location,
+            start,
         });
     });
 
     test("createBadStatement", () => {
-        expect(createBadStatement(location)).toStrictEqual({
+        expect(createBadStatement(start)).toStrictEqual({
             type: "badStatement",
-            loc: location,
+            start,
         });
     });
 
     test("createBadExpression", () => {
-        expect(createBadExpression(location)).toStrictEqual({
+        expect(createBadExpression(start)).toStrictEqual({
             type: "badExpression",
-            loc: location,
+            start,
         });
     });
 });

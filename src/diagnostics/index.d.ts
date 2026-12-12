@@ -21,9 +21,18 @@ export declare class BconfError<C extends ErrorCode = ErrorCode> extends Error {
     loc: SourceLocation | undefined;
     filename: string | undefined;
     related: RelatedInformation[] | undefined;
-    length: number | undefined;
     constructor(code: C, params: ErrorParams[C], opts?: BconfErrorOptions);
     toDiagnostic(): Diagnostic;
+}
+
+/**
+ * Maps source offsets to 1-based row and column numbers.
+ *
+ * Line starts are collected on the first call to `locationAt`, then found by binary search.
+ */
+export declare class LineIndex {
+    constructor(source: string);
+    locationAt(offset: number): SourceLocation;
 }
 
 /**

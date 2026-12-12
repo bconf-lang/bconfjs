@@ -1,5 +1,4 @@
 /**
- * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {
  *   ArrayLiteralNode,
  *   BadExpression,
@@ -35,233 +34,305 @@
 
 /**
  * @param {Statement[]} body
- * @param {SourceLocation} loc
+ * @param {string} source
+ * @param {number} start
+ * @param {number} [end]
  * @returns {DocumentNode}
  */
-export function createDocumentNode(body, loc) {
-    return { type: "doc", body, loc };
+export function createDocumentNode(body, source, start, end) {
+    return end === undefined
+        ? { type: "doc", body, source, start }
+        : { type: "doc", body, source, start, end };
 }
 
 /**
  * @param {string} text
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {CommentNode}
  */
-export function createCommentNode(text, loc) {
-    return { type: "comment", text, loc };
+export function createCommentNode(text, start, end) {
+    return end === undefined
+        ? { type: "comment", text, start }
+        : { type: "comment", text, start, end };
 }
 
 /**
  * @param {KeyPathNode} path
  * @param {KeyValueNode["op"]} op
  * @param {Expression} value
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {KeyValueNode}
  */
-export function createKeyValueNode(path, op, value, loc) {
-    return { type: "keyValue", path, op, value, loc };
+export function createKeyValueNode(path, op, value, start, end) {
+    return end === undefined
+        ? { type: "keyValue", path, op, value, start }
+        : { type: "keyValue", path, op, value, start, end };
 }
 
 /**
  * @param {string} name
  * @param {DirectiveNode["args"]} args
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {DirectiveNode}
  */
-export function createDirectiveNode(name, args, loc) {
-    return { type: "directive", name, args, loc };
+export function createDirectiveNode(name, args, start, end) {
+    return end === undefined
+        ? { type: "directive", name, args, start }
+        : { type: "directive", name, args, start, end };
 }
 
 /**
  * @param {Expression} source
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {SpreadNode}
  */
-export function createSpreadNode(source, loc) {
-    return { type: "spread", source, loc };
+export function createSpreadNode(source, start, end) {
+    return end === undefined
+        ? { type: "spread", source, start }
+        : { type: "spread", source, start, end };
 }
 
 /**
  * @param {KeyComponent[]} segments
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {KeyPathNode}
  */
-export function createKeyPathNode(segments, loc) {
-    return { type: "keyPath", segments, loc };
+export function createKeyPathNode(segments, start, end) {
+    return end === undefined
+        ? { type: "keyPath", segments, start }
+        : { type: "keyPath", segments, start, end };
 }
 
 /**
  * @param {Statement[]} body
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {BlockLiteralNode}
  */
-export function createBlockLiteralNode(body, loc) {
-    return { type: "block", body, loc };
+export function createBlockLiteralNode(body, start, end) {
+    return end === undefined ? { type: "block", body, start } : { type: "block", body, start, end };
 }
 
 /**
  * @param {Expression[]} values
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {ArrayLiteralNode}
  */
-export function createArrayLiteralNode(values, loc) {
-    return { type: "array", values, loc };
+export function createArrayLiteralNode(values, start, end) {
+    return end === undefined
+        ? { type: "array", values, start }
+        : { type: "array", values, start, end };
 }
 
 /**
  * @param {number} value
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {IntLiteralNode}
  */
-export function createIntLiteralNode(value, loc) {
-    return { type: "int", value, loc };
+export function createIntLiteralNode(value, start, end) {
+    return end === undefined ? { type: "int", value, start } : { type: "int", value, start, end };
 }
 
 /**
  * @param {number} value
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {FloatLiteralNode}
  */
-export function createFloatLiteralNode(value, loc) {
-    return { type: "float", value, loc };
+export function createFloatLiteralNode(value, start, end) {
+    return end === undefined
+        ? { type: "float", value, start }
+        : { type: "float", value, start, end };
 }
 
 /**
  * @param {boolean} value
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {BooleanLiteralNode}
  */
-export function createBooleanLiteralNode(value, loc) {
-    return { type: "boolean", value, loc };
+export function createBooleanLiteralNode(value, start, end) {
+    return end === undefined
+        ? { type: "boolean", value, start }
+        : { type: "boolean", value, start, end };
 }
 
 /**
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {NullLiteralNode}
  */
-export function createNullLiteralNode(loc) {
-    return { type: "null", loc };
+export function createNullLiteralNode(start, end) {
+    return end === undefined ? { type: "null", start } : { type: "null", start, end };
 }
 
 /**
  * @param {StringChunk[]} chunks
  * @param {boolean} isMulti
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {StringLiteralNode}
  */
-export function createStringLiteralNode(chunks, isMulti, loc) {
-    return { type: "string", chunks, isMulti, loc };
+export function createStringLiteralNode(chunks, isMulti, start, end) {
+    return end === undefined
+        ? { type: "string", chunks, isMulti, start }
+        : { type: "string", chunks, isMulti, start, end };
 }
 
 /**
  * @param {string} text
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {TextChunk}
  */
-export function createTextChunk(text, loc) {
-    return { type: "textChunk", text, loc };
+export function createTextChunk(text, start, end) {
+    return end === undefined
+        ? { type: "textChunk", text, start }
+        : { type: "textChunk", text, start, end };
 }
 
 /**
  * @param {Expression} value
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {EmbeddedValueChunk}
  */
-export function createEmbeddedValueChunk(value, loc) {
-    return { type: "embeddedValueChunk", value, loc };
+export function createEmbeddedValueChunk(value, start, end) {
+    return end === undefined
+        ? { type: "embeddedValueChunk", value, start }
+        : { type: "embeddedValueChunk", value, start, end };
 }
 
 /**
  * @param {string} value
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {EscapeSequenceChunk}
  */
-export function createEscapeSequenceChunk(value, loc) {
-    return { type: "escapeSequenceChunk", value, loc };
+export function createEscapeSequenceChunk(value, start, end) {
+    return end === undefined
+        ? { type: "escapeSequenceChunk", value, start }
+        : { type: "escapeSequenceChunk", value, start, end };
 }
 
 /**
  * @param {KeyComponent[]} segments
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {VariablePathNode}
  */
-export function createVariablePathNode(segments, loc) {
-    return { type: "variable", segments, loc };
+export function createVariablePathNode(segments, start, end) {
+    return end === undefined
+        ? { type: "variable", segments, start }
+        : { type: "variable", segments, start, end };
 }
 
 /**
  * @param {string} name
  * @param {Expression[]} args
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {ModifierNode}
  */
-export function createModifierNode(name, args, loc) {
-    return { type: "modifier", name, args, loc };
+export function createModifierNode(name, args, start, end) {
+    return end === undefined
+        ? { type: "modifier", name, args, start }
+        : { type: "modifier", name, args, start, end };
 }
 
 /**
  * @param {ResolverBranchNode[]} branches
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {ResolverNode}
  */
-export function createResolverNode(branches, loc) {
-    return { type: "resolver", branches, loc };
+export function createResolverNode(branches, start, end) {
+    return end === undefined
+        ? { type: "resolver", branches, start }
+        : { type: "resolver", branches, start, end };
 }
 
 /**
  * @param {ResolverBranchNode["value"]} value
- * @param {SourceLocation} loc
- * @param {ResolverBranchNode["condition"]} [condition]
+ * @param {ResolverBranchNode["condition"] | undefined} condition
+ * @param {number} start
+ * @param {number} [end]
  * @returns {ResolverBranchNode}
  */
-export function createResolverBranchNode(value, loc, condition) {
+export function createResolverBranchNode(value, condition, start, end) {
     if (condition === undefined) {
-        return { type: "resolverBranch", value, loc };
+        return end === undefined
+            ? { type: "resolverBranch", value, start }
+            : { type: "resolverBranch", value, start, end };
     }
 
-    return { type: "resolverBranch", condition, value, loc };
+    return end === undefined
+        ? { type: "resolverBranch", condition, value, start }
+        : { type: "resolverBranch", condition, value, start, end };
 }
 
 /**
  * @param {string} name
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {IdentifierNode}
  */
-export function createIdentifierNode(name, loc) {
-    return { type: "identifier", name, loc };
+export function createIdentifierNode(name, start, end) {
+    return end === undefined
+        ? { type: "identifier", name, start }
+        : { type: "identifier", name, start, end };
 }
 
 /**
  * @param {string} name
  * @param {boolean} isConstant
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {VariableKeyComponent}
  */
-export function createVariableKeyComponent(name, isConstant, loc) {
-    return { type: "variableKey", name, isConstant, loc };
+export function createVariableKeyComponent(name, isConstant, start, end) {
+    return end === undefined
+        ? { type: "variableKey", name, isConstant, start }
+        : { type: "variableKey", name, isConstant, start, end };
 }
 
 /**
  * @param {number} index
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {IndexKeyComponent}
  */
-export function createIndexKeyComponent(index, loc) {
-    return { type: "indexKey", index, loc };
+export function createIndexKeyComponent(index, start, end) {
+    return end === undefined
+        ? { type: "indexKey", index, start }
+        : { type: "indexKey", index, start, end };
 }
 
 /**
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {BadStatement}
  */
-export function createBadStatement(loc) {
-    return { type: "badStatement", loc };
+export function createBadStatement(start, end) {
+    return end === undefined
+        ? { type: "badStatement", start }
+        : { type: "badStatement", start, end };
 }
 
 /**
- * @param {SourceLocation} loc
+ * @param {number} start
+ * @param {number} [end]
  * @returns {BadExpression}
  */
-export function createBadExpression(loc) {
-    return { type: "badExpression", loc };
+export function createBadExpression(start, end) {
+    return end === undefined
+        ? { type: "badExpression", start }
+        : { type: "badExpression", start, end };
 }

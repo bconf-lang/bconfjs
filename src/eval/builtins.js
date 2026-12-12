@@ -795,25 +795,6 @@ function findImportedValue(root, segments) {
 }
 
 /**
- * Imported values are plain data. Their block scopes are intentionally dropped so internal,
- * unexported variables cannot leak through a value channel.
- *
- * @param {EvaluatedValue} value
- * @returns {EvaluatedValue}
- */
-function cloneImportedValue(value) {
-    return structuredClone(value);
-}
-
-/**
- * @param {Statement} statement
- * @returns {Statement}
- */
-function cloneImportedStatement(statement) {
-    return structuredClone(statement);
-}
-
-/**
  * @param {string} name
  * @param {ExportedVariable} variable
  * @param {BuiltinContext} ctx
@@ -972,7 +953,9 @@ export const builtinDirectives = {
         const body = [];
 
         if (selection === undefined) {
-            body.push(...root.body.map(cloneImportedStatement));
+            for (const statement of root.body) {
+                body.push(statement);
+            }
 
             for (const [name, variable] of exports) {
                 body.push(createImportVariable(name, variable, ctx));
@@ -1001,7 +984,7 @@ export const builtinDirectives = {
                 }
             }
 
-            body.push(createKeyValueNode(keyPath, "=", cloneImportedValue(value), ctx.start));
+            body.push(createKeyValueNode(keyPath, "=", value, ctx.start));
         }
 
         /** @type {Set<string>} */
@@ -1035,7 +1018,7 @@ export const builtinDirectives = {
                     continue;
                 }
 
-                restBody.push(cloneImportedStatement(statement));
+                restBody.push(statement);
             }
 
             for (const [name, variable] of exports) {

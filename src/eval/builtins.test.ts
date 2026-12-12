@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { Parser } from "../parser/parser.js";
 import { Evaluator } from "./index.js";
+import type { Expression } from "../ast/index.d.ts";
 import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
@@ -639,6 +640,134 @@ describe("Built-in directives", () => {
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
             ).toStrictEqual({ wrap: { host: "example.com", local: 1 } });
+        });
+
+        test("copies an imported container before writing into it", async () => {
+            const files = {
+                "/base.bconf": `nested = { value = 1; list = [1, 2] }\nlist = [1, 2]`,
+                "/mutator.bconf": `
+                        $copy = @import "./base.bconf"
+                        $copy.nested.value = 10
+                        $copy.list[0] = 10
+                        $copy.nested.list << 3
+                        ...$copy
+                        nested.value = 20
+                        list[1] = 20
+                        nested.list << 4
+                    `,
+                "/reader.bconf": `@import "./base.bconf"`,
+            };
+            const base = { nested: { value: 1, list: [1, 2] }, list: [1, 2] };
+
+            expect(
+                await evalSource(
+                    `
+                            mutated = @import "./mutator.bconf"
+                            original = @import "./reader.bconf"
+                            later = @import "./base.bconf"
+                        `,
+                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                ),
+            ).toStrictEqual({
+                mutated: { nested: { value: 20, list: [1, 2, 3, 4] }, list: [10, 20] },
+                original: base,
+                later: base,
+            });
+        });
+
+        test("gives custom directives their own copy of imported values", async () => {
+            const files = { "/base.bconf": "nested = { list = [1] }" };
+
+            expect(
+                await evalSource(
+                    `
+                            @clear { copy = @import "./base.bconf" }
+                            original = @import "./base.bconf"
+                        `,
+                    {
+                        filename: "/main.bconf",
+                        loadFile: makeLoader(files),
+                        directives: {
+                            clear: async (args, ctx): Promise<undefined> => {
+                                const empty = (node: unknown): void => {
+                                    if (typeof node !== "object" || node === null) {
+                                        return;
+                                    }
+                                    Object.values(node).forEach(empty);
+                                    if (Array.isArray(node)) {
+                                        node.length = 0;
+                                    }
+                                };
+                                empty(await ctx.evaluate(args[0] as Expression));
+                            },
+                        },
+                    },
+                ),
+            ).toStrictEqual({ original: { nested: { list: [1] } } });
+        });
+
+        test.for(["a.$$p", "a.b.$$q", "l[0].$$p"])(
+            "hides the private variable at %s in an imported file",
+            async (path) => {
+                await rejectSource(
+                    `$v = @import "./base.bconf"\nvalue = $v.${path}`,
+                    /Undefined variable/,
+                    {
+                        filename: "/main.bconf",
+                        loadFile: makeLoader({
+                            "/base.bconf": "a = { $$p = 1; b = { $$q = 2 } }; l = [{ $$p = 1 }]",
+                        }),
+                    },
+                );
+            },
+        );
+
+        test("copies a rest binding before writing into it", async () => {
+            const files = {
+                "/base.bconf": `list = [1, 2]\nnested = { list = [1] }`,
+                "/rest.bconf": `
+                        @import "./base.bconf" { list; ...$rest }
+                        $rest.nested.list[0] = 9
+                        restNested = $rest.nested
+                    `,
+            };
+
+            expect(
+                await evalSource(
+                    `
+                            mutated = @import "./rest.bconf"
+                            original = @import "./base.bconf"
+                        `,
+                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                ),
+            ).toStrictEqual({
+                mutated: { list: [1, 2], restNested: { list: [9] } },
+                original: { list: [1, 2], nested: { list: [1] } },
+            });
+        });
+
+        test("copies an exported block before writing into it", async () => {
+            const files = {
+                "/config.bconf": `
+                        $exported = { $$hidden = 1; shown = 2 }
+                        @export { $exported }
+                    `,
+            };
+
+            expect(
+                await evalSource(
+                    `
+                            @import "./config.bconf"
+                            before = $exported.shown
+                            hidden = $exported.$$hidden
+                            $exported.shown = 3
+                            changed = $exported.shown
+                            @import "./config.bconf"
+                            fresh = $exported.shown
+                        `,
+                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                ),
+            ).toStrictEqual({ before: 2, hidden: 1, changed: 3, fresh: 2 });
         });
     });
 

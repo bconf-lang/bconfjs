@@ -105,6 +105,9 @@ document counts as a block. The node can contain variables, modifiers and other 
 which are resolved where the directive was called, but it cannot be one itself. Resolve those with
 `evaluate` first.
 
+Parse a document you return with a `filename`, so that its errors show positions in that file and
+its relative imports resolve from it. Without one, its errors point at the directive call.
+
 - Used as a statement, a returned block is merged into the surrounding block. Other nodes are errors.
 - Used as a value, the node is the value, and returning nothing means `null`.
 

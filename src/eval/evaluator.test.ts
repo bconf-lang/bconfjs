@@ -208,7 +208,7 @@ describe("File evaluation", () => {
         });
     });
 
-    test("evaluates a shared file once per top-level call", async () => {
+    test("runs a custom modifier in a shared file once per import", async () => {
         let calls = 0;
         const files: Record<string, string> = {
             "/shared": "value = count()",
@@ -226,11 +226,11 @@ describe("File evaluation", () => {
             },
         });
 
-        expect(await evaluator.load("/main")).toStrictEqual({ value: 1 });
-        expect(calls).toBe(1);
+        expect(await evaluator.load("/main")).toStrictEqual({ value: 3 });
+        expect(calls).toBe(3);
 
-        expect(await evaluator.load("/main")).toStrictEqual({ value: 2 });
-        expect(calls).toBe(2);
+        expect(await evaluator.load("/main")).toStrictEqual({ value: 6 });
+        expect(calls).toBe(6);
     });
 
     test("evaluates again after the source of an imported file changed", async () => {
@@ -586,16 +586,20 @@ describe("Key-value pairs", () => {
         });
 
         test("conditional assignment is lazy in variable declarations", async () => {
+            const files = {
+                "/config.bconf": `@export { $y = 1; $y ?= env("MISSING"); $x ?= "fallback" }`,
+            };
+
             expect(
                 await evalSource(
                     `
-                            $x = 1
-                            @export { $x ?= env("MISSING"); $y ?= "fallback" }
-                            value = $y
+                            @import "/config.bconf"
+                            value = $x
+                            kept = $y
                         `,
-                    { env: {} },
+                    { filename: "/main.bconf", loadFile: makeLoader(files), env: {} },
                 ),
-            ).toStrictEqual({ value: "fallback" });
+            ).toStrictEqual({ value: "fallback", kept: 1 });
         });
 
         test("treats null as defined for conditional assignment", async () => {

@@ -35,7 +35,6 @@ export type ErrorParams = {
     "eval.invalid-conversion": { value: string; target: string };
     "eval.missing-env": { name: string };
     "eval.constant-assignment": { name: string };
-    "eval.duplicate-export": { name: string };
     "eval.not-exported": { name: string; path: string };
     "eval.remote-import": { specifier: string };
     "eval.unknown-modifier": { name: string };

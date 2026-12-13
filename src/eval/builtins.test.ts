@@ -820,6 +820,23 @@ describe("Built-in directives", () => {
             );
         });
 
+        test("hides variables declared inside an imported block", async () => {
+            const files = { "/base.bconf": `cfg { $secret = 1; a = 2 }` };
+
+            expect(
+                await evalSource('$c = @import "./base.bconf"\nvalue = $c.cfg.a', {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                }),
+            ).toStrictEqual({ value: 2 });
+
+            await rejectSource(
+                '$c = @import "./base.bconf"\nvalue = $c.cfg.$secret',
+                /Undefined variable/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
+            );
+        });
+
         test("inserts @import output into the current block", async () => {
             const files = {
                 "/base.bconf": `host = "example.com"`,
@@ -1001,17 +1018,58 @@ describe("Built-in directives", () => {
                 `
                     @import "./config.bconf" { $server_host = $host }
                 `,
-                /a variable selection must be written/,
+                /a selected key must be a single name without a value/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
 
-        test("rejects an embedded value in a value selection", async () => {
+        test("selects a quoted key with an embedded value", async () => {
+            const files = { "/config.bconf": `a = 1\nb = 2` };
+
+            expect(
+                await evalSource('$key = "b"\n@import "./config.bconf" { "${$key}" }', {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                }),
+            ).toStrictEqual({ b: 2 });
+
             await rejectSource(
-                '@import "./config.bconf" { "a${$x}" }',
-                /a value selection cannot contain an embedded value at \/main\.bconf:1:1/,
-                { filename: "/main.bconf", loadFile: makeLoader({ "/config.bconf": "a = 1" }) },
+                '$key = ""\n@import "./config.bconf" { "${$key}" }',
+                /cannot resolve to an empty string/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
+        });
+
+        test.each(["a.b", "a[0]"])("rejects the selected key %s", async (selection) => {
+            await rejectSource(
+                `@import "./config.bconf" { ${selection} }`,
+                /a selected key must be a single name/,
+                {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader({ "/config.bconf": "a = { b = 1 }\nc = 2" }),
+                },
+            );
+        });
+
+        test("selects the same item twice without error", async () => {
+            const files = {
+                "/config.bconf": `
+                        host = "localhost"
+                        $$K = "constant"
+                        $env = "prod"
+                        @export { $$K; $env }
+                    `,
+            };
+
+            expect(
+                await evalSource(
+                    `
+                            @import "./config.bconf" { host; host; $$K; $$K; $env; $env }
+                            value = $$K
+                        `,
+                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                ),
+            ).toStrictEqual({ host: "localhost", value: "constant" });
         });
 
         test("selects values and exported variables by name", async () => {
@@ -1084,12 +1142,24 @@ describe("Built-in directives", () => {
         });
 
         test("imports nothing for an empty selection", async () => {
+            let calls = 0;
             const files = {
                 "/config.bconf": `
                         host = "localhost"
+                        value = count()
                         $env = "prod"
                         @export { $env }
                     `,
+            };
+            const opts: EvaluatorOpts = {
+                filename: "/main.bconf",
+                loadFile: makeLoader(files),
+                modifiers: {
+                    count: (): number => {
+                        calls += 1;
+                        return calls;
+                    },
+                },
             };
 
             expect(
@@ -1098,9 +1168,10 @@ describe("Built-in directives", () => {
                             @import "./config.bconf" { }
                             result = 1
                         `,
-                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                    opts,
                 ),
             ).toStrictEqual({ result: 1 });
+            expect(calls).toBe(1);
 
             await rejectSource(
                 `
@@ -1108,7 +1179,7 @@ describe("Built-in directives", () => {
                     result = $env
                 `,
                 /Undefined variable/,
-                { filename: "/main.bconf", loadFile: makeLoader(files) },
+                opts,
             );
         });
 
@@ -1162,7 +1233,7 @@ describe("Built-in directives", () => {
                 `
                     @import "./config.bconf" { ignored = "value"; $host }
                 `,
-                /a value selection must be a key path/,
+                /a selected key must be a single name without a value/,
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
@@ -1231,10 +1302,24 @@ describe("Built-in directives", () => {
                 loadFile: makeLoader(files),
             });
 
+            await rejectSource(`@import "./config.bconf" { missing }`, /Undefined key `missing`/, {
+                filename: "/main.bconf",
+                loadFile: makeLoader(files),
+            });
+
             await rejectSource('@import "./missing.bconf"', /Missing test file/, {
                 filename: "/main.bconf",
                 loadFile: makeLoader(files),
             });
+        });
+
+        test("keeps selected values in selection order", async () => {
+            const result = await evalSource('@import "./config.bconf" { b; a }', {
+                filename: "/main.bconf",
+                loadFile: makeLoader({ "/config.bconf": "a = 1\nb = 2" }),
+            });
+
+            expect(Object.keys(result as Record<string, number>)).toStrictEqual(["b", "a"]);
         });
         test("rejects invalid @import arguments", async () => {
             const files = {
@@ -1280,16 +1365,45 @@ describe("Built-in directives", () => {
                 { filename: "/main.bconf", loadFile: makeLoader(files) },
             );
         });
+
+        test("rejects merging a constant into a block that already declares it", async () => {
+            const files = {
+                "/config.bconf": `
+                        $$K = 1
+                        @export { $$K }
+                    `,
+            };
+
+            await rejectSource(
+                `
+                        @import "./config.bconf"
+                        @import "./config.bconf"
+                    `,
+                /Cannot modify constant/,
+                { filename: "/main.bconf", loadFile: makeLoader(files) },
+            );
+
+            expect(
+                await evalSource(
+                    `
+                            one { @import "./config.bconf"; k = $$K }
+                            two { @import "./config.bconf"; k = $$K }
+                        `,
+                    { filename: "/main.bconf", loadFile: makeLoader(files) },
+                ),
+            ).toStrictEqual({ one: { k: 1 }, two: { k: 1 } });
+        });
     });
 
     describe("@export", () => {
-        test("supports @export inline assignments and ignores non-variables", async () => {
+        test("exports standalone variables from the calling scope", async () => {
             const files = {
                 "/config.bconf": `
-                        @export {
-                            $host = "inline"
-                            $alias = $host
-                            ignored = "value"
+                        $host = "outer"
+                        @export { $host }
+                        wrap {
+                            $inner = 2
+                            @export { $inner }
                         }
                     `,
             };
@@ -1299,24 +1413,126 @@ describe("Built-in directives", () => {
                     `
                             @import "./config.bconf"
                             host = $host
-                            alias = $alias
+                            inner = $inner
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-            ).toStrictEqual({ host: "inline", alias: "inline" });
+            ).toStrictEqual({ wrap: {}, host: "outer", inner: 2 });
         });
 
-        test("rejects duplicate and undefined exports", async () => {
-            await rejectSource(
-                `
-                        $host = "localhost"
-                        @export { $host; $host }
-                    `,
-                /already exported/,
-            );
+        test("a standalone variable never refers to one declared in the export block", async () => {
+            await rejectSource("@export { $a = 1; $a }", /Undefined variable/);
 
-            await rejectSource("@export { $missing }", /Undefined variable/);
+            const files = { "/config.bconf": `$a = 5\n@export { $a = 1; $a }` };
+
+            expect(
+                await evalSource(`@import "./config.bconf"\nvalue = $a`, {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                }),
+            ).toStrictEqual({ value: 5 });
         });
+
+        test("rejects a standalone variable with a path", async () => {
+            const error = await getRejection(evalSource("@export { $cfg.host }"));
+
+            expect(error.code).toBe("eval.invalid-argument");
+        });
+
+        test.each([
+            ["$n = 1", 1],
+            ["$n << 1", [1]],
+            ["$n.key = 1", { key: 1 }],
+            ["$n { key = 1 }", { key: 1 }],
+            ["$n ?= 1", 1],
+        ])("accepts the assignment %s", async (item, expected) => {
+            const files = { "/config.bconf": `@export { ${item} }` };
+
+            expect(
+                await evalSource(`@import "./config.bconf"\nvalue = $n`, {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                }),
+            ).toStrictEqual({ value: expected });
+        });
+
+        test("keeps variables declared in the export block private", async () => {
+            await rejectSource("@export { $n = 1 }\nvalue = $n", /Undefined variable/);
+        });
+
+        test("lets later items read variables declared earlier", async () => {
+            const files = { "/config.bconf": `@export { $n = 1; $m = $n }` };
+
+            expect(
+                await evalSource(`@import "./config.bconf"\nvalue = $m`, {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                }),
+            ).toStrictEqual({ value: 1 });
+        });
+
+        test("captures each value when its item is evaluated", async () => {
+            const files = { "/config.bconf": `@export { $n = 1; $m = $n; $n = 2 }` };
+
+            expect(
+                await evalSource(`@import "./config.bconf"\nn = $n\nm = $m`, {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                }),
+            ).toStrictEqual({ n: 2, m: 1 });
+        });
+
+        test("does not conflict with a constant of the same name in the calling scope", async () => {
+            const files = { "/config.bconf": `$$K = 1\n@export { $$K = 2 }\nroot = $$K` };
+
+            expect(
+                await evalSource(`@import "./config.bconf"\nvalue = $$K`, {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                }),
+            ).toStrictEqual({ root: 1, value: 2 });
+        });
+
+        test.each([
+            ["@export { $n = 1 }\n@export { $n = 2 }"],
+            ["$n = 1\n@export { $n }\n$n = 2\n@export { $n }"],
+        ])("replaces an earlier export: %s", async (source) => {
+            const files = { "/config.bconf": source };
+
+            expect(
+                await evalSource(`@import "./config.bconf"\nvalue = $n`, {
+                    filename: "/main.bconf",
+                    loadFile: makeLoader(files),
+                }),
+            ).toStrictEqual({ value: 2 });
+        });
+
+        test.each(["@export { $$K = 1; $$K = 2 }", "@export { $$K = 1 }\n@export { $$K = 2 }"])(
+            "rejects exporting a constant twice: %s",
+            async (source) => {
+                const error = await getRejection(evalSource(source));
+
+                expect(error.code).toBe("eval.constant-assignment");
+            },
+        );
+
+        test.each(["key = 1", "...$rest", '@import "./other.bconf"'])(
+            "rejects the item %s",
+            async (item) => {
+                const error = await getRejection(evalSource(`@export { ${item} }`));
+
+                expect(error.code).toBe("eval.invalid-argument");
+            },
+        );
+
+        test("locates invalid items at the item or the call", async () => {
+            const simple = await getRejection(evalSource("@export { key = 1 }"));
+            expect(simple.loc?.offset).toBe(10);
+
+            const complex = await getRejection(evalSource("@export { ...$rest }"));
+            expect(complex.loc?.offset).toBe(0);
+        });
+
         test("rejects invalid @export arguments", async () => {
             await rejectSource("@export", /expects 1 argument/);
             await rejectSource("@export 1", /must be a block/);

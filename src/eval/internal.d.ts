@@ -15,8 +15,7 @@ export type BuiltinContext = Pick<FunctionContext, "loc" | "env"> & {
     /** Evaluates an expression in the calling scope and returns the evaluated node. */
     evaluate(node: Expression): Promise<EvaluatedValue>;
     evaluateFile(specifier: string): Promise<FileEvaluation>;
-    exportVariable(name: string, start?: number): void;
-    runVariableDeclarations(block: BlockLiteralNode): Promise<void>;
+    exportVariables(block: BlockLiteralNode): Promise<void>;
     lookupNode(path: string): Promise<EvaluatedValue | undefined>;
 };
 

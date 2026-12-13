@@ -53,7 +53,6 @@ const sampleParams: { [C in ErrorCode]: ErrorParams[C] } = {
     "eval.invalid-conversion": { value: "string `abc`", target: "a number" },
     "eval.missing-env": { name: "HOME" },
     "eval.constant-assignment": { name: "$$x" },
-    "eval.duplicate-export": { name: "host" },
     "eval.not-exported": { name: "host", path: "./config.bconf" },
     "eval.remote-import": { specifier: "https://example.com/app.bconf" },
     "eval.unknown-modifier": { name: "nope" },

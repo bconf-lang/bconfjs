@@ -60,8 +60,8 @@ export type FunctionContext = {
 /**
  * Context passed to custom modifiers.
  *
- * `args` holds the evaluated argument nodes. Use it when a modifier needs the int/float distinction
- * or argument locations.
+ * `args` holds the arguments as AST nodes that start at the call. Use it when a modifier needs the
+ * int/float distinction. The nodes are only built when it is read.
  */
 export type ModifierContext = FunctionContext & {
     args: EvaluatedValue[];
@@ -83,15 +83,10 @@ export type DirectiveContext = FunctionContext & {
     toNode(value: ResolvedValue): EvaluatedValue;
 };
 
-export type ExportedVariable = {
-    value: EvaluatedValue;
-    isConstant: boolean;
-};
-
 /** An evaluated file, before conversion to plain values. */
 export type FileEvaluation = {
     root: BlockLiteralNode;
-    exports: ReadonlyMap<string, ExportedVariable>;
+    exports: ReadonlyMap<string, ResolvedValue>;
 };
 
 /** A custom modifier. Arguments and the return value are plain JavaScript values. */

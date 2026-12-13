@@ -1,7 +1,6 @@
 /**
  * @import {BlockLiteralNode} from "../ast/index.d.ts"
- * @import {SourceLocation} from "../diagnostics/index.d.ts"
- * @import {LineIndex} from "../diagnostics/lines.js"
+ * @import {BconfError} from "../diagnostics/errors.js"
  * @import {
  *   EvaluatedValue,
  *   ResolvedValue
@@ -21,191 +20,266 @@ import {
     createStringLiteralNode,
     createTextChunk,
 } from "../ast/builders.js";
-import { BconfError } from "../diagnostics/errors.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { keyComponentName, stringValue } from "./utils.js";
 
 /**
- * Only reachable with nodes built by hand, such as the result of a custom directive.
+ * An evaluated value. Integers are plain numbers, kept apart from floats, and variables live on
+ * blocks only.
  *
- * @param {{ type?: string }} node
- * @param {SourceLocation} [loc]
- * @returns {BconfError}
+ * @typedef {string | number | boolean | null | FloatValue | ArrayValue | BlockValue} Value
  */
-export function unsupportedNode(node, loc) {
-    return new BconfError(
-        "eval.invalid-node",
-        { detail: `unsupported type ${quoteLiteral(node.type)}` },
-        { loc },
+
+export class FloatValue {
+    /** @type {number} */ value;
+
+    /** @param {number} value */
+    constructor(value) {
+        this.value = value;
+    }
+}
+
+export class ArrayValue {
+    /** @type {Value[]} */ items;
+    /** @type {boolean} */ frozen = false;
+
+    /** @param {Value[]} [items] */
+    constructor(items = []) {
+        this.items = items;
+    }
+}
+
+export class BlockValue {
+    /** @type {Map<string, Value>} */ entries;
+    /** @type {Map<string, Value> | null} */ variables;
+    /** @type {boolean} */ frozen = false;
+
+    /**
+     * @param {Map<string, Value>} [entries]
+     * @param {Map<string, Value> | null} [variables]
+     */
+    constructor(entries = new Map(), variables = null) {
+        this.entries = entries;
+        this.variables = variables;
+    }
+}
+
+/**
+ * Returns a version of a value that never changes, so it can be shared instead of copied. `own`
+ * makes the copy if something writes to it. Copied values don't keep variables, so a container is
+ * only frozen in place if nothing in it has variables. Everything in a frozen container is frozen.
+ *
+ * @template {Value} T
+ * @param {T} value
+ * @returns {T}
+ */
+export function freeze(value) {
+    if (value instanceof ArrayValue) {
+        if (value.frozen) {
+            return value;
+        }
+
+        let items = value.items;
+
+        for (let index = 0; index < items.length; index += 1) {
+            const item = /** @type {Value} */ (items[index]);
+            const immutable = freeze(item);
+            if (immutable !== item) {
+                if (items === value.items) {
+                    items = items.slice();
+                }
+                items[index] = immutable;
+            }
+        }
+
+        if (items === value.items) {
+            value.frozen = true;
+            return value;
+        }
+
+        return /** @type {T} */ (markFrozen(new ArrayValue(items)));
+    }
+
+    if (value instanceof BlockValue) {
+        if (value.frozen) {
+            return value;
+        }
+
+        let entries = value.entries;
+
+        for (const [name, entry] of entries) {
+            const immutable = freeze(entry);
+            if (immutable !== entry) {
+                if (entries === value.entries) {
+                    entries = new Map(entries);
+                }
+                entries.set(name, immutable);
+            }
+        }
+
+        if (entries === value.entries && value.variables === null) {
+            value.frozen = true;
+            return value;
+        }
+
+        return /** @type {T} */ (
+            markFrozen(new BlockValue(entries === value.entries ? new Map(entries) : entries))
+        );
+    }
+
+    return value;
+}
+
+/**
+ * Returns a container that can be written to: the value itself unless it is frozen.
+ *
+ * @template {ArrayValue | BlockValue} T
+ * @param {T} container
+ * @returns {T}
+ */
+export function own(container) {
+    if (!container.frozen) {
+        return container;
+    }
+
+    return /** @type {T} */ (
+        container instanceof ArrayValue
+            ? new ArrayValue(container.items.slice())
+            : new BlockValue(new Map(container.entries))
     );
 }
 
 /**
- * Converts an evaluated node to the plain JavaScript value it represents.
+ * @template {ArrayValue | BlockValue} T
+ * @param {T} container
+ * @returns {T}
+ */
+function markFrozen(container) {
+    container.frozen = true;
+    return container;
+}
+
+/**
+ * Converts a value to the plain JavaScript value it represents.
  *
- * @param {EvaluatedValue} value
+ * @param {Value} value
  * @returns {ResolvedValue}
  */
-export function toResolvedValue(value) {
-    switch (value.type) {
-        case "string":
-            return stringValue(value);
-        case "int":
-        case "float":
-            return value.value;
-        case "boolean":
-            return value.value;
-        case "null":
-            return null;
-        case "array":
-            return /** @type {EvaluatedValue[]} */ (value.values).map(toResolvedValue);
-        case "block": {
-            /** @type {Record<string, ResolvedValue>} */
-            const result = {};
+export function toPlain(value) {
+    if (value instanceof FloatValue) {
+        return value.value;
+    }
 
-            for (const statement of value.body) {
-                if (statement.type !== "keyValue") {
-                    continue;
-                }
+    if (value instanceof ArrayValue) {
+        return value.items.map(toPlain);
+    }
 
-                const segment = statement.path.segments[0];
-                if (segment === undefined || segment.type === "indexKey") {
-                    continue;
-                }
+    if (value instanceof BlockValue) {
+        /** @type {Record<string, ResolvedValue>} */
+        const result = {};
 
-                const name = keyComponentName(segment);
-                const resolved = toResolvedValue(/** @type {EvaluatedValue} */ (statement.value));
+        for (const [name, entry] of value.entries) {
+            const plain = toPlain(entry);
 
-                if (name === "__proto__") {
-                    // Assigning it would set the prototype instead of adding a key.
-                    Object.defineProperty(result, name, {
-                        value: resolved,
-                        configurable: true,
-                        enumerable: true,
-                        writable: true,
-                    });
-                    continue;
-                }
-
-                result[name] = resolved;
+            if (name === "__proto__") {
+                // Assigning it would set the prototype instead of adding a key.
+                Object.defineProperty(result, name, {
+                    value: plain,
+                    configurable: true,
+                    enumerable: true,
+                    writable: true,
+                });
+                continue;
             }
 
-            return result;
+            result[name] = plain;
         }
-        default:
-            throw unsupportedNode(value);
+
+        return result;
     }
+
+    return value;
 }
 
 /**
- * @typedef {object} ConversionOptions
- * @property {LineIndex} lines Source the offsets refer to.
- * @property {"modifier" | "directive"} kind Kind of function that produced the value.
- * @property {string} name Name used in the error message.
- * @property {(block: BlockLiteralNode) => void} [onBlock] Called for every block node created, so
- *   the evaluator can mark it as already evaluated.
- */
-
-/**
- * Converts a plain JavaScript value to an evaluated node that starts at `start`. The inverse of
- * `toResolvedValue`.
+ * Converts a plain JavaScript value to a value, rejecting what does not round-trip.
  *
- * @param {ResolvedValue} value
- * @param {number} start
- * @param {ConversionOptions} options
- * @returns {EvaluatedValue}
+ * @param {unknown} value
+ * @param {(actual: string) => BconfError} invalid Builds the error for a rejected value
+ * @returns {Value}
  */
-export function toEvaluatedValue(value, start, options) {
-    return convert(value, start, "", new Set(), options);
+export function fromPlain(value, invalid) {
+    return convert(value, "", new Set(), invalid);
 }
 
 /**
- * @param {ResolvedValue} value
- * @param {number} start
+ * @param {unknown} value
  * @param {string} path Key path of `value`, used in error messages
  * @param {Set<object>} stack Objects on the current path, for cycle detection
- * @param {ConversionOptions} options
- * @returns {EvaluatedValue}
+ * @param {(actual: string) => BconfError} invalid
+ * @returns {Value}
  */
-function convert(value, start, path, stack, options) {
+function convert(value, path, stack, invalid) {
     if (value === null) {
-        return createNullLiteralNode(start);
+        return null;
     }
 
-    if (typeof value === "string") {
-        return createStringLiteralNode([createTextChunk(value, start)], false, start);
-    }
-
-    if (typeof value === "boolean") {
-        return createBooleanLiteralNode(value, start);
+    if (typeof value === "string" || typeof value === "boolean") {
+        return value;
     }
 
     if (typeof value === "number") {
         if (!Number.isFinite(value)) {
-            throw invalidResult(options, describeAt(String(value), path), start);
+            throw invalid(describeAt(String(value), path));
         }
 
-        return Number.isSafeInteger(value) && !Object.is(value, -0)
-            ? createIntLiteralNode(value, start)
-            : createFloatLiteralNode(value, start);
+        return Number.isSafeInteger(value) && !Object.is(value, -0) ? value : new FloatValue(value);
     }
 
     if (Array.isArray(value)) {
-        enter(value, path, stack, options, start);
+        enter(value, path, stack, invalid);
         // Unlike `map`, `Array.from` visits holes, which are rejected like any other `undefined`.
-        const values = Array.from(value, (item, index) =>
-            convert(item, start, `${path}[${index}]`, stack, options),
+        const items = Array.from(value, (item, index) =>
+            convert(item, `${path}[${index}]`, stack, invalid),
         );
         stack.delete(value);
-        return createArrayLiteralNode(values, start);
+        return new ArrayValue(items);
     }
 
     if (typeof value === "object") {
         const prototype = /** @type {unknown} */ (Object.getPrototypeOf(value));
         if (prototype !== Object.prototype && prototype !== null) {
-            throw invalidResult(options, describeAt(describeObject(value), path), start);
+            throw invalid(describeAt(describeObject(value), path));
         }
 
-        enter(value, path, stack, options, start);
-        const block = createBlockLiteralNode([], start);
-        options.onBlock?.(block);
+        enter(value, path, stack, invalid);
+        /** @type {Map<string, Value>} */
+        const entries = new Map();
 
-        const entries = Object.entries(/** @type {Record<string, ResolvedValue>} */ (value));
-
-        for (const [key, item] of entries) {
+        for (const [key, item] of Object.entries(/** @type {Record<string, unknown>} */ (value))) {
             if (key.length === 0) {
-                throw invalidResult(options, describeAt("an empty key", path), start);
+                throw invalid(describeAt("an empty key", path));
             }
 
-            const keyNode = createIdentifierNode(key, start);
-            block.body.push(
-                createKeyValueNode(
-                    createKeyPathNode([keyNode], start),
-                    "=",
-                    convert(item, start, path === "" ? key : `${path}.${key}`, stack, options),
-                    start,
-                ),
-            );
+            entries.set(key, convert(item, path === "" ? key : `${path}.${key}`, stack, invalid));
         }
 
         stack.delete(value);
-        return block;
+        return new BlockValue(entries);
     }
 
-    throw invalidResult(options, describeAt(describeRaw(value), path), start);
+    throw invalid(describeAt(describeRaw(value), path));
 }
 
 /**
  * @param {object} value
  * @param {string} path
  * @param {Set<object>} stack
- * @param {ConversionOptions} options
- * @param {number} start
+ * @param {(actual: string) => BconfError} invalid
  * @returns {void}
  */
-function enter(value, path, stack, options, start) {
+function enter(value, path, stack, invalid) {
     if (stack.has(value)) {
-        throw invalidResult(options, describeAt("a circular reference", path), start);
+        throw invalid(describeAt("a circular reference", path));
     }
 
     stack.add(value);
@@ -255,20 +329,133 @@ function describeAt(description, path) {
 }
 
 /**
- * @param {ConversionOptions} options
- * @param {string} actual
+ * Converts a value to an AST literal node. Every node starts at `start`, since evaluated values
+ * carry no positions.
+ *
+ * @param {Value} value
  * @param {number} start
- * @returns {BconfError}
+ * @returns {EvaluatedValue}
  */
-function invalidResult(options, actual, start) {
-    return new BconfError(
-        "eval.invalid-result",
-        {
-            kind: options.kind,
-            name: options.name,
-            expected: "a plain value",
-            actual,
-        },
-        { loc: options.lines.locationAt(start) },
-    );
+export function toNode(value, start) {
+    if (value instanceof FloatValue) {
+        return createFloatLiteralNode(value.value, start);
+    }
+
+    if (value instanceof ArrayValue) {
+        return createArrayLiteralNode(
+            value.items.map((item) => toNode(item, start)),
+            start,
+        );
+    }
+
+    if (value instanceof BlockValue) {
+        /** @type {BlockLiteralNode["body"]} */
+        const body = [];
+
+        for (const [name, entry] of value.entries) {
+            body.push(
+                createKeyValueNode(
+                    createKeyPathNode([createIdentifierNode(name, start)], start),
+                    "=",
+                    toNode(entry, start),
+                    start,
+                ),
+            );
+        }
+
+        return createBlockLiteralNode(body, start);
+    }
+
+    if (typeof value === "string") {
+        return createStringLiteralNode([createTextChunk(value, start)], false, start);
+    }
+
+    if (typeof value === "boolean") {
+        return createBooleanLiteralNode(value, start);
+    }
+
+    if (typeof value === "number") {
+        return createIntLiteralNode(value, start);
+    }
+
+    return createNullLiteralNode(start);
+}
+
+/**
+ * The text of a primitive value when it is embedded in a string, or `undefined` when the value is
+ * not a primitive.
+ *
+ * @param {Value} value
+ * @returns {string | undefined}
+ */
+export function primitiveToString(value) {
+    if (typeof value === "string") {
+        return value;
+    }
+
+    if (typeof value === "boolean") {
+        return value ? "true" : "false";
+    }
+
+    if (value === null) {
+        return "null";
+    }
+
+    if (typeof value === "number") {
+        // `String` switches to exponent form at 1e21.
+        return Math.abs(value) >= 1e21 ? BigInt(value).toString() : String(value);
+    }
+
+    if (value instanceof FloatValue) {
+        if (Object.is(value.value, -0)) {
+            return "-0.0";
+        }
+
+        const text = String(value.value);
+        if (text.includes(".") || /[eE]/.test(text)) {
+            return text;
+        }
+
+        return `${text}.0`;
+    }
+
+    return undefined;
+}
+
+/**
+ * Describes a value for an error message, with the same wording as plain AST nodes.
+ *
+ * @param {Value} value
+ * @returns {string}
+ */
+export function describeValue(value) {
+    if (value === null) {
+        return "null";
+    }
+
+    if (typeof value === "string") {
+        return "a string";
+    }
+
+    if (typeof value === "boolean") {
+        return `boolean (${String(value)})`;
+    }
+
+    if (typeof value === "number") {
+        return `int (${String(value)})`;
+    }
+
+    if (value instanceof FloatValue) {
+        return `float (${String(value.value)})`;
+    }
+
+    if (value instanceof ArrayValue) {
+        return "an array";
+    }
+
+    if (value instanceof BlockValue) {
+        return "a block";
+    }
+
+    return `a value of type ${quoteLiteral(typeof value)}`;
 }

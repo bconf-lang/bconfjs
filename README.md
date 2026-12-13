@@ -114,8 +114,8 @@ Contexts have these members:
   `fail(message, opts?)`, `lookup(path)`. `loc` is computed only when it is read. `fail` throws a
   `BconfError` with code `"eval.custom"`. `lookup` reads a key path from the document root and
   returns a plain value, or `undefined` when the key does not exist.
-- Modifiers: `args`, the evaluated argument nodes. Use it when a modifier needs the int/float
-  distinction or argument locations.
+- Modifiers: `args`, the arguments as AST nodes that start at the call. Use it when a modifier needs
+  the int/float distinction. The nodes are only built when it is read.
 - Directives: `evaluate(node)` returns the evaluated node, `resolve(node)` returns the plain value,
   and `toNode(value)` converts a plain value to a node that starts at the call's location.
 

@@ -1,15 +1,14 @@
 /* oxlint-disable no-await-in-loop -- evaluation is intentionally sequential to preserve document order */
 /**
  * @import {
- *   ArrayLiteralNode,
  *   AssignmentOperator,
  *   BlockLiteralNode,
  *   DirectiveNode,
  *   DocumentNode,
  *   Expression,
+ *   IdentifierNode,
+ *   IndexKeyComponent,
  *   KeyComponent,
- *   KeyPathNode,
- *   KeyValueNode,
  *   ModifierNode,
  *   ResolverNode,
  *   SpreadNode,
@@ -18,101 +17,66 @@
  *   VariableKeyComponent,
  *   VariablePathNode
  * } from "../ast/index.d.ts"
- * @import {
- *   RelatedInformation,
- *   SourceLocation
- * } from "../diagnostics/index.d.ts"
+ * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {
  *   BuiltinContext,
  *   BuiltinDirectiveFn,
- *   BuiltinModifierFn
+ *   BuiltinModifierFn,
+ *   ImportedFile
  * } from "./internal.d.ts"
  * @import {
+ *   DirectiveContext,
  *   DirectiveFn,
  *   EvaluatedValue,
  *   EvaluatorOpts,
- *   ExportedVariable,
  *   FileEvaluation,
  *   FileLoader,
  *   FunctionContext,
- *   LoadedFile,
+ *   MaybePromise,
+ *   ModifierContext,
  *   ModifierFn,
  *   ResolvedObject,
  *   ResolvedValue
  * } from "./types.d.ts"
+ * @import {Value} from "./values.js"
  */
 
 import { Parser, parseKeyPath } from "../parser/parser.js";
 import {
-    createArrayLiteralNode,
     createBlockLiteralNode,
-    createBooleanLiteralNode,
     createIdentifierNode,
-    createKeyPathNode,
-    createKeyValueNode,
-    createNullLiteralNode,
-    createStringLiteralNode,
-    createTextChunk,
+    createVariableKeyComponent,
 } from "../ast/builders.js";
 import { builtinDirectives, builtinModifiers, isBuiltin } from "./builtins.js";
 import { defaultFileLoader } from "#default-loader";
 import { BconfError, attachFilename } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
-import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
-import { isResolvedString, keyComponentName, primitiveToString, stringValue } from "./utils.js";
-import { toEvaluatedValue, toResolvedValue, unsupportedNode } from "./values.js";
-
-/**
- * @typedef {object} Assignment
- * @property {KeyComponent[]} segments Path being assigned
- * @property {number} segmentIndex Index of the current path segment
- * @property {AssignmentOperator} op Assignment operator
- * @property {EvaluatedValue} value Evaluated assignment value
- * @property {Scope} scope Scope used for key name evaluation
- * @property {number} start Statement start offset
- */
+import { describeValue as describeNode, quoteLiteral } from "../diagnostics/utils.js";
+import {
+    ArrayValue,
+    BlockValue,
+    FloatValue,
+    describeValue,
+    freeze,
+    fromPlain,
+    own,
+    primitiveToString,
+    toNode,
+    toPlain,
+} from "./values.js";
 
 // `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-class Scope {
-    /** @type {Scope | null} */ parent;
-    /** @type {Map<string, ExportedVariable>} */ variables = new Map();
-
-    /** @param {Scope | null} [parent] */
-    constructor(parent = null) {
-        this.parent = parent;
-    }
-
-    /**
-     * @param {string} name
-     * @returns {ExportedVariable | undefined}
-     */
-    get(name) {
-        const own = this.variables.get(name);
-        if (own !== undefined) {
-            return own;
-        }
-
-        return this.parent?.get(name);
-    }
-
-    /**
-     * @param {string} name
-     * @param {EvaluatedValue} value
-     * @param {boolean} isConstant
-     */
-    set(name, value, isConstant) {
-        this.variables.set(name, { value, isConstant });
-    }
-}
-
-/** @returns {BlockLiteralNode} */
-function createRootBlock() {
-    return createBlockLiteralNode([], 0);
-}
+/**
+ * A key path segment whose name is known. Quoted keys are evaluated to an identifier.
+ *
+ * @typedef {IdentifierNode | VariableKeyComponent | IndexKeyComponent} PathSegment
+ */
 
 /**
+ * `instanceof` alone narrows to `BconfError<any>`.
+ *
  * @param {unknown} error
  * @returns {error is BconfError}
  */
@@ -135,161 +99,90 @@ function isStackOverflow(error) {
     );
 }
 
-class EvaluationRuntime {
-    /** @type {Record<string, ModifierFn | BuiltinModifierFn>} */ #modifiers;
-    /** @type {Record<string, DirectiveFn | BuiltinDirectiveFn>} */ #directives;
-    /** @type {FileLoader | null} */ #loadFile;
-    /** @type {Record<string, string | undefined>} */ #env;
-    /** @type {Record<string, unknown>} */ #state;
-    /** @type {WeakMap<BlockLiteralNode, Scope>} */ #blockScopes = new WeakMap();
-    /** @type {Map<string, DocumentNode>} */ #documentCache = new Map();
+class Scope {
+    /** @type {BlockValue} */ block;
+    /** @type {Scope | null} */ parent;
 
-    /** @param {EvaluatorOpts} [opts] */
-    constructor(opts = {}) {
-        this.#modifiers = {
-            ...builtinModifiers,
-            .../** @type {Record<string, ModifierFn>} */ (opts.modifiers),
-        };
-        this.#directives = {
-            ...builtinDirectives,
-            .../** @type {Record<string, DirectiveFn>} */ (opts.directives),
-        };
-        this.#loadFile = opts.loadFile === undefined ? defaultFileLoader : opts.loadFile;
-        this.#env = opts.env ?? {};
-        this.#state = opts.state ?? {};
-    }
-
-    /** @returns {Record<string, string | undefined>} */
-    get env() {
-        return this.#env;
-    }
-
-    /** @returns {Record<string, unknown>} */
-    get state() {
-        return this.#state;
+    /**
+     * @param {BlockValue} block
+     * @param {Scope | null} parent
+     */
+    constructor(block, parent) {
+        this.block = block;
+        this.parent = parent;
     }
 
     /**
      * @param {string} name
-     * @returns {ModifierFn | BuiltinModifierFn | undefined}
+     * @returns {Value | undefined}
      */
-    getModifier(name) {
-        // Inherited names such as `toString` are not modifiers.
-        return Object.hasOwn(this.#modifiers, name) ? this.#modifiers[name] : undefined;
-    }
+    get(name) {
+        /** @type {Scope | null} */
+        let scope = this;
 
-    /**
-     * @param {string} name
-     * @returns {DirectiveFn | BuiltinDirectiveFn | undefined}
-     */
-    getDirective(name) {
-        return Object.hasOwn(this.#directives, name) ? this.#directives[name] : undefined;
-    }
-
-    /**
-     * @param {BlockLiteralNode} block
-     * @param {Scope} scope
-     */
-    setBlockScope(block, scope) {
-        this.#blockScopes.set(block, scope);
-    }
-
-    /**
-     * @param {BlockLiteralNode} block
-     * @returns {Scope | undefined}
-     */
-    getBlockScope(block) {
-        return this.#blockScopes.get(block);
-    }
-
-    /**
-     * @param {string} specifier
-     * @param {string | undefined} from
-     * @param {() => SourceLocation} [locate]
-     * @returns {Promise<{ file: LoadedFile; document: DocumentNode }>}
-     */
-    async loadAndParse(specifier, from, locate) {
-        if (this.#loadFile === null) {
-            throw new BconfError(
-                "eval.no-file-loader",
-                { specifier },
-                { loc: locate?.(), filename: from },
-            );
+        while (scope !== null) {
+            const value = scope.block.variables?.get(name);
+            if (value !== undefined) {
+                return value;
+            }
+            scope = scope.parent;
         }
 
-        let file;
-        let source;
-        try {
-            file = await this.#loadFile(specifier, from);
-            source = typeof file.source === "string" ? file.source : decoder.decode(file.source);
-        } catch (error) {
-            throw new BconfError(
-                "eval.file-load-failed",
-                {
-                    specifier,
-                    from,
-                    message: error instanceof Error ? error.message : String(error),
-                },
-                { loc: locate?.(), filename: from, cause: error },
-            );
-        }
-
-        const cached = this.#documentCache.get(file.id);
-
-        if (cached !== undefined && cached.source === source) {
-            return { file, document: cached };
-        }
-
-        const document = new Parser(source, { filename: file.id }).parseDocument();
-        this.#documentCache.set(file.id, document);
-        return { file, document };
+        return undefined;
     }
 }
 
 export class Evaluator {
-    /** @type {EvaluationRuntime} */ #runtime;
+    /** @type {Map<string, ModifierFn | BuiltinModifierFn>} */ #modifiers;
+    /** @type {Map<string, DirectiveFn | BuiltinDirectiveFn>} */ #directives;
+    /** @type {FileLoader | null} */ #loadFile;
+    /** @type {Record<string, string | undefined>} */ #env;
+    /** @type {Record<string, unknown>} */ #state;
+    /** @type {Map<string, DocumentNode>} */ #documents;
     /** @type {string | undefined} */ #filename;
-    /** @type {string | undefined} */ #optionFilename;
-    /** @type {readonly string[]} */ #chain;
-    /** @type {BlockLiteralNode} */ #root = createRootBlock();
-    /** @type {Scope} */ #scope = new Scope();
-    /** @type {Map<string, ExportedVariable>} */ #exports = new Map();
+
+    // Each document is evaluated by its own child evaluator, so one evaluator can run several at
+    // once. The fields below belong to the document.
+    /** @type {readonly string[]} */ #chain = [];
     /** @type {LineIndex} */ #lines = new LineIndex("");
+    /** @type {BlockValue} */ #root = new BlockValue();
+    /** @type {Map<string, Value>} */ #exports = new Map();
+
+    /** @type {ReadonlyMap<string, ResolvedValue>} */ exports = new Map();
 
     /**
      * @param {EvaluatorOpts} [opts]
-     * @param {EvaluationRuntime} [runtime] Runtime shared with the importing evaluator
-     * @param {readonly string[]} [chain] File ids being evaluated above this evaluator
+     * @param {Evaluator} [parent] Evaluator to share everything but the filename with
      */
-    constructor(opts = {}, runtime = new EvaluationRuntime(opts), chain = []) {
-        this.#runtime = runtime;
+    constructor(opts = {}, parent) {
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
-        this.#optionFilename = this.#filename;
-        this.#chain = chain;
-        this.#runtime.setBlockScope(this.#root, this.#scope);
-    }
 
-    /** @returns {ReadonlyMap<string, ExportedVariable>} */
-    get exports() {
-        return this.#exports;
-    }
+        if (parent !== undefined) {
+            this.#modifiers = parent.#modifiers;
+            this.#directives = parent.#directives;
+            this.#loadFile = parent.#loadFile;
+            this.#env = parent.#env;
+            this.#state = parent.#state;
+            this.#documents = parent.#documents;
+            return;
+        }
 
-    /**
-     * Location of a node, built only when an error needs it.
-     *
-     * @param {{ start: number }} node
-     * @returns {SourceLocation}
-     */
-    #at(node) {
-        return this.#lines.locationAt(node.start);
-    }
-
-    /** Discards the root block, scope and exports so the next evaluation starts clean. */
-    #reset() {
-        this.#root = createRootBlock();
-        this.#scope = new Scope();
-        this.#exports = new Map();
-        this.#runtime.setBlockScope(this.#root, this.#scope);
+        this.#modifiers = new Map(
+            Object.entries({
+                ...builtinModifiers,
+                .../** @type {Record<string, ModifierFn>} */ (opts.modifiers),
+            }),
+        );
+        this.#directives = new Map(
+            Object.entries({
+                ...builtinDirectives,
+                .../** @type {Record<string, DirectiveFn>} */ (opts.directives),
+            }),
+        );
+        this.#loadFile = opts.loadFile === undefined ? defaultFileLoader : opts.loadFile;
+        this.#env = opts.env ?? {};
+        this.#state = opts.state ?? {};
+        this.#documents = new Map();
     }
 
     /**
@@ -300,15 +193,12 @@ export class Evaluator {
      * @returns {Promise<T>}
      */
     async evaluate(document) {
-        this.#reset();
-        this.#filename = this.#optionFilename ?? document.filename;
-
-        try {
-            const root = await this.#evaluateDocument(document);
-            return /** @type {T} */ (/** @type {unknown} */ (toResolvedValue(root)));
-        } catch (error) {
-            throw this.#attributeError(error);
-        }
+        const evaluator = new Evaluator({}, this);
+        evaluator.#filename = this.#filename ?? document.filename;
+        /** @type {T} */
+        const result = evaluator.#finish(await evaluator.#evaluateDocument(document));
+        this.exports = evaluator.exports;
+        return result;
     }
 
     /**
@@ -319,12 +209,31 @@ export class Evaluator {
      * @returns {Promise<T>}
      */
     async load(specifier) {
-        this.#filename = this.#optionFilename;
-        const { root, exports } = await this.evaluateFile(String(specifier));
-        this.#exports = new Map(exports);
+        return this.#finish(await this.#evaluateFile(String(specifier), []));
+    }
 
+    /**
+     * Loads and parses a bconf file, then returns its evaluated root and exports.
+     *
+     * @param {string} specifier
+     * @returns {Promise<FileEvaluation>}
+     */
+    async evaluateFile(specifier) {
+        const { block, exports } = await this.#evaluateFile(specifier, []);
+        // A block value always becomes a block node.
+        const root = /** @type {BlockLiteralNode} */ (toNode(block, 0));
+        return { root, exports: plainExports(exports) };
+    }
+
+    /**
+     * @template {object} T
+     * @param {ImportedFile} file
+     * @returns {T}
+     */
+    #finish({ block, exports }) {
         try {
-            return /** @type {T} */ (/** @type {unknown} */ (toResolvedValue(root)));
+            this.exports = plainExports(exports);
+            return /** @type {T} */ (/** @type {unknown} */ (toPlain(block)));
         } catch (error) {
             throw this.#attributeError(error);
         }
@@ -332,16 +241,77 @@ export class Evaluator {
 
     /**
      * @param {DocumentNode} document
-     * @returns {Promise<BlockLiteralNode>}
+     * @returns {Promise<ImportedFile>}
      */
     async #evaluateDocument(document) {
         try {
             this.#lines = new LineIndex(document.source);
-            await this.#evaluateStatements(document.body, this.#root, this.#scope);
-            return this.#root;
+            await this.#evaluateStatements(document.body, new Scope(this.#root, null));
+            return { block: this.#root, exports: this.#exports };
         } catch (error) {
             throw this.#attributeError(error);
         }
+    }
+
+    /**
+     * @param {string} specifier
+     * @param {readonly string[]} chain File ids being evaluated above the loaded file
+     * @param {{ start: number }} [node] Node that loads the file, to locate errors
+     * @returns {Promise<ImportedFile>}
+     */
+    async #evaluateFile(specifier, chain, node) {
+        const from = this.#filename;
+        const loc = () => node && this.#at(node);
+
+        if (this.#loadFile === null) {
+            throw new BconfError(
+                "eval.no-file-loader",
+                { specifier },
+                { loc: loc(), filename: from },
+            );
+        }
+
+        let file;
+        let source;
+        try {
+            file = await this.#loadFile(specifier, from);
+            source = typeof file.source === "string" ? file.source : decoder.decode(file.source);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            throw new BconfError(
+                "eval.file-load-failed",
+                { specifier, from, message },
+                { loc: loc(), filename: from, cause: error },
+            );
+        }
+
+        if (chain.includes(file.id)) {
+            throw new BconfError(
+                "eval.circular-file",
+                { chain: [...chain, file.id] },
+                { filename: file.id },
+            );
+        }
+
+        let document = this.#documents.get(file.id);
+        if (document?.source !== source) {
+            document = new Parser(source, { filename: file.id }).parseDocument();
+            this.#documents.set(file.id, document);
+        }
+
+        const evaluator = new Evaluator({ filename: file.id }, this);
+        evaluator.#chain = chain;
+        return evaluator.#evaluateDocument(document);
+    }
+
+    /**
+     * Location of a node, built only when an error needs it.
+     *
+     * @param {{ start: number }} node
+     * @returns {SourceLocation}
+     */
+    #at(node) {
+        return this.#lines.locationAt(node.start);
     }
 
     /**
@@ -368,78 +338,52 @@ export class Evaluator {
     }
 
     /**
-     * Wraps unexpected throws from user-provided modifiers/directives. Errors that are already
-     * bconf errors (for example `ctx.fail`) pass through.
-     *
-     * @param {"modifier" | "directive"} kind
-     * @param {string} name
-     * @param {number} start
-     * @param {unknown} error
-     * @returns {BconfError}
-     */
-    #wrapThrown(kind, name, start, error) {
-        if (isBconfError(error)) {
-            return error;
-        }
-
-        return new BconfError(
-            "eval.function-threw",
-            { kind, name, message: error instanceof Error ? error.message : String(error) },
-            { loc: this.#lines.locationAt(start), cause: error },
-        );
-    }
-
-    /**
-     * @param {string} specifier
-     * @returns {Promise<FileEvaluation>}
-     */
-    async evaluateFile(specifier) {
-        return this.#evaluateFileIn(this.#chain, specifier);
-    }
-
-    /**
-     * @param {readonly string[]} chain File ids being evaluated above the loaded file
-     * @param {string} specifier
-     * @param {() => SourceLocation} [locate]
-     * @returns {Promise<FileEvaluation>}
-     */
-    async #evaluateFileIn(chain, specifier, locate) {
-        const { file, document } = await this.#runtime.loadAndParse(
-            specifier,
-            this.#filename,
-            locate,
-        );
-
-        if (chain.includes(file.id)) {
-            throw new BconfError(
-                "eval.circular-file",
-                { chain: [...chain, file.id] },
-                { filename: file.id },
-            );
-        }
-
-        const evaluator = new Evaluator({ filename: file.id }, this.#runtime, chain);
-        const root = await evaluator.#evaluateDocument(document);
-        return { root, exports: evaluator.exports };
-    }
-
-    /**
      * @param {Statement[]} statements
-     * @param {BlockLiteralNode} output
      * @param {Scope} scope
      * @returns {Promise<void>}
      */
-    async #evaluateStatements(statements, output, scope) {
+    async #evaluateStatements(statements, scope) {
+        const { block } = scope;
+
         for (const statement of statements) {
             switch (statement.type) {
-                case "keyValue":
-                    await this.#evaluateKeyValue(statement, output, scope);
+                case "keyValue": {
+                    let path = this.#resolvePath(statement.path.segments, scope);
+                    if (path instanceof Promise) {
+                        path = await path;
+                    }
+
+                    if (statement.op === "?=" && findValue(block, path) !== undefined) {
+                        break;
+                    }
+
+                    let value =
+                        statement.value === null ? true : this.#evaluate(statement.value, scope);
+                    if (value instanceof Promise) {
+                        value = await value;
+                    }
+
+                    this.#assign(block, path, statement.op, value);
                     break;
+                }
+                case "spread": {
+                    const value = await this.#evaluate(statement.source, scope);
+                    if (!(value instanceof BlockValue)) {
+                        throw this.#typeMismatch(
+                            statement.source,
+                            "Spread source",
+                            "a block",
+                            value,
+                        );
+                    }
+
+                    for (const [name, entry] of freeze(value).entries) {
+                        block.entries.set(name, entry);
+                    }
+                    break;
+                }
                 case "directive":
-                    await this.#evaluateDirectiveStatement(statement, output, scope);
-                    break;
-                case "spread":
-                    await this.#evaluateSpreadStatement(statement, output, scope);
+                    await this.#evaluateDirectiveStatement(statement, scope);
                     break;
                 case "badStatement":
                     throw new BconfError("eval.invalid-syntax", {}, { loc: this.#at(statement) });
@@ -448,180 +392,102 @@ export class Evaluator {
     }
 
     /**
-     * @param {KeyValueNode} statement
-     * @param {BlockLiteralNode} output
-     * @param {Scope} scope
-     * @returns {Promise<void>}
-     */
-    async #evaluateKeyValue(statement, output, scope) {
-        const segments = statement.path.segments;
-        const first = segments[0];
-        if (first === undefined) {
-            throw new BconfError(
-                "eval.invalid-node",
-                { detail: "empty key path" },
-                {
-                    loc: this.#at(statement),
-                },
-            );
-        }
-
-        if (await this.#shouldSkipAssignment(statement, output, scope)) {
-            return;
-        }
-
-        const value =
-            statement.value === null
-                ? createBooleanLiteralNode(true, statement.start)
-                : await this.#evaluateExpression(statement.value, scope);
-        /** @type {Assignment} */
-        const assignment = {
-            segments,
-            segmentIndex: 0,
-            op: statement.op ?? "=",
-            value,
-            scope,
-            start: statement.start,
-        };
-
-        if (first.type === "variableKey") {
-            await this.#assignVariable(assignment);
-            return;
-        }
-
-        await this.#assignInBlock(output, assignment);
-    }
-
-    /**
-     * Checks whether a `?=` assignment target already exists without evaluating the assigned value.
-     * This makes fallback expressions lazy for every path shape.
+     * Writes a value through a key path. Missing containers are created on the way, and frozen ones
+     * are replaced by a copy.
      *
-     * @param {KeyValueNode} statement
-     * @param {BlockLiteralNode} output
-     * @param {Scope} scope
-     * @returns {Promise<boolean>}
+     * @param {BlockValue} block Block the statement is in
+     * @param {PathSegment[]} path
+     * @param {AssignmentOperator | null} op
+     * @param {Value} value
+     * @returns {void}
      */
-    async #shouldSkipAssignment(statement, output, scope) {
-        if (statement.op !== "?=") {
-            return false;
-        }
+    #assign(block, path, op, value) {
+        /** @type {Value} */
+        let container = block;
 
-        const segments = statement.path.segments;
-        const first = segments[0];
-        if (first === undefined) {
-            return false;
-        }
+        for (const [position, segment] of path.entries()) {
+            const next = path[position + 1];
+            let stored;
 
-        if (first.type === "variableKey") {
-            const entry = scope.variables.get(first.name);
-            if (entry === undefined) {
-                return false;
+            if (segment.type === "indexKey" && container instanceof ArrayValue) {
+                const { items } = container;
+                const index = segment.index < 0 ? items.length + segment.index : segment.index;
+
+                if (index < 0) {
+                    /** @type {Value[]} */
+                    const padding = Array.from({ length: -index }, () => null);
+                    container.items = padding.concat(items);
+                }
+                while (items.length < index) {
+                    items.push(null);
+                }
+
+                const slot = Math.max(index, 0);
+                stored = storedValue(container.items[slot], next, op, value);
+                container.items[slot] = stored;
+            } else if (segment.type === "variableKey" && container instanceof BlockValue) {
+                const { name } = segment;
+                const existing = container.variables?.get(name);
+
+                // Only the block a statement is in declares variables.
+                if (existing === undefined && position > 0) {
+                    throw this.#undefinedVariable(segment);
+                }
+                if (existing !== undefined && name.startsWith("$$")) {
+                    throw new BconfError(
+                        "eval.constant-assignment",
+                        { name },
+                        { loc: this.#at(segment) },
+                    );
+                }
+
+                stored = storedValue(existing, next, op, value);
+                container.variables ??= new Map();
+                container.variables.set(name, stored);
+            } else if (segment.type === "identifier" && container instanceof BlockValue) {
+                stored = storedValue(container.entries.get(segment.name), next, op, value);
+                container.entries.set(segment.name, stored);
+            } else {
+                throw new BconfError(
+                    "eval.invalid-node",
+                    { detail: "a key path cannot start with an index" },
+                    { loc: this.#at(segment) },
+                );
             }
 
-            return (await this.#findPathValue(entry.value, segments.slice(1), scope)) !== undefined;
+            container = stored;
         }
-
-        return (await this.#findPathValue(output, segments, scope)) !== undefined;
     }
 
     /**
-     * @param {SpreadNode} statement
-     * @param {BlockLiteralNode} output
-     * @param {Scope} scope
-     * @returns {Promise<void>}
-     */
-    async #evaluateSpreadStatement(statement, output, scope) {
-        const value = await this.#evaluateExpression(statement.source, scope);
-
-        if (value.type !== "block") {
-            throw new BconfError(
-                "eval.type-mismatch",
-                { subject: "Spread source", expected: "a block", actual: describeValue(value) },
-                { loc: this.#at(statement.source) },
-            );
-        }
-
-        await this.#mergeBlockValue(value, output, scope);
-    }
-
-    /**
-     * Merges an already-evaluated block into another block. Evaluated statements are copied as
-     * final values, so append (`<<`) and conditional (`?=`) assignments are not applied a second
-     * time. Variables are never copied: spreads only contribute key-values.
+     * Evaluates an expression. The result is only a promise if something in it can wait, because a
+     * promise for every value would make evaluation several times slower.
      *
-     * @param {BlockLiteralNode} source
-     * @param {BlockLiteralNode} output
-     * @param {Scope} scope
-     * @returns {Promise<void>}
-     */
-    async #mergeBlockValue(source, output, scope) {
-        for (const statement of source.body) {
-            if (statement.type !== "keyValue") {
-                continue;
-            }
-
-            const first = statement.path.segments[0];
-            if (first === undefined || first.type === "variableKey") {
-                continue;
-            }
-
-            /** @type {Assignment} */
-            const assignment = {
-                segments: cloneKeySegments(statement.path.segments),
-                segmentIndex: 0,
-                op: "=",
-                value: this.#cloneValue(/** @type {EvaluatedValue} */ (statement.value)),
-                scope,
-                start: statement.start,
-            };
-
-            await this.#assignInBlock(output, assignment);
-        }
-    }
-
-    /**
-     * @param {DirectiveNode} statement
-     * @param {BlockLiteralNode} output
-     * @param {Scope} scope
-     * @returns {Promise<void>}
-     */
-    async #evaluateDirectiveStatement(statement, output, scope) {
-        const result = await this.#callDirective(statement, scope);
-
-        if (result === undefined) {
-            return;
-        }
-
-        if (result.type !== "block") {
-            throw this.#invalidDirectiveResult(statement, "a block or nothing", result.type);
-        }
-
-        if (this.#runtime.getBlockScope(result) !== undefined) {
-            await this.#mergeBlockValue(result, output, scope);
-            return;
-        }
-
-        await this.#evaluateStatements(result.body, output, scope);
-    }
-
-    /**
      * @param {Expression} node
      * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue>}
+     * @returns {MaybePromise<Value>}
      */
-    async #evaluateExpression(node, scope) {
+    #evaluate(node, scope) {
         switch (node.type) {
             case "string":
                 return this.#evaluateString(node, scope);
-            case "int":
             case "float":
+                return new FloatValue(node.value);
+            case "int":
             case "boolean":
+                return node.value;
             case "null":
-                return { ...node };
+                return null;
             case "array":
-                return this.#evaluateArray(node, scope);
-            case "block":
-                return this.#evaluateBlockValue(node, scope);
+                return this.#evaluateList(node.values, scope).then(
+                    (items) => new ArrayValue(items),
+                );
+            case "block": {
+                const block = new BlockValue();
+                return this.#evaluateStatements(node.body, new Scope(block, scope)).then(
+                    () => block,
+                );
+            }
             case "variable":
                 return this.#evaluateVariable(node, scope);
             case "modifier":
@@ -633,45 +499,100 @@ export class Evaluator {
             case "badExpression":
                 throw new BconfError("eval.invalid-syntax", {}, { loc: this.#at(node) });
             default:
-                throw unsupportedNode(node, this.#at(node));
+                throw this.#unsupportedType("unsupported type", node);
         }
+    }
+
+    /**
+     * Evaluates the items of an array or the arguments of a modifier.
+     *
+     * @param {(Expression | SpreadNode)[]} nodes
+     * @param {Scope} scope
+     * @returns {Promise<Value[]>}
+     */
+    async #evaluateList(nodes, scope) {
+        /** @type {Value[]} */
+        const values = [];
+
+        for (const node of nodes) {
+            let value = this.#evaluate(node.type === "spread" ? node.source : node, scope);
+            if (value instanceof Promise) {
+                value = await value;
+            }
+
+            if (node.type !== "spread") {
+                values.push(value);
+                continue;
+            }
+
+            if (!(value instanceof ArrayValue)) {
+                throw this.#typeMismatch(node.source, "Spread source", "an array", value);
+            }
+
+            for (const item of freeze(value).items) {
+                values.push(item);
+            }
+        }
+
+        return values;
     }
 
     /**
      * @param {StringLiteralNode} node
      * @param {Scope} scope
-     * @returns {Promise<StringLiteralNode>}
+     * @returns {MaybePromise<string>}
      */
-    async #evaluateString(node, scope) {
-        if (isResolvedString(node)) {
-            return node;
+    #evaluateString(node, scope) {
+        let text = "";
+
+        for (const chunk of node.chunks) {
+            if (chunk.type === "textChunk") {
+                text += chunk.text;
+            } else if (chunk.type === "escapeSequenceChunk") {
+                text += chunk.value;
+            } else {
+                return this.#evaluateTemplate(node, scope);
+            }
         }
 
-        let result = "";
+        return text;
+    }
+
+    /**
+     * Evaluates a string with embedded values.
+     *
+     * @param {StringLiteralNode} node
+     * @param {Scope} scope
+     * @returns {Promise<string>}
+     */
+    async #evaluateTemplate(node, scope) {
+        let text = "";
 
         for (const chunk of node.chunks) {
             switch (chunk.type) {
                 case "textChunk":
-                    result += chunk.text;
+                    text += chunk.text;
                     break;
                 case "escapeSequenceChunk":
-                    result += chunk.value;
+                    text += chunk.value;
                     break;
                 case "embeddedValueChunk": {
-                    const value = await this.#evaluateExpression(chunk.value, scope);
-                    const text = primitiveToString(value);
-                    if (text === undefined) {
-                        throw new BconfError(
-                            "eval.type-mismatch",
-                            {
-                                subject: "Embedded value",
-                                expected: "a primitive value",
-                                actual: describeValue(value),
-                            },
-                            { loc: this.#at(chunk) },
+                    let value = this.#evaluate(chunk.value, scope);
+                    if (value instanceof Promise) {
+                        value = await value;
+                    }
+
+                    const embedded = primitiveToString(value);
+                    if (embedded === undefined) {
+                        throw this.#typeMismatch(
+                            chunk,
+                            "Embedded value",
+                            "a primitive value",
+                            value,
                         );
                     }
-                    result += text;
+
+                    text += embedded;
                     break;
                 }
                 case "badExpression":
@@ -679,79 +600,81 @@ export class Evaluator {
             }
         }
 
-        return createStringLiteralNode(
-            [createTextChunk(result, node.start)],
-            node.isMulti,
-            node.start,
-        );
+        return text;
     }
 
     /**
-     * @param {Expression} source
+     * Evaluates the quoted keys in a path.
+     *
+     * @param {KeyComponent[]} segments
      * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue[]>}
+     * @returns {MaybePromise<PathSegment[]>}
      */
-    async #spreadValues(source, scope) {
-        const value = await this.#evaluateExpression(source, scope);
-        if (value.type !== "array") {
-            throw new BconfError(
-                "eval.type-mismatch",
-                { subject: "Spread source", expected: "an array", actual: describeValue(value) },
-                { loc: this.#at(source) },
-            );
+    #resolvePath(segments, scope) {
+        return segments.length > 0 && segments.every(isPathSegment)
+            ? segments
+            : this.#resolveQuotedKeys(segments, scope);
+    }
+
+    /**
+     * @param {KeyComponent[]} segments
+     * @param {Scope} scope
+     * @returns {Promise<PathSegment[]>}
+     */
+    async #resolveQuotedKeys(segments, scope) {
+        if (segments.length === 0) {
+            throw new BconfError("eval.invalid-node", { detail: "empty key path" });
         }
 
-        return /** @type {EvaluatedValue[]} */ (value.values).map((item) => this.#cloneValue(item));
-    }
+        /** @type {PathSegment[]} */
+        const path = [];
 
-    /**
-     * @param {ArrayLiteralNode} node
-     * @param {Scope} scope
-     * @returns {Promise<ArrayLiteralNode>}
-     */
-    async #evaluateArray(node, scope) {
-        /** @type {EvaluatedValue[]} */
-        const values = [];
-
-        for (const item of node.values) {
-            if (item.type === "spread") {
-                const spread = await this.#spreadValues(item.source, scope);
-                for (const value of spread) {
-                    values.push(value);
-                }
+        for (const segment of segments) {
+            if (isPathSegment(segment)) {
+                path.push(segment);
                 continue;
             }
 
-            values.push(await this.#evaluateExpression(item, scope));
+            if (segment.type === "badExpression") {
+                throw new BconfError("eval.invalid-syntax", {}, { loc: this.#at(segment) });
+            }
+
+            if (segment.type !== "string") {
+                throw this.#unsupportedType("invalid key component of type", segment);
+            }
+
+            const name = await this.#evaluateString(segment, scope);
+            if (name === "") {
+                throw new BconfError("eval.empty-key", {}, { loc: this.#at(segment) });
+            }
+
+            path.push(createIdentifierNode(name, segment.start));
         }
 
-        return createArrayLiteralNode(values, node.start);
-    }
-
-    /**
-     * @param {BlockLiteralNode} node
-     * @param {Scope} parent
-     * @returns {Promise<BlockLiteralNode>}
-     */
-    async #evaluateBlockValue(node, parent) {
-        if (this.#runtime.getBlockScope(node) !== undefined) {
-            return /** @type {BlockLiteralNode} */ (this.#cloneValue(node));
-        }
-
-        const scope = new Scope(parent);
-        const block = createBlockLiteralNode([], node.start);
-        await this.#evaluateStatements(node.body, block, scope);
-        this.#runtime.setBlockScope(block, scope);
-        return block;
+        return path;
     }
 
     /**
      * @param {VariablePathNode} node
      * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue>}
+     * @returns {MaybePromise<Value>}
      */
-    async #evaluateVariable(node, scope) {
-        const first = node.segments[0];
+    #evaluateVariable(node, scope) {
+        const path = this.#resolvePath(node.segments, scope);
+
+        return path instanceof Promise
+            ? path.then((resolved) => this.#readVariable(node, resolved, scope))
+            : this.#readVariable(node, path, scope);
+    }
+
+    /**
+     * @param {VariablePathNode} node
+     * @param {PathSegment[]} path
+     * @param {Scope} scope
+     * @returns {Value}
+     */
+    #readVariable(node, path, scope) {
+        const first = path[0];
         if (first?.type !== "variableKey") {
             throw new BconfError(
                 "eval.invalid-node",
@@ -760,100 +683,58 @@ export class Evaluator {
             );
         }
 
-        const current = scope.get(first.name);
-        if (current === undefined) {
-            throw new BconfError(
-                "eval.undefined-variable",
-                { name: first.name },
-                { loc: this.#at(first) },
-            );
+        let value = scope.get(first.name);
+        if (value === undefined) {
+            throw this.#undefinedVariable(first);
         }
 
-        /** @type {EvaluatedValue} */
-        let value = current.value;
-
-        for (const segment of node.segments.slice(1)) {
-            value = await this.#readSegment(value, segment, scope);
+        for (const segment of path.slice(1)) {
+            const next = readSegment(value, segment);
+            if (next === undefined) {
+                throw this.#missingSegment(value, segment);
+            }
+            value = next;
         }
 
-        return this.#cloneValue(value);
+        return freeze(value);
     }
 
     /**
-     * @param {EvaluatedValue} value
-     * @param {KeyComponent} segment
-     * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue>}
+     * Explains why `readSegment` found nothing.
+     *
+     * @param {Value} value
+     * @param {PathSegment} segment
+     * @returns {BconfError}
      */
-    async #readSegment(value, segment, scope) {
+    #missingSegment(value, segment) {
         if (segment.type === "indexKey") {
-            if (value.type !== "array") {
-                throw new BconfError(
-                    "eval.type-mismatch",
-                    {
-                        subject: `Value indexed with \`${segment.index}\``,
-                        expected: "an array",
-                        actual: describeValue(value),
-                    },
-                    { loc: this.#at(segment) },
-                );
-            }
-
-            const item = readArrayItem(value, segment.index);
-            if (item === undefined) {
-                throw new BconfError(
-                    "eval.index-out-of-bounds",
-                    { index: segment.index, length: value.values.length },
-                    { loc: this.#at(segment) },
-                );
-            }
-
-            return item;
+            const { index } = segment;
+            return value instanceof ArrayValue
+                ? new BconfError(
+                      "eval.index-out-of-bounds",
+                      { index, length: value.items.length },
+                      { loc: this.#at(segment) },
+                  )
+                : this.#typeMismatch(segment, `Value indexed with \`${index}\``, "an array", value);
         }
 
-        const propertyName = "name" in segment ? segment.name : "property";
-
-        if (value.type !== "block") {
-            throw new BconfError(
-                "eval.type-mismatch",
-                {
-                    subject: `Value accessed with \`${propertyName}\``,
-                    expected: "a block",
-                    actual: describeValue(value),
-                },
-                { loc: this.#at(segment) },
-            );
+        const { name } = segment;
+        if (!(value instanceof BlockValue)) {
+            return this.#typeMismatch(segment, `Value accessed with \`${name}\``, "a block", value);
         }
 
-        if (segment.type === "variableKey") {
-            const blockScope = this.#runtime.getBlockScope(value);
-            const entry = blockScope?.variables.get(segment.name);
-            if (entry === undefined) {
-                throw new BconfError(
-                    "eval.undefined-variable",
-                    { name: segment.name },
-                    { loc: this.#at(segment) },
-                );
-            }
-            return entry.value;
-        }
-
-        const name = await this.#evaluateKeyName(segment, scope);
-        const entry = findBlockEntry(value, name);
-        if (entry === undefined) {
-            throw new BconfError("eval.undefined-key", { path: name }, { loc: this.#at(segment) });
-        }
-
-        return /** @type {EvaluatedValue} */ (entry.value);
+        return segment.type === "variableKey"
+            ? this.#undefinedVariable(segment)
+            : new BconfError("eval.undefined-key", { path: name }, { loc: this.#at(segment) });
     }
 
     /**
      * @param {ModifierNode} node
      * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue>}
+     * @returns {Promise<Value>}
      */
     async #evaluateModifier(node, scope) {
-        const modifier = this.#runtime.getModifier(node.name);
+        const modifier = this.#modifiers.get(node.name);
         if (modifier === undefined) {
             throw new BconfError(
                 "eval.unknown-modifier",
@@ -862,69 +743,46 @@ export class Evaluator {
             );
         }
 
-        /** @type {EvaluatedValue[]} */
-        const args = [];
+        const args = await this.#evaluateList(node.args, scope);
 
-        for (const arg of node.args) {
-            if (arg.type === "spread") {
-                const spread = await this.#spreadValues(arg.source, scope);
-                for (const value of spread) {
-                    args.push(value);
-                }
-            } else {
-                args.push(await this.#evaluateExpression(arg, scope));
-            }
-        }
-
-        let result;
-        try {
-            if (isBuiltin(modifier)) {
-                return await /** @type {BuiltinModifierFn} */ (modifier)(
-                    args,
-                    this.#builtinContext(node.start, scope, node.args[0]),
-                );
-            }
-
-            result = await /** @type {ModifierFn} */ (modifier)(
-                args.map(toResolvedValue),
-                this.#functionContext(node.start, { args }),
+        if (isBuiltin(modifier)) {
+            return /** @type {BuiltinModifierFn} */ (modifier)(
+                args,
+                this.#builtinContext(node, scope),
             );
-        } catch (error) {
-            throw this.#wrapThrown("modifier", node.name, node.start, error);
         }
 
-        return this.#toNode(result, "modifier", node.name, node.start);
+        const result = await this.#callCustom("modifier", node, () =>
+            /** @type {ModifierFn} */ (modifier)(
+                args.map(toPlain),
+                this.#modifierContext(node, args),
+            ),
+        );
+
+        return fromPlain(result, (actual) =>
+            this.#invalidResult("modifier", node, "a plain value", actual),
+        );
     }
 
     /**
      * @param {ResolverNode} node
      * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue>}
+     * @returns {Promise<Value>}
      */
     async #evaluateResolver(node, scope) {
-        for (const branch of node.branches) {
-            if (branch.condition !== undefined) {
-                const condition = await this.#evaluateExpression(branch.condition, scope);
-                if (condition.type !== "boolean") {
-                    throw new BconfError(
-                        "eval.type-mismatch",
-                        {
-                            subject: "Resolver condition",
-                            expected: "a boolean",
-                            actual: describeValue(condition),
-                        },
-                        {
-                            loc: this.#at(branch.condition),
-                        },
-                    );
+        for (const { condition, value } of node.branches) {
+            if (condition !== undefined) {
+                const matches = await this.#evaluate(condition, scope);
+                if (typeof matches !== "boolean") {
+                    throw this.#typeMismatch(condition, "Resolver condition", "a boolean", matches);
                 }
 
-                if (!condition.value) {
+                if (!matches) {
                     continue;
                 }
             }
 
-            return this.#evaluateExpression(branch.value, scope);
+            return this.#evaluate(value, scope);
         }
 
         throw new BconfError("eval.resolver-no-match", {}, { loc: this.#at(node) });
@@ -933,48 +791,62 @@ export class Evaluator {
     /**
      * @param {DirectiveNode} node
      * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue>}
+     * @returns {Promise<Value>}
      */
     async #evaluateDirectiveValue(node, scope) {
         const result = await this.#callDirective(node, scope);
 
         if (result === undefined) {
-            return createNullLiteralNode(node.start);
+            return null;
         }
 
-        if (result.type === "block" && this.#runtime.getBlockScope(result) !== undefined) {
-            return this.#cloneValue(result);
-        }
-
-        return this.#evaluateExpression(result, scope);
+        return result instanceof BlockValue ? result : this.#evaluate(result, scope);
     }
 
     /**
-     * @param {DirectiveNode} node
-     * @param {string} expected
-     * @param {string} actual
-     * @returns {BconfError}
-     */
-    #invalidDirectiveResult(node, expected, actual) {
-        return new BconfError(
-            "eval.invalid-result",
-            { kind: "directive", name: node.name, expected, actual },
-            { loc: this.#at(node) },
-        );
-    }
-
-    /**
-     * Calls a directive and checks its result. A directive may return nothing, a literal node, or a
-     * document, which counts as a block with its body. The node is returned unevaluated, so its
-     * dynamic parts are resolved in the scope of the call.
+     * Merges the block a directive returned into the block it is called in.
      *
      * @param {DirectiveNode} node
      * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue | undefined>}
+     * @returns {Promise<void>}
+     */
+    async #evaluateDirectiveStatement(node, scope) {
+        const result = await this.#callDirective(node, scope);
+
+        if (result === undefined) {
+            return;
+        }
+
+        if (!(result instanceof BlockValue)) {
+            if (result.type !== "block") {
+                throw this.#invalidResult("directive", node, "a block or nothing", result.type);
+            }
+
+            return this.#evaluateStatements(result.body, scope);
+        }
+
+        const { block } = scope;
+        for (const [name, value] of result.entries) {
+            block.entries.set(name, value);
+        }
+
+        for (const [name, value] of result.variables ?? []) {
+            this.#assign(block, [createVariableKeyComponent(name, false, node.start)], "=", value);
+        }
+    }
+
+    /**
+     * Calls a directive. Built-in ones return a value. Custom ones return nothing, a literal node,
+     * or a document, which counts as a block. A node is returned unevaluated, so its dynamic parts
+     * are resolved in the scope of the call.
+     *
+     * @param {DirectiveNode} node
+     * @param {Scope} scope
+     * @returns {Promise<BlockValue | EvaluatedValue | undefined>}
      */
     async #callDirective(node, scope) {
         const name = node.name.startsWith("@") ? node.name.slice(1) : node.name;
-        const directive = this.#runtime.getDirective(name);
+        const directive = this.#directives.get(name);
         if (directive === undefined) {
             throw new BconfError(
                 "eval.unknown-directive",
@@ -983,45 +855,24 @@ export class Evaluator {
             );
         }
 
-        /** @type {unknown} */
-        let returned;
-        try {
-            if (isBuiltin(directive)) {
-                returned = await /** @type {BuiltinDirectiveFn} */ (directive)(
-                    node.args,
-                    this.#builtinContext(node.start, scope),
-                );
-            } else {
-                returned = await /** @type {DirectiveFn} */ (directive)(
-                    node.args,
-                    this.#functionContext(node.start, {
-                        evaluate: (expression) => this.#evaluateExpression(expression, scope),
-                        resolve: async (expression) =>
-                            toResolvedValue(await this.#evaluateExpression(expression, scope)),
-                        toNode: (value) => this.#toNode(value, "directive", node.name, node.start),
-                    }),
-                );
-            }
-        } catch (error) {
-            throw this.#wrapThrown("directive", node.name, node.start, error);
-        }
-
-        if (returned === undefined) {
-            return undefined;
-        }
-
-        // Custom directives are plain JavaScript, so they can return anything.
-        if (returned === null || typeof returned !== "object") {
-            throw this.#invalidDirectiveResult(
-                node,
-                "a primitive, block, array, document, or nothing",
-                describeValue(returned),
+        if (isBuiltin(directive)) {
+            return /** @type {BuiltinDirectiveFn} */ (directive)(
+                node.args,
+                this.#builtinContext(node, scope),
             );
         }
 
-        const result = /** @type {Statement | Expression | DocumentNode} */ (returned);
+        // Custom directives are plain JavaScript, so they can return anything.
+        const returned = /** @type {Statement | Expression | DocumentNode | null | undefined} */ (
+            await this.#callCustom("directive", node, () =>
+                /** @type {DirectiveFn} */ (directive)(
+                    node.args,
+                    this.#directiveContext(node, scope),
+                ),
+            )
+        );
 
-        switch (result.type) {
+        switch (returned?.type) {
             case "string":
             case "int":
             case "float":
@@ -1029,99 +880,141 @@ export class Evaluator {
             case "null":
             case "array":
             case "block":
-                return result;
+                return returned;
             case "doc":
-                return createBlockLiteralNode(result.body, result.start);
+                return createBlockLiteralNode(returned.body, returned.start);
             default:
-                throw this.#invalidDirectiveResult(
+                if (returned === undefined) {
+                    return undefined;
+                }
+
+                throw this.#invalidResult(
+                    "directive",
                     node,
                     "a primitive, block, array, document, or nothing",
-                    typeof result.type === "string" ? result.type : describeValue(returned),
+                    typeof returned?.type === "string" ? returned.type : describeNode(returned),
                 );
         }
     }
 
     /**
-     * Converts a plain value from a custom function to an evaluated node. Its blocks get a scope,
-     * which marks them as evaluated so they are not evaluated again.
+     * Calls a custom function. Anything it throws that is not a bconf error, such as the one from
+     * `ctx.fail`, is reported at the call.
      *
-     * @param {ResolvedValue} value
+     * @template T
      * @param {"modifier" | "directive"} kind
-     * @param {string} name
-     * @param {number} start
-     * @returns {EvaluatedValue}
+     * @param {ModifierNode | DirectiveNode} node
+     * @param {() => MaybePromise<T>} call
+     * @returns {Promise<T>}
      */
-    #toNode(value, kind, name, start) {
-        return toEvaluatedValue(value, start, {
-            lines: this.#lines,
-            kind,
-            name,
-            onBlock: (block) => {
-                this.#runtime.setBlockScope(block, new Scope());
-            },
-        });
+    async #callCustom(kind, node, call) {
+        try {
+            return await call();
+        } catch (error) {
+            if (isBconfError(error)) {
+                throw error;
+            }
+
+            const message = error instanceof Error ? error.message : String(error);
+            throw new BconfError(
+                "eval.function-threw",
+                { kind, name: node.name, message },
+                { loc: this.#at(node), cause: error },
+            );
+        }
     }
 
     /**
-     * Builds the context members shared by custom modifiers and directives. `loc` is a getter, so a
-     * call that never reads it computes no location.
+     * Context members shared by custom modifiers and directives, except for `loc`. That one is a
+     * getter, so calls that never read it compute no location, and copying it would run it.
      *
-     * @template {object} E
-     * @param {number} start
-     * @param {E} extras
-     * @returns {FunctionContext & E}
+     * @param {ModifierNode | DirectiveNode} node
+     * @returns {Omit<FunctionContext, "loc">}
      */
-    #functionContext(start, extras) {
-        const at = () => this.#lines.locationAt(start);
-        /** @type {FunctionContext} */
-        const context = {
-            get loc() {
-                return at();
-            },
-            env: this.#runtime.env,
-            state: this.#runtime.state,
+    #functionContext(node) {
+        return {
+            env: this.#env,
+            state: this.#state,
             filename: this.#filename,
-            /**
-             * @param {string} message
-             * @param {{ related?: RelatedInformation[]; cause?: unknown }} [opts]
-             * @returns {never}
-             */
             fail: (message, opts) => {
-                throw new BconfError("eval.custom", { message }, { loc: at(), ...opts });
+                throw new BconfError("eval.custom", { message }, { loc: this.#at(node), ...opts });
             },
             lookup: async (path) => {
-                const value = await this.#lookupNode(path, start);
-                return value === undefined ? undefined : toResolvedValue(value);
+                const value = await this.#lookup(path, node);
+                return value === undefined ? undefined : toPlain(value);
             },
         };
-
-        return Object.assign(context, extras);
     }
 
     /**
-     * @param {number} start
-     * @param {Scope} scope
-     * @param {Expression | SpreadNode} [firstArg]
-     * @returns {BuiltinContext}
+     * @param {ModifierNode} node
+     * @param {Value[]} args
+     * @returns {ModifierContext}
      */
-    #builtinContext(start, scope, firstArg) {
-        const at = () => this.#lines.locationAt(start);
+    #modifierContext(node, args) {
+        const at = () => this.#at(node);
+        /** @type {EvaluatedValue[] | undefined} */
+        let nodes;
 
         return {
             get loc() {
                 return at();
             },
-            start,
-            env: this.#runtime.env,
-            evaluate: (node) => this.#evaluateExpression(node, scope),
-            evaluateFile: (specifier) =>
-                this.#evaluateFileIn(
-                    this.#filename === undefined ? this.#chain : [...this.#chain, this.#filename],
-                    specifier,
-                    at,
+            ...this.#functionContext(node),
+            get args() {
+                return (nodes ??= args.map((value) => toNode(value, node.start)));
+            },
+        };
+    }
+
+    /**
+     * @param {DirectiveNode} node
+     * @param {Scope} scope
+     * @returns {DirectiveContext}
+     */
+    #directiveContext(node, scope) {
+        const at = () => this.#at(node);
+
+        return {
+            get loc() {
+                return at();
+            },
+            ...this.#functionContext(node),
+            evaluate: async (expression) =>
+                toNode(await this.#evaluate(expression, scope), node.start),
+            resolve: async (expression) => toPlain(await this.#evaluate(expression, scope)),
+            toNode: (value) =>
+                toNode(
+                    fromPlain(value, (actual) =>
+                        this.#invalidResult("directive", node, "a plain value", actual),
+                    ),
+                    node.start,
                 ),
-            exportVariables: (block) => this.#exportVariables(block, scope, start),
-            lookupNode: (path) => this.#lookupNode(path, start, firstArg),
+        };
+    }
+
+    /**
+     * @param {ModifierNode | DirectiveNode} node
+     * @param {Scope} scope
+     * @returns {BuiltinContext}
+     */
+    #builtinContext(node, scope) {
+        const at = () => this.#at(node);
+
+        return {
+            get loc() {
+                return at();
+            },
+            env: this.#env,
+            evaluate: (expression) => this.#evaluate(expression, scope),
+            evaluateFile: (specifier) =>
+                this.#evaluateFile(
+                    specifier,
+                    this.#filename === undefined ? this.#chain : [...this.#chain, this.#filename],
+                    node,
+                ),
+            exportVariables: (block) => this.#exportVariables(block, scope, node),
+            lookup: (path) => this.#lookup(path, node, node.args[0]),
         };
     }
 
@@ -1130,84 +1023,71 @@ export class Evaluator {
      * `@export` is called; an assignment declares a variable that only this block can see, so it
      * never changes or conflicts with one in the calling scope.
      *
-     * @param {BlockLiteralNode} block
+     * @param {BlockLiteralNode} node
      * @param {Scope} scope
-     * @param {number} start Offset of the `@export` call
+     * @param {{ start: number }} call The `@export` call
      * @returns {Promise<void>}
      */
-    async #exportVariables(block, scope, start) {
-        const exportScope = new Scope(scope);
-        // Assignment paths start with a variable, so they never write to this block.
-        const output = createBlockLiteralNode([], start);
+    async #exportVariables(node, scope, call) {
+        /**
+         * @param {{ start: number }} at
+         * @param {string} detail
+         * @returns {BconfError}
+         */
+        const invalid = (at, detail) =>
+            new BconfError(
+                "eval.invalid-argument",
+                { name: "@export", detail },
+                { loc: this.#at(at) },
+            );
 
-        for (const statement of block.body) {
+        const exportScope = new Scope(new BlockValue(), scope);
+
+        for (const statement of node.body) {
             if (statement.type !== "keyValue") {
-                throw new BconfError(
-                    "eval.invalid-argument",
-                    { name: "@export", detail: "only variables can be exported" },
-                    { loc: this.#lines.locationAt(start) },
-                );
+                throw invalid(call, "only variables can be exported");
             }
 
-            const segments = statement.path.segments;
+            const { segments } = statement.path;
             const first = segments[0];
             if (first?.type !== "variableKey") {
-                throw new BconfError(
-                    "eval.invalid-argument",
-                    { name: "@export", detail: "only variables can be exported" },
-                    { loc: this.#at(statement) },
-                );
+                throw invalid(statement, "only variables can be exported");
             }
-
-            /** @type {ExportedVariable | undefined} */
-            let entry;
 
             if (statement.value !== null) {
-                await this.#evaluateKeyValue(statement, output, exportScope);
-                entry = exportScope.variables.get(first.name);
-            } else if (segments.length === 1) {
-                entry = scope.get(first.name);
-            } else {
-                throw new BconfError(
-                    "eval.invalid-argument",
-                    {
-                        name: "@export",
-                        detail: "a standalone export must be a single variable",
-                    },
-                    { loc: this.#at(statement) },
-                );
+                await this.#evaluateStatements([statement], exportScope);
+            } else if (segments.length > 1) {
+                throw invalid(statement, "a standalone export must be a single variable");
             }
 
-            if (entry === undefined) {
-                throw new BconfError(
-                    "eval.undefined-variable",
-                    { name: first.name },
-                    { loc: this.#at(first) },
-                );
+            const { name } = first;
+            const value = (statement.value === null ? scope : exportScope).get(name);
+            if (value === undefined) {
+                throw this.#undefinedVariable(first);
             }
 
-            if (entry.isConstant && this.#exports.has(first.name)) {
+            if (name.startsWith("$$") && this.#exports.has(name)) {
                 throw new BconfError(
                     "eval.constant-assignment",
-                    { name: first.name },
+                    { name },
                     { loc: this.#at(first) },
                 );
             }
 
-            this.#exports.set(first.name, {
-                value: this.#cloneValue(entry.value),
-                isConstant: entry.isConstant,
-            });
+            this.#exports.set(name, freeze(value));
         }
     }
 
     /**
-     * @param {string} path
-     * @param {number} start
-     * @param {Expression | SpreadNode} [written] The argument the path came from, to locate errors
-     * @returns {Promise<EvaluatedValue | undefined>}
+     * Finds a key path from the document root. Returns `undefined` when it does not exist.
+     *
+     * @param {string} source
+     * @param {{ start: number }} call Where to report an invalid path
+     * @param {Expression | SpreadNode | IdentifierNode} [written] Argument the path came from. If
+     *   it is a string literal, the error points at the invalid character in it.
+     * @returns {Promise<Value | undefined>}
      */
-    async #lookupNode(path, start, written) {
+    async #lookup(source, call, written) {
         /**
          * Finds where an error is in the document. Its own position is relative to the path.
          *
@@ -1219,25 +1099,24 @@ export class Evaluator {
                 written?.type === "string" && isBconfError(error) && error.loc !== undefined
                     ? sourceOffset(written, error.loc.offset)
                     : undefined;
-            return this.#lines.locationAt(offset ?? start);
+            return this.#at({ start: offset ?? call.start });
         };
 
-        /** @type {KeyPathNode} */
-        let keyPath;
+        let segments;
         try {
-            keyPath = parseKeyPath(path);
+            ({ segments } = parseKeyPath(source));
         } catch (error) {
             const detail = isBconfError(error) ? error.reason : String(error);
             throw new BconfError(
                 "eval.invalid-key-path",
-                { path, detail },
+                { path: source, detail },
                 { loc: locate(error), cause: error },
             );
         }
 
-        let value;
+        let path;
         try {
-            value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
+            path = await this.#resolvePath(segments, new Scope(this.#root, null));
         } catch (error) {
             // Evaluating an embedded value failed. An error from another file is already right.
             if (!isBconfError(error) || (error.filename ?? this.#filename) !== this.#filename) {
@@ -1249,593 +1128,149 @@ export class Evaluator {
             throw new BconfError(code, params, { loc, filename, related, cause });
         }
 
-        return value === undefined ? undefined : this.#cloneValue(value);
+        return findValue(this.#root, path);
     }
 
     /**
-     * @param {EvaluatedValue} start
-     * @param {KeyComponent[]} segments
-     * @param {Scope} scope
-     * @returns {Promise<EvaluatedValue | undefined>}
+     * @param {{ start: number }} node
+     * @param {string} subject
+     * @param {string} expected
+     * @param {Value} actual
+     * @returns {BconfError}
      */
-    async #findPathValue(start, segments, scope) {
-        /** @type {EvaluatedValue} */
-        let current = start;
-
-        for (const segment of segments) {
-            if (segment.type === "indexKey") {
-                if (current.type !== "array") {
-                    return undefined;
-                }
-
-                const item = readArrayItem(current, segment.index);
-                if (item === undefined) {
-                    return undefined;
-                }
-
-                current = item;
-                continue;
-            }
-
-            if (current.type !== "block") {
-                return undefined;
-            }
-
-            if (segment.type === "variableKey") {
-                const blockScope = this.#runtime.getBlockScope(current);
-                const entry = blockScope?.variables.get(segment.name);
-                if (entry === undefined) {
-                    return undefined;
-                }
-
-                current = entry.value;
-                continue;
-            }
-
-            const name = await this.#evaluateKeyName(segment, scope);
-            const entry = findBlockEntry(current, name);
-            if (entry === undefined) {
-                return undefined;
-            }
-
-            current = /** @type {EvaluatedValue} */ (entry.value);
-        }
-
-        return current;
+    #typeMismatch(node, subject, expected, actual) {
+        return new BconfError(
+            "eval.type-mismatch",
+            { subject, expected, actual: describeValue(actual) },
+            { loc: this.#at(node) },
+        );
     }
 
     /**
-     * @param {BlockLiteralNode} block
-     * @param {string} name
-     * @param {AssignmentOperator} op
-     * @param {EvaluatedValue} value
-     * @param {number} start
-     */
-    #applyBlockAssignment(block, name, op, value, start) {
-        const existing = findBlockEntry(block, name);
-
-        if (op === "<<") {
-            if (existing?.value?.type === "array") {
-                const target = existing.value;
-                target.values.push(value);
-                setBlockEntry(block, name, target, start, existing);
-            } else {
-                setBlockEntry(block, name, createArrayLiteralNode([value], start), start, existing);
-            }
-            return;
-        }
-
-        setBlockEntry(block, name, value, start, existing);
-    }
-
-    /**
-     * @param {BlockLiteralNode} block
-     * @param {Assignment} assignment
-     * @returns {Promise<void>}
-     */
-    async #assignInBlock(block, assignment) {
-        const { segments, segmentIndex, op, value, scope, start } = assignment;
-        const segment = segments[segmentIndex];
-        if (segment === undefined || segment.type === "indexKey") {
-            throw new BconfError(
-                "eval.invalid-node",
-                { detail: "expected a key segment" },
-                { loc: this.#at(assignment) },
-            );
-        }
-
-        if (segment.type === "variableKey") {
-            await this.#assignBlockVariable(block, segment, assignment);
-            return;
-        }
-
-        const name = await this.#evaluateKeyName(segment, scope);
-        const last = segmentIndex === segments.length - 1;
-
-        if (last) {
-            this.#applyBlockAssignment(block, name, op, value, start);
-            return;
-        }
-
-        const childSegment = segments[segmentIndex + 1];
-        if (childSegment === undefined) {
-            throw new BconfError(
-                "eval.invalid-node",
-                { detail: "missing child segment" },
-                { loc: this.#at(assignment) },
-            );
-        }
-
-        const existing = findBlockEntry(block, name);
-        const child = getOrCreateContainer(existing?.value, childSegment, segment.start);
-        await this.#assignInValue(child, {
-            ...assignment,
-            segmentIndex: segmentIndex + 1,
-        });
-        setBlockEntry(block, name, child, segment.start, existing);
-    }
-
-    /**
-     * Writes through a variable-key segment to a variable declared by the block that the path leads
-     * to. Variables are never created through a path.
-     *
-     * @param {BlockLiteralNode} block
      * @param {VariableKeyComponent} segment
-     * @param {Assignment} assignment
-     * @returns {Promise<void>}
+     * @returns {BconfError}
      */
-    async #assignBlockVariable(block, segment, assignment) {
-        const { segments, segmentIndex, op, value, start } = assignment;
-        const blockScope = this.#runtime.getBlockScope(block);
-        const entry = blockScope?.variables.get(segment.name);
-
-        if (blockScope === undefined || entry === undefined) {
-            throw new BconfError(
-                "eval.undefined-variable",
-                { name: segment.name },
-                { loc: this.#at(segment) },
-            );
-        }
-
-        if (entry.isConstant) {
-            throw new BconfError(
-                "eval.constant-assignment",
-                { name: segment.name },
-                { loc: this.#at(segment) },
-            );
-        }
-
-        const next = segments[segmentIndex + 1];
-        /** @type {EvaluatedValue} */
-        let result;
-
-        if (next === undefined) {
-            if (op === "<<") {
-                if (entry.value.type === "array") {
-                    const target = entry.value;
-                    target.values.push(value);
-                    result = target;
-                } else {
-                    result = createArrayLiteralNode([value], start);
-                }
-            } else {
-                result = value;
-            }
-        } else {
-            result = getOrCreateContainer(entry.value, next, start);
-            await this.#assignInValue(result, {
-                ...assignment,
-                segmentIndex: segmentIndex + 1,
-            });
-        }
-
-        blockScope.set(segment.name, result, false);
-    }
-
-    /**
-     * @param {EvaluatedValue} container
-     * @param {Assignment} assignment
-     * @returns {Promise<void>}
-     */
-    async #assignInValue(container, assignment) {
-        const segment = assignment.segments[assignment.segmentIndex];
-        if (segment === undefined) {
-            throw new BconfError(
-                "eval.invalid-node",
-                { detail: "missing segment" },
-                {
-                    loc: this.#at(assignment),
-                },
-            );
-        }
-
-        if (segment.type === "indexKey") {
-            if (container.type !== "array") {
-                throw new BconfError(
-                    "eval.type-mismatch",
-                    {
-                        subject: "Assignment target",
-                        expected: "an array",
-                        actual: describeValue(container),
-                    },
-                    { loc: this.#at(segment) },
-                );
-            }
-
-            await this.#assignInArray(container, assignment);
-            return;
-        }
-
-        if (container.type !== "block") {
-            throw new BconfError(
-                "eval.type-mismatch",
-                {
-                    subject: "Assignment target",
-                    expected: "a block",
-                    actual: describeValue(container),
-                },
-                { loc: this.#at(segment) },
-            );
-        }
-
-        await this.#assignInBlock(container, assignment);
-    }
-
-    /**
-     * @param {ArrayLiteralNode} array
-     * @param {Assignment} assignment
-     * @returns {Promise<void>}
-     */
-    async #assignInArray(array, assignment) {
-        const { segments, segmentIndex, op, value, start } = assignment;
-        const segment = segments[segmentIndex];
-        if (segment?.type !== "indexKey") {
-            throw new BconfError(
-                "eval.invalid-node",
-                { detail: "expected an array index in the assignment path" },
-                { loc: this.#at(assignment) },
-            );
-        }
-
-        let index = normalizeReadIndex(segment.index, array.values.length);
-        if (index < 0) {
-            const padding = -index;
-            /** @type {(Expression | SpreadNode)[]} */
-            const prefix = [];
-            for (let i = 0; i < padding; i++) {
-                prefix.push(createNullLiteralNode(start));
-            }
-            array.values = prefix.concat(array.values);
-            index = 0;
-        }
-
-        while (array.values.length < index) {
-            array.values.push(createNullLiteralNode(start));
-        }
-
-        const last = segmentIndex === segments.length - 1;
-
-        if (last) {
-            const existing = array.values[index];
-
-            if (op === "<<") {
-                if (existing?.type === "array") {
-                    const target = existing;
-                    target.values.push(value);
-                    array.values[index] = target;
-                } else {
-                    array.values[index] = createArrayLiteralNode([value], start);
-                }
-                return;
-            }
-
-            array.values[index] = value;
-            return;
-        }
-
-        const childSegment = segments[segmentIndex + 1];
-        if (childSegment === undefined) {
-            throw new BconfError(
-                "eval.invalid-node",
-                { detail: "missing child segment" },
-                { loc: this.#at(assignment) },
-            );
-        }
-
-        const existing = array.values[index];
-        const child = getOrCreateContainer(existing, childSegment, start);
-        await this.#assignInValue(child, {
-            ...assignment,
-            segmentIndex: segmentIndex + 1,
-        });
-        array.values[index] = child;
-    }
-
-    /**
-     * Assignments always target the block the statement is in. Its first assignment declares the
-     * variable there with no value, even when an outer block has one with the same name.
-     *
-     * @param {Assignment} assignment
-     * @returns {Promise<void>}
-     */
-    async #assignVariable(assignment) {
-        const { segments, op, value, scope, start } = assignment;
-        const first = segments[0];
-        if (first?.type !== "variableKey") {
-            throw new BconfError(
-                "eval.invalid-node",
-                { detail: "invalid variable path" },
-                { loc: this.#at(assignment) },
-            );
-        }
-
-        const own = scope.variables.get(first.name);
-
-        if (own?.isConstant) {
-            throw new BconfError(
-                "eval.constant-assignment",
-                { name: first.name },
-                { loc: this.#at(first) },
-            );
-        }
-
-        const next = segments[1];
-        /** @type {EvaluatedValue} */
-        let result;
-
-        if (next === undefined) {
-            if (op === "<<") {
-                if (own?.value.type === "array") {
-                    const target = own.value;
-                    target.values.push(value);
-                    result = target;
-                } else {
-                    result = createArrayLiteralNode([value], start);
-                }
-            } else {
-                result = value;
-            }
-        } else {
-            result = getOrCreateContainer(own?.value, next, start);
-            await this.#assignInValue(result, { ...assignment, segmentIndex: 1 });
-        }
-
-        scope.set(first.name, result, first.isConstant);
-    }
-
-    /**
-     * @param {KeyComponent} segment
-     * @param {Scope} scope
-     * @returns {Promise<string>}
-     */
-    async #evaluateKeyName(segment, scope) {
-        if (segment.type === "identifier") {
-            return segment.name;
-        }
-
-        if (segment.type === "string") {
-            const value = await this.#evaluateString(segment, scope);
-            const name = stringValue(value);
-            if (name.length === 0) {
-                throw new BconfError("eval.empty-key", {}, { loc: this.#at(segment) });
-            }
-            return name;
-        }
-
-        if (segment.type === "variableKey") {
-            throw new BconfError(
-                "eval.invalid-node",
-                { detail: "variable key used as output key" },
-                { loc: this.#at(segment) },
-            );
-        }
-
-        if (segment.type === "badExpression") {
-            throw new BconfError("eval.invalid-syntax", {}, { loc: this.#at(segment) });
-        }
-
-        throw new BconfError(
-            "eval.invalid-node",
-            { detail: `invalid key component of type ${quoteLiteral(segment.type)}` },
+    #undefinedVariable(segment) {
+        return new BconfError(
+            "eval.undefined-variable",
+            { name: segment.name },
             { loc: this.#at(segment) },
         );
     }
 
     /**
-     * Copies an evaluated value. Variables declared in a block, or in blocks inside it, are left
-     * out.
-     *
-     * @param {EvaluatedValue} value
-     * @returns {EvaluatedValue}
+     * @param {"modifier" | "directive"} kind
+     * @param {ModifierNode | DirectiveNode} node
+     * @param {string} expected
+     * @param {string} actual
+     * @returns {BconfError}
      */
-    #cloneValue(value) {
-        switch (value.type) {
-            case "string":
-            case "int":
-            case "float":
-            case "boolean":
-            case "null":
-                return cloneLeafValue(value);
-            case "array":
-                return createArrayLiteralNode(
-                    /** @type {EvaluatedValue[]} */ (value.values).map((item) =>
-                        this.#cloneValue(item),
-                    ),
-                    value.start,
-                );
-            case "block": {
-                const copy = createBlockLiteralNode(
-                    value.body.map((statement) => this.#cloneKeyValueStatement(statement)),
-                    value.start,
-                );
-                // The scope marks the block as evaluated.
-                this.#runtime.setBlockScope(copy, new Scope());
-                return copy;
-            }
-            default:
-                throw unsupportedNode(value, this.#at(value));
-        }
+    #invalidResult(kind, node, expected, actual) {
+        return new BconfError(
+            "eval.invalid-result",
+            { kind, name: node.name, expected, actual },
+            { loc: this.#at(node) },
+        );
     }
 
     /**
-     * @param {Statement} statement
-     * @returns {Statement}
+     * Only reachable with nodes built by hand, such as the result of a custom directive.
+     *
+     * @param {string} problem
+     * @param {{ type?: string; start: number }} node
+     * @returns {BconfError}
      */
-    #cloneKeyValueStatement(statement) {
-        if (statement.type !== "keyValue") {
-            return structuredClone(statement);
-        }
-
-        return createKeyValueNode(
-            createKeyPathNode(cloneKeySegments(statement.path.segments), statement.path.start),
-            statement.op,
-            this.#cloneValue(/** @type {EvaluatedValue} */ (statement.value)),
-            statement.start,
+    #unsupportedType(problem, node) {
+        return new BconfError(
+            "eval.invalid-node",
+            { detail: `${problem} ${quoteLiteral(node.type)}` },
+            { loc: this.#at(node) },
         );
     }
 }
 
 /**
- * @typedef {object} BlockEntryIndex
- * @property {Map<string, KeyValueNode>} entries First statement per key name
- * @property {number} length Body length the index was built from
+ * @param {ReadonlyMap<string, Value>} exports
+ * @returns {ReadonlyMap<string, ResolvedValue>}
  */
-
-/**
- * Name indexes for evaluated blocks. The body of a block can also be extended directly, so an index
- * whose stored length no longer matches the body is rebuilt.
- *
- * @type {WeakMap<BlockLiteralNode, BlockEntryIndex>}
- */
-const blockEntryIndexes = new WeakMap();
-
-/**
- * @param {BlockLiteralNode} block
- * @returns {BlockEntryIndex}
- */
-function buildBlockEntryIndex(block) {
-    /** @type {Map<string, KeyValueNode>} */
-    const entries = new Map();
-
-    for (const statement of block.body) {
-        if (statement.type !== "keyValue") {
-            continue;
-        }
-
-        const segment = statement.path.segments[0];
-        if (segment === undefined || segment.type === "indexKey") {
-            continue;
-        }
-
-        const name = keyComponentName(segment);
-        if (!entries.has(name)) {
-            entries.set(name, statement);
-        }
-    }
-
-    return { entries, length: block.body.length };
+function plainExports(exports) {
+    return new Map(Array.from(exports, ([name, value]) => [name, toPlain(value)]));
 }
 
 /**
- * @param {BlockLiteralNode} block
- * @param {string} name
- * @returns {KeyValueNode | undefined}
+ * @param {KeyComponent} segment
+ * @returns {segment is PathSegment}
  */
-function findBlockEntry(block, name) {
-    let index = blockEntryIndexes.get(block);
-    if (index === undefined || index.length !== block.body.length) {
-        index = buildBlockEntryIndex(block);
-        blockEntryIndexes.set(block, index);
-    }
-
-    return index.entries.get(name);
-}
-
-/**
- * @param {BlockLiteralNode} block
- * @param {string} name
- * @param {EvaluatedValue} value
- * @param {number} start
- * @param {KeyValueNode} [existing] Entry already found for `name`
- */
-function setBlockEntry(block, name, value, start, existing = findBlockEntry(block, name)) {
-    if (existing !== undefined) {
-        existing.value = value;
-        return;
-    }
-
-    const statement = createKeyValueNode(
-        createKeyPathNode([createIdentifierNode(name, start)], start),
-        "=",
-        value,
-        start,
-    );
-    block.body.push(statement);
-
-    const index = blockEntryIndexes.get(block);
-    if (index !== undefined) {
-        index.entries.set(name, statement);
-        index.length = block.body.length;
-    }
-}
-
-/**
- * @param {EvaluatedValue} value
- * @returns {EvaluatedValue}
- */
-function cloneLeafValue(value) {
-    if (value.type === "string") {
-        return { ...value, chunks: [...value.chunks] };
-    }
-
-    return { ...value };
-}
-
-/**
- * @param {KeyComponent[]} segments
- * @returns {KeyComponent[]}
- */
-function cloneKeySegments(segments) {
-    return segments.map((segment) =>
-        segment.type === "string" ? { ...segment, chunks: [...segment.chunks] } : { ...segment },
+function isPathSegment(segment) {
+    return (
+        segment.type === "identifier" ||
+        segment.type === "variableKey" ||
+        segment.type === "indexKey"
     );
 }
 
 /**
- * @param {number} index
- * @param {number} length
- * @returns {number}
+ * @param {Value} value
+ * @param {PathSegment} segment
+ * @returns {Value | undefined}
  */
-function normalizeReadIndex(index, length) {
-    return index < 0 ? length + index : index;
-}
+function readSegment(value, segment) {
+    if (segment.type === "indexKey") {
+        return value instanceof ArrayValue ? value.items.at(segment.index) : undefined;
+    }
 
-/**
- * @param {ArrayLiteralNode} array
- * @param {number} index
- * @returns {EvaluatedValue | undefined}
- */
-function readArrayItem(array, index) {
-    const normalized = normalizeReadIndex(index, array.values.length);
-    if (normalized < 0 || normalized >= array.values.length) {
+    if (!(value instanceof BlockValue)) {
         return undefined;
     }
 
-    return /** @type {EvaluatedValue | undefined} */ (array.values[normalized]);
+    return segment.type === "variableKey"
+        ? value.variables?.get(segment.name)
+        : value.entries.get(segment.name);
 }
 
 /**
- * @param {Expression | SpreadNode | null | undefined} existing
- * @param {KeyComponent} nextSegment
- * @param {number} start
- * @returns {BlockLiteralNode | ArrayLiteralNode}
+ * @param {Value} start
+ * @param {PathSegment[]} path
+ * @returns {Value | undefined}
  */
-function getOrCreateContainer(existing, nextSegment, start) {
-    if (nextSegment.type === "indexKey") {
-        return existing?.type === "array" ? existing : createArrayLiteralNode([], start);
+function findValue(start, path) {
+    /** @type {Value | undefined} */
+    let value = start;
+
+    for (const segment of path) {
+        value = readSegment(value, segment);
+        if (value === undefined) {
+            return undefined;
+        }
     }
 
-    return existing?.type === "block" ? existing : createBlockLiteralNode([], start);
+    return value;
+}
+
+/**
+ * What an assignment stores for one segment of its path: the value at the last one, and a container
+ * for the next segment before that. Appending stores an array at the last segment.
+ *
+ * @param {Value | undefined} existing
+ * @param {PathSegment | undefined} next
+ * @param {AssignmentOperator | null} op
+ * @param {Value} value
+ * @returns {Value}
+ */
+function storedValue(existing, next, op, value) {
+    if (next === undefined && op !== "<<") {
+        return value;
+    }
+
+    if (next === undefined || next.type === "indexKey") {
+        const array = existing instanceof ArrayValue ? own(existing) : new ArrayValue([]);
+        if (next === undefined) {
+            array.items.push(value);
+        }
+        return array;
+    }
+
+    return existing instanceof BlockValue ? own(existing) : new BlockValue();
 }
 
 /**

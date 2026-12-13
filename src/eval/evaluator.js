@@ -1,6 +1,7 @@
 /* oxlint-disable no-await-in-loop -- evaluation is intentionally sequential to preserve document order */
 /**
  * @import {
+ *   ArrayLiteralNode,
  *   AssignmentOperator,
  *   BlockLiteralNode,
  *   DirectiveNode,
@@ -357,13 +358,22 @@ export class Evaluator {
                         break;
                     }
 
-                    let value =
-                        statement.value === null ? true : this.#evaluate(statement.value, scope);
+                    const { op, value: node } = statement;
+                    if (
+                        (node?.type === "block" || node?.type === "array") &&
+                        op !== "<<" &&
+                        !path.some((segment) => segment.type === "variableKey")
+                    ) {
+                        await this.#evaluateContainer(node, scope, path);
+                        break;
+                    }
+
+                    let value = node === null ? true : this.#evaluate(node, scope);
                     if (value instanceof Promise) {
                         value = await value;
                     }
 
-                    this.#assign(block, path, statement.op, value);
+                    this.#assign(block, path, op, value);
                     break;
                 }
                 case "spread": {
@@ -479,15 +489,8 @@ export class Evaluator {
             case "null":
                 return null;
             case "array":
-                return this.#evaluateList(node.values, scope).then(
-                    (items) => new ArrayValue(items),
-                );
-            case "block": {
-                const block = new BlockValue();
-                return this.#evaluateStatements(node.body, new Scope(block, scope)).then(
-                    () => block,
-                );
-            }
+            case "block":
+                return this.#evaluateContainer(node, scope);
             case "variable":
                 return this.#evaluateVariable(node, scope);
             case "modifier":
@@ -504,16 +507,39 @@ export class Evaluator {
     }
 
     /**
+     * @param {ArrayLiteralNode | BlockLiteralNode} node
+     * @param {Scope} scope
+     * @param {PathSegment[]} [path] Where to store the container before it is filled in, so that
+     *   `ref()` can read the part that is done
+     * @returns {Promise<ArrayValue | BlockValue>}
+     */
+    async #evaluateContainer(node, scope, path) {
+        const container = node.type === "array" ? new ArrayValue() : new BlockValue();
+        container.filling = true;
+
+        if (path !== undefined) {
+            this.#assign(scope.block, path, "=", container);
+        }
+
+        if (node.type === "array" && container instanceof ArrayValue) {
+            await this.#evaluateList(node.values, scope, container.items);
+        } else if (node.type === "block" && container instanceof BlockValue) {
+            await this.#evaluateStatements(node.body, new Scope(container, scope));
+        }
+
+        container.filling = false;
+        return container;
+    }
+
+    /**
      * Evaluates the items of an array or the arguments of a modifier.
      *
      * @param {(Expression | SpreadNode)[]} nodes
      * @param {Scope} scope
+     * @param {Value[]} [values] Array to add them to
      * @returns {Promise<Value[]>}
      */
-    async #evaluateList(nodes, scope) {
-        /** @type {Value[]} */
-        const values = [];
-
+    async #evaluateList(nodes, scope, values = []) {
         for (const node of nodes) {
             let value = this.#evaluate(node.type === "spread" ? node.source : node, scope);
             if (value instanceof Promise) {

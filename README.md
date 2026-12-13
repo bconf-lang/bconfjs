@@ -81,3 +81,9 @@ import { tokenize } from "bconfjs/lexer";
 
 const { tokens, diagnostics } = tokenize(source);
 ```
+
+## Benchmarks
+
+`pnpm bench` measures parsing and evaluation for several document shapes in Node.js, and
+`pnpm bench:browser` does the same in Chromium. Pass `-t` to run only some of them, such as
+`pnpm bench -t evaluate`. `pnpm test` also checks that both stages scale linearly with document size.

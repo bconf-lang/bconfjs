@@ -944,6 +944,47 @@ describe("Variables", () => {
         expect(error.code).toBe("eval.undefined-variable");
         expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
     });
+
+    describe("Variables inside copied blocks", () => {
+        const base = `
+            $base = { $name = "base"; host = "localhost"; inner { $port = 80; open } }
+            $list = [$base]
+            doc { $name = "doc"; inner { $port = 80 } }
+        `;
+
+        test("can be read from the original block", async () => {
+            expect(
+                await evalSource(`${base}
+                        name = $base.$name
+                        port = $base.inner.$port
+                    `),
+            ).toMatchObject({ name: "base", port: 80 });
+        });
+
+        test.each([
+            ["a variable", "$copy = $base", "$copy.$name"],
+            ["a nested block", "$copy = $base", "$copy.inner.$port"],
+            ["a path", "$copy = $base.inner", "$copy.$port"],
+            ["a block inside a new block", "$copy = { base = $base }", "$copy.base.$name"],
+            ["a block spread", "$copy = { ...$base }", "$copy.$name"],
+            ["a nested block from a spread", "$copy = { ...$base }", "$copy.inner.$port"],
+            [
+                "a nested block from an inline spread",
+                "$copy = { ...{ a = { $b = 1 } } }",
+                "$copy.a.$b",
+            ],
+            ["an array spread", "$copy = [...$list]", "$copy[0].$name"],
+            ["an inline array spread", "$copy = [...[{ $a = 1 }]]", "$copy[0].$a"],
+            ["ref()", '$copy = ref("doc")', "$copy.$name"],
+            ["ref() to a variable", '$copy = ref("$base")', "$copy.inner.$port"],
+            ["a modifier", "$copy = coalesce(null, $base)", "$copy.$name"],
+        ])("are left out when copied through %s", async (_how, copy, read) => {
+            await expect(evalSource(`${base}\n${copy}`)).resolves.toBeDefined();
+            await expect(evalSource(`${base}\n${copy}\nvalue = ${read}`)).rejects.toThrow(
+                /Undefined variable/,
+            );
+        });
+    });
 });
 
 describe("Integers", () => {
@@ -2322,22 +2363,17 @@ describe("Spreads", () => {
             ).toStrictEqual({ server: { host: "localhost", port: 9000 } });
         });
 
-        test("block spreads copy final values and keep block scopes", async () => {
+        test("block spreads copy final values", async () => {
             expect(
                 await evalSource(`
-                        $base = {
-                            list << 1
-                            data = { $host = "localhost"; port = 8080 }
-                        }
+                        $base = { list << 1 }
                         $copy = {
                             ...$base
                             list << 2
                         }
                         list = $copy.list
-                        host = $copy.data.$host
-                        port = $copy.data.port
                     `),
-            ).toStrictEqual({ list: [1, 2], host: "localhost", port: 8080 });
+            ).toStrictEqual({ list: [1, 2] });
         });
 
         test("block spreads do not copy variables", async () => {

@@ -1105,7 +1105,7 @@ export class Evaluator {
         }
 
         if (result.type === "block" && this.#runtime.getBlockScope(result) !== undefined) {
-            return this.#cloneBlockForOutput(result);
+            return this.#cloneValue(result);
         }
 
         if (
@@ -1796,17 +1796,13 @@ export class Evaluator {
     }
 
     /**
+     * Copies an evaluated value. Variables declared in a block, or in blocks inside it, are left
+     * out.
+     *
      * @param {EvaluatedValue} value
-     * @param {Map<object, EvaluatedValue>} [seen]
-     * @param {boolean} [preserveBlockScopes]
      * @returns {EvaluatedValue}
      */
-    #cloneValue(value, seen = new Map(), preserveBlockScopes = true) {
-        const existing = seen.get(value);
-        if (existing !== undefined) {
-            return existing;
-        }
-
+    #cloneValue(value) {
         switch (value.type) {
             case "string":
             case "int":
@@ -1814,24 +1810,20 @@ export class Evaluator {
             case "boolean":
             case "null":
                 return cloneLeafValue(value);
-            case "array": {
-                const copy = createArrayLiteralNode([], value.start);
-                seen.set(value, copy);
-                copy.values = /** @type {EvaluatedValue[]} */ (value.values).map((item) =>
-                    this.#cloneValue(item, seen, preserveBlockScopes),
+            case "array":
+                return createArrayLiteralNode(
+                    /** @type {EvaluatedValue[]} */ (value.values).map((item) =>
+                        this.#cloneValue(item),
+                    ),
+                    value.start,
                 );
-                return copy;
-            }
             case "block": {
-                const copy = createBlockLiteralNode([], value.start);
-                seen.set(value, copy);
-                copy.body = value.body.map((statement) =>
-                    this.#cloneKeyValueStatement(statement, seen, preserveBlockScopes),
+                const copy = createBlockLiteralNode(
+                    value.body.map((statement) => this.#cloneKeyValueStatement(statement)),
+                    value.start,
                 );
-                const blockScope = this.#runtime.getBlockScope(value);
-                if (preserveBlockScopes && blockScope !== undefined) {
-                    this.#runtime.setBlockScope(copy, this.#cloneScope(blockScope, seen));
-                }
+                // The scope marks the block as evaluated.
+                this.#runtime.setBlockScope(copy, new Scope());
                 return copy;
             }
             default:
@@ -1840,20 +1832,10 @@ export class Evaluator {
     }
 
     /**
-     * @param {BlockLiteralNode} block
-     * @returns {BlockLiteralNode}
-     */
-    #cloneBlockForOutput(block) {
-        return /** @type {BlockLiteralNode} */ (this.#cloneValue(block, new Map(), false));
-    }
-
-    /**
      * @param {Statement} statement
-     * @param {Map<object, EvaluatedValue>} seen
-     * @param {boolean} preserveBlockScopes
      * @returns {Statement}
      */
-    #cloneKeyValueStatement(statement, seen, preserveBlockScopes) {
+    #cloneKeyValueStatement(statement) {
         if (statement.type !== "keyValue") {
             return structuredClone(statement);
         }
@@ -1861,31 +1843,9 @@ export class Evaluator {
         return createKeyValueNode(
             createKeyPathNode(cloneKeySegments(statement.path.segments), statement.path.start),
             statement.op,
-            this.#cloneValue(
-                /** @type {EvaluatedValue} */ (statement.value),
-                seen,
-                preserveBlockScopes,
-            ),
+            this.#cloneValue(/** @type {EvaluatedValue} */ (statement.value)),
             statement.start,
         );
-    }
-
-    /**
-     * @param {Scope} scope
-     * @param {Map<object, EvaluatedValue>} seen
-     * @returns {Scope}
-     */
-    #cloneScope(scope, seen) {
-        const copy = new Scope(scope.parent);
-
-        for (const [name, entry] of scope.variables) {
-            copy.variables.set(name, {
-                value: this.#cloneValue(entry.value, seen),
-                isConstant: entry.isConstant,
-            });
-        }
-
-        return copy;
     }
 }
 

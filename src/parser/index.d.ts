@@ -1,4 +1,4 @@
-import type { DocumentNode, KeyPathNode } from "../ast/index.d.ts";
+import type { DocumentNode } from "../ast/index.d.ts";
 import type { Diagnostic } from "../diagnostics/index.d.ts";
 import type { Token } from "../lexer/index.d.ts";
 
@@ -16,10 +16,3 @@ export declare class Parser {
 
     parseDocument(): DocumentNode;
 }
-
-/**
- * Parses a string such as `server.hosts[0]` as one key path. Throws a `BconfError` if the string is
- * anything else. Offsets and locations are relative to the string. Embedded values are not
- * allowed.
- */
-export declare function parseKeyPath(source: string): KeyPathNode;

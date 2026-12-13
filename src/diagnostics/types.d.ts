@@ -78,7 +78,6 @@ export type BconfErrorOptions = {
     loc?: SourceLocation | undefined;
     filename?: string | undefined;
     related?: RelatedInformation[] | undefined;
-    length?: number | undefined;
     cause?: unknown;
 };
 
@@ -91,8 +90,6 @@ export type Diagnostic<C extends ErrorCode = ErrorCode> = {
         reason: string;
         loc?: SourceLocation | undefined;
         filename?: string | undefined;
-        /** Optional number of source characters to underline. */
-        length?: number | undefined;
         related?: RelatedInformation[] | undefined;
     };
 }[C];

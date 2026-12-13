@@ -26,15 +26,23 @@ export function stringValue(value) {
                 result += chunk.value;
                 break;
             default:
-                throw new BconfError(
-                    "eval.invalid-node",
-                    { detail: `unresolved string chunk of type ${quoteLiteral(chunk.type)}` },
-                    { loc: chunk.loc },
-                );
+                throw new BconfError("eval.invalid-node", {
+                    detail: `unresolved string chunk of type ${quoteLiteral(chunk.type)}`,
+                });
         }
     }
 
     return result;
+}
+
+/**
+ * @param {StringLiteralNode} node
+ * @returns {boolean} Whether `stringValue` can read the node without evaluating it first
+ */
+export function isResolvedString(node) {
+    return node.chunks.every(
+        (chunk) => chunk.type === "textChunk" || chunk.type === "escapeSequenceChunk",
+    );
 }
 
 /**
@@ -50,11 +58,9 @@ export function keyComponentName(component) {
         return stringValue(component);
     }
 
-    throw new BconfError(
-        "eval.invalid-node",
-        { detail: `invalid key component of type ${quoteLiteral(component.type)}` },
-        { loc: component.loc },
-    );
+    throw new BconfError("eval.invalid-node", {
+        detail: `invalid key component of type ${quoteLiteral(component.type)}`,
+    });
 }
 
 /**
@@ -65,7 +71,7 @@ export function isVariableShorthand(statement) {
     return (
         statement.value.type === "boolean" &&
         statement.value.value &&
-        statement.value.loc.offset === statement.path.loc.offset
+        statement.value.start === statement.path.start
     );
 }
 

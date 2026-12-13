@@ -15,7 +15,7 @@ function loc(
 }
 
 function token(type: TokenType, literal: string, offset: number): Token {
-    return { type, literal, loc: loc(offset) };
+    return { type, literal, offset };
 }
 
 const sampleParams: { [C in ErrorCode]: ErrorParams[C] } = {
@@ -101,7 +101,7 @@ describe("BconfError", () => {
         const error = new BconfError(
             "syntax.expected-value",
             { found: "end of input" },
-            { loc: loc(8), filename: "main.bconf", length: 0 },
+            { loc: loc(8), filename: "main.bconf" },
         );
 
         expect(error.name).toBe("BconfError");
@@ -110,7 +110,6 @@ describe("BconfError", () => {
         expect(error.message).toBe("Expected a value but found end of input at main.bconf:1:9");
         expect(error.loc).toStrictEqual(loc(8));
         expect(error.filename).toBe("main.bconf");
-        expect(error.length).toBe(0);
     });
 
     test("omits the filename when none is provided", () => {
@@ -141,7 +140,6 @@ describe("BconfError", () => {
                 loc: loc(5),
                 filename: "main.bconf",
                 related,
-                length: 1,
             },
         );
 
@@ -155,7 +153,6 @@ describe("BconfError", () => {
             loc: loc(5),
             filename: "main.bconf",
             related,
-            length: 1,
         });
         expect(JSON.parse(JSON.stringify(diagnostic))).toStrictEqual(diagnostic);
     });
@@ -202,7 +199,7 @@ describe("BconfError", () => {
         const lexical = new BconfError(
             "syntax.unexpected-character",
             { character: "\x00" },
-            { loc: loc(0), length: 1 },
+            { loc: loc(0) },
         );
         const parse = new BconfError(
             "syntax.expected-value",
@@ -252,7 +249,6 @@ describe("formatDiagnostic", () => {
             reason: "Expected a value but found `}`",
             loc: loc(10),
             filename: "main.bconf",
-            length: 1,
         };
 
         const text = formatDiagnostic(diagnostic, source);
@@ -262,19 +258,18 @@ describe("formatDiagnostic", () => {
         expect(text).toMatch(/\^/);
     });
 
-    test("underlines the requested span", () => {
+    test("underlines a single character", () => {
         const diagnostic: Diagnostic = {
             severity: "error",
             code: "syntax.expected-value",
             params: { found: "end of input" },
             reason: "bad",
             loc: loc(0),
-            length: 3,
         };
 
         const text = formatDiagnostic(diagnostic, "abc");
 
-        expect(text).toMatch(/\^\^\^/);
+        expect(text.split("\n").at(-1)).toBe("    | ^");
     });
 
     test("omits the source frame when no source is provided", () => {
@@ -355,18 +350,18 @@ describe("describeToken", () => {
 
 describe("describeValue", () => {
     test("describes primitive values", () => {
-        expect(describeValue({ type: "string", chunks: [], isMulti: false, loc: loc(0) })).toBe(
+        expect(describeValue({ type: "string", chunks: [], isMulti: false, start: 0 })).toBe(
             "a string",
         );
-        expect(describeValue({ type: "int", value: 1, loc: loc(0) })).toBe("int (1)");
-        expect(describeValue({ type: "float", value: 1.5, loc: loc(0) })).toBe("float (1.5)");
-        expect(describeValue({ type: "boolean", value: true, loc: loc(0) })).toBe("boolean (true)");
-        expect(describeValue({ type: "null", loc: loc(0) })).toBe("null");
+        expect(describeValue({ type: "int", value: 1, start: 0 })).toBe("int (1)");
+        expect(describeValue({ type: "float", value: 1.5, start: 0 })).toBe("float (1.5)");
+        expect(describeValue({ type: "boolean", value: true, start: 0 })).toBe("boolean (true)");
+        expect(describeValue({ type: "null", start: 0 })).toBe("null");
     });
 
     test("describes composite values", () => {
-        expect(describeValue({ type: "array", values: [], loc: loc(0) })).toBe("an array");
-        expect(describeValue({ type: "block", body: [], loc: loc(0) })).toBe("a block");
+        expect(describeValue({ type: "array", values: [], start: 0 })).toBe("an array");
+        expect(describeValue({ type: "block", body: [], start: 0 })).toBe("a block");
     });
 
     test("handles missing values", () => {

@@ -470,7 +470,7 @@ describe("File evaluation", () => {
 
         expect(await evaluator.evaluate(document)).toStrictEqual({});
         expect([...evaluator.exports.keys()]).toStrictEqual(["$$host"]);
-        expect(evaluator.exports.get("$$host")?.isConstant).toBe(true);
+        expect(evaluator.exports.get("$$host")).toBe("localhost");
     });
 
     test("exposes the variables exported with @export after load", async () => {
@@ -493,6 +493,45 @@ describe("File evaluation", () => {
 
         await evaluator.evaluate(parse("a = 1"));
         expect(evaluator.exports.size).toBe(0);
+    });
+
+    test("evaluates two documents at once without sharing variables or exports", async () => {
+        let open: (() => void) | undefined;
+        const gate = new Promise<void>((resolve) => {
+            open = (): void => resolve(undefined);
+        });
+        let waiting = 0;
+
+        const evaluator = new Evaluator({
+            modifiers: {
+                hold: async (): Promise<number> => {
+                    waiting += 1;
+                    const order = waiting;
+
+                    if (waiting === 2) {
+                        open?.();
+                    }
+
+                    // Both evaluations have to reach this call before either can finish.
+                    await gate;
+                    return order;
+                },
+            },
+        });
+
+        const source = '$name = "NAME"\n@export { $name }\nname = $name\nheld = hold()';
+        const first = evaluator.evaluate(parse(source.replace("NAME", "first")));
+        const second = evaluator.evaluate(parse(source.replace("NAME", "second")));
+        const [a, b] = await Promise.all([first, second]);
+
+        expect(a["name"]).toBe("first");
+        expect(b["name"]).toBe("second");
+
+        const held = [Number(a["held"]), Number(b["held"])];
+        expect(held).toContain(1);
+        expect(held).toContain(2);
+        expect(evaluator.exports.size).toBe(1);
+        expect(["first", "second"]).toContain(evaluator.exports.get("$name"));
     });
 });
 
@@ -1138,6 +1177,51 @@ describe("Variables", () => {
             );
         });
     });
+
+    test("changing the original leaves earlier copies alone", async () => {
+        expect(
+            await evalSource(`
+                    $base = { name = "base"; nested = { list = [1] } }
+                    $copy = $base
+                    spread { ...$base }
+                    $ref = ref("$base")
+                    $base.name = "changed"
+                    $base.nested.list << 2
+                    $base.nested.added = true
+                    name = $copy.name
+                    list = $copy.nested.list
+                    spread_added = defined("spread.nested.added")
+                    ref_added = defined("$ref.nested.added")
+                `),
+        ).toStrictEqual({
+            spread: { name: "base", nested: { list: [1] } },
+            name: "base",
+            list: [1],
+            spread_added: false,
+            ref_added: false,
+        });
+    });
+
+    test("changing values() and entries() results leaves the block alone", async () => {
+        expect(
+            await evalSource(`
+                    $cfg = { a = { b = 1 }; c = { d = [1] } }
+                    list = values($cfg)
+                    pairs = entries($cfg)
+                    list[0].b = 2
+                    pairs[1][1].d << 2
+                    $cfg.c.e = true
+                    original = $cfg
+                `),
+        ).toStrictEqual({
+            list: [{ b: 2 }, { d: [1] }],
+            pairs: [
+                ["a", { b: 1 }],
+                ["c", { d: [1, 2] }],
+            ],
+            original: { a: { b: 1 }, c: { d: [1], e: true } },
+        });
+    });
 });
 
 describe("Integers", () => {
@@ -1640,6 +1724,33 @@ describe("Modifiers", () => {
             ).toStrictEqual({ value: 3.5 });
             expect(plain).toStrictEqual([1, 2.5]);
             expect(kinds).toStrictEqual(["int", "float"]);
+        });
+
+        test("builds ctx.args once and keeps the document independent of it", async () => {
+            let nodes: EvaluatedValue[] = [];
+            let again: EvaluatedValue[] = [];
+
+            expect(
+                await evalSource("$cfg = { a = 1 }\nvalue = inspect($cfg, 2.5)\nafter = $cfg.a", {
+                    modifiers: {
+                        inspect: (_args, ctx) => {
+                            nodes = ctx.args;
+                            again = ctx.args;
+
+                            const block = nodes[0];
+                            if (block?.type === "block") {
+                                block.body.length = 0;
+                            }
+                            return 1;
+                        },
+                    },
+                }),
+            ).toStrictEqual({ value: 1, after: 1 });
+
+            expect(nodes).toBe(again);
+            expect(nodes[0]?.type).toBe("block");
+            expect(nodes[1]?.type).toBe("float");
+            expect(nodes[1]).toMatchObject({ value: 2.5 });
         });
 
         test("throws for unknown modifiers", async () => {

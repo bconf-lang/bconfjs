@@ -4,10 +4,10 @@ import type {
     BuiltinDirective,
     BuiltinModifier,
     EvaluatorOpts,
-    ExportedVariable,
     FileEvaluation,
     FileLoader,
     ResolvedObject,
+    ResolvedValue,
 } from "./types.d.ts";
 
 export type * from "./types.d.ts";
@@ -24,7 +24,7 @@ export declare class Evaluator {
     constructor(opts?: EvaluatorOpts);
 
     /** Exports of the most recent finished `evaluate` or `load` call. */
-    readonly exports: ReadonlyMap<string, ExportedVariable>;
+    readonly exports: ReadonlyMap<string, ResolvedValue>;
 
     /** Evaluates a parsed document and returns a plain value. Starts from an empty scope. */
     evaluate<T extends object = ResolvedObject>(document: DocumentNode): Promise<T>;

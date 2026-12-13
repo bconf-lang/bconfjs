@@ -749,7 +749,7 @@ describe("Variables", () => {
                     outer = $list
                     inner = $child.local
                 `),
-        ).toStrictEqual({ outer: [1], inner: [1, 2] });
+        ).toStrictEqual({ outer: [1], inner: [2] });
     });
 
     test("copies constants and supports mutable nested assignment", async () => {
@@ -818,7 +818,7 @@ describe("Variables", () => {
                     }
                     outer = $list
                 `),
-        ).toStrictEqual({ block: { inner: [1, 2] }, outer: [1] });
+        ).toStrictEqual({ block: { inner: [2] }, outer: [1] });
     });
 
     test("writes through variable keys at any path position", async () => {
@@ -943,6 +943,130 @@ describe("Variables", () => {
 
         expect(error.code).toBe("eval.undefined-variable");
         expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+    });
+
+    test.each([
+        [
+            "a path",
+            "$x = { a = 1 }\nblock { $x.b = 2; inner = $x }\nouter = $x.a",
+            { block: { inner: { b: 2 } }, outer: 1 },
+        ],
+        [
+            "an append",
+            "$list = [1]\nblock { $list << 2; inner = $list }\nouter = $list",
+            { block: { inner: [2] }, outer: [1] },
+        ],
+        [
+            "a fallback",
+            "$x = 1\nblock { $x ?= 5; inner = $x }\nouter = $x",
+            { block: { inner: 5 }, outer: 1 },
+        ],
+    ])(
+        "declares a new inner variable for %s instead of copying the outer one",
+        async (_how, source, expected) => {
+            expect(await evalSource(source)).toStrictEqual(expected);
+        },
+    );
+
+    test("reads the outer variable while evaluating a shadowing assignment", async () => {
+        expect(
+            await evalSource(`
+                    $x = { a = 1 }
+                    block {
+                        $x = $x.a
+                        inner = $x
+                    }
+                    outer = $x.a
+                `),
+        ).toStrictEqual({ block: { inner: 1 }, outer: 1 });
+    });
+
+    test.each([
+        ["a path", "$x.a = 1", "value = $x", { a: 1 }],
+        ["an index path", "$x[2] = 1", "value = $x", [null, null, 1]],
+        ["an append", "$x << 1", "value = $x", [1]],
+        ["a fallback", "$x ?= 1", "value = $x", 1],
+        ["a path append", "$x.a << 1", "value = $x", { a: [1] }],
+        ["a constant append", "$$LIST << 1", "value = $$LIST", [1]],
+        ["a constant path", "$$CONFIG.port = 8080", "value = $$CONFIG.port", 8080],
+    ])(
+        "declares a variable with %s and nothing declared first",
+        async (_how, assignment, read, expected) => {
+            expect(await evalSource(`${assignment}\n${read}`)).toStrictEqual({ value: expected });
+        },
+    );
+
+    test.each([
+        ["a reassignment", "$$C = 1\n$$C = 2"],
+        ["a write through a path", "$$C = { }\n$$C.port = 1"],
+        ["an append", "$$C = [1]\n$$C << 2"],
+        ["an append through a path", "$$C = { list = [] }\n$$C.list << 1"],
+        ["a fallback that would add", "$$C = { }\n$$C.new ?= 1"],
+    ])("rejects %s to a constant in the block", async (_how, source) => {
+        await rejectSource(source, /constant/i);
+    });
+
+    test("allows a fallback that does not change a constant", async () => {
+        expect(
+            await evalSource(`
+                    $$C = { port = 1 }
+                    $$C.port ?= 2
+                    value = $$C.port
+                `),
+        ).toStrictEqual({ value: 1 });
+    });
+
+    test("shadows a constant in an outer block with a path", async () => {
+        expect(
+            await evalSource(`
+                    $$C = 1
+                    block { $$C.a = 1; inner = $$C.a }
+                    outer = $$C
+                `),
+        ).toStrictEqual({ block: { inner: 1 }, outer: 1 });
+    });
+
+    test.each([
+        ["a scalar", "$x = 1\n$x.a = 2", { a: 2 }],
+        ["a block", "$x = { a = 1 }\n$x[1] = 2", [null, 2]],
+        ["an array", "$x = [1]\n$x.a = 2", { a: 2 }],
+    ])("replaces %s on the way with an empty container", async (_how, source, expected) => {
+        expect(await evalSource(`${source}\nvalue = $x`)).toStrictEqual({ value: expected });
+    });
+
+    test("replaces a scalar behind a variable key on the way", async () => {
+        expect(
+            await evalSource(`
+                    $cfg = { $v = 1 }
+                    $cfg.$v.a = 1
+                    whole = $cfg.$v
+                    value = $cfg.$v.a
+                `),
+        ).toStrictEqual({ whole: { a: 1 }, value: 1 });
+    });
+
+    test.each([
+        ["a write", "$cfg.$new = 1"],
+        ["an append", "$cfg.$new << 1"],
+        ["a fallback", "$cfg.$new ?= 1"],
+    ])("rejects %s to an undeclared block variable", async (_how, statement) => {
+        await rejectSource(`$cfg = { value = 1 }\n${statement}`, /Undefined variable `\$new`/);
+    });
+
+    test("does not change a variable shared by two importing files", async () => {
+        const files: Record<string, string> = {
+            "/shared": "$state = { list = [1]; port = 80 }\n@export { $state }",
+            "/one": '@import "/shared"\n$state.list << 2\n$state.port = 443\nlist = $state.list\nport = $state.port',
+            "/two": '@import "/shared"\nlist = $state.list\nport = $state.port',
+            "/main": 'one = @import "/one"\ntwo = @import "/two"',
+        };
+
+        const evaluator = new Evaluator({ loadFile: makeLoader(files) });
+
+        expect(await evaluator.load("/main")).toStrictEqual({
+            one: { list: [1, 2], port: 443 },
+            two: { list: [1], port: 80 },
+        });
     });
 
     describe("Variables inside copied blocks", () => {
@@ -2655,24 +2779,6 @@ describe("Error handling", () => {
             expect(error).toBeDefined();
             const params = expectParams(error, "eval.type-mismatch");
             expect(params.subject).toBe("Value accessed with `a`");
-            expect(params.expected).toBe("a block");
-        }
-    });
-
-    test("reports type mismatches for assignment targets", async () => {
-        {
-            const error = await getRejection(evalSource("$x = 1\n$x[0] = 2"));
-            expect(error).toBeDefined();
-            const params = expectParams(error, "eval.type-mismatch");
-            expect(params.subject).toBe("Assignment target");
-            expect(params.expected).toBe("an array");
-        }
-
-        {
-            const error = await getRejection(evalSource("$x = 1\n$x.a = 2"));
-            expect(error).toBeDefined();
-            const params = expectParams(error, "eval.type-mismatch");
-            expect(params.subject).toBe("Assignment target");
             expect(params.expected).toBe("a block");
         }
     });

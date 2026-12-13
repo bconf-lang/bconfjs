@@ -10,8 +10,7 @@ import { quoteLiteral } from "./utils.js";
  * Single source of truth for every user-facing error message.
  *
  * Templates receive the structured `params` passed to the error constructor. `reason` values never
- * contain a location; location text is appended by `BconfError`, and code frames are rendered
- * separately by `formatDiagnostic`.
+ * contain a location; `BconfError` appends it.
  *
  * @type {Readonly<{ [C in ErrorCode]: (params: ErrorParams[C]) => string }>}
  */

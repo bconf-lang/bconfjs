@@ -118,18 +118,6 @@ export function formatReason(reason, loc, filename) {
         return reason;
     }
 
-    return `${reason} at ${formatLocation({ loc, filename })}`;
-}
-
-/**
- * @param {{ filename?: string | undefined; loc?: SourceLocation | undefined }} value
- * @returns {string | undefined}
- */
-export function formatLocation(value) {
-    if (value.loc === undefined) {
-        return value.filename;
-    }
-
-    const location = `${value.loc.row}:${value.loc.col}`;
-    return value.filename === undefined ? location : `${value.filename}:${location}`;
+    const file = filename === undefined ? "" : `${filename}:`;
+    return `${reason} at ${file}${loc.row}:${loc.col}`;
 }

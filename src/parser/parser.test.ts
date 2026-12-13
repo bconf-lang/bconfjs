@@ -4160,6 +4160,134 @@ describe("Recovering broken containers", () => {
     });
 });
 
+describe("Nesting limits", () => {
+    const limit = 256;
+
+    // The offset is the opening token that goes one level past the limit.
+    const kinds = [
+        {
+            name: "arrays",
+            build: (depth: number): string => `a = ${"[".repeat(depth)}${"]".repeat(depth)}`,
+            overOffset: 4 + limit,
+        },
+        {
+            name: "blocks",
+            build: (depth: number): string => `a = ${"{y = ".repeat(depth)}1${"}".repeat(depth)}`,
+            overOffset: 4 + 5 * limit,
+        },
+        {
+            name: "modifier calls",
+            build: (depth: number): string => `a = ${"f(".repeat(depth)}1${")".repeat(depth)}`,
+            overOffset: 4 + 2 * limit,
+        },
+        {
+            name: "resolvers",
+            build: (depth: number): string =>
+                `a = ${"(".repeat(depth)}true => 1${")".repeat(depth)}`,
+            overOffset: 4 + limit,
+        },
+        {
+            name: "values embedded in strings",
+            build: (depth: number): string => `a = ${'"${'.repeat(depth)}1${'}"'.repeat(depth)}`,
+            overOffset: 4 + 3 * limit + 1,
+        },
+    ];
+
+    test.each(kinds)("parses $name at the limit", ({ build }) => {
+        expect(() => parse(build(limit))).not.toThrow();
+        expect(parseRecovering(build(limit)).diagnostics).toStrictEqual([]);
+    });
+
+    test.each(kinds)("rejects $name one level past the limit", ({ build, overOffset }) => {
+        const error = getThrown(() => parse(build(limit + 1)));
+
+        expect(error.code).toBe("syntax.too-deep");
+        expect(error.params).toStrictEqual({ limit });
+        expect(error.loc?.offset).toBe(overOffset);
+    });
+
+    test.each(kinds)("recovers from $name past the limit", ({ build, overOffset }) => {
+        const source = `${build(limit + 1)}\nb = 1`;
+        const { document, diagnostics } = parseRecovering(source);
+        const next = source.indexOf("b = 1");
+
+        expect(diagnostics).toHaveLength(1);
+        expect(diagnostics[0]?.code).toBe("syntax.too-deep");
+        expect(diagnostics[0]?.params).toStrictEqual({ limit });
+        expect(diagnostics[0]?.loc?.offset).toBe(overOffset);
+        expect(document.body).toHaveLength(2);
+        expect(document.body[1]).toStrictEqual(
+            keyValue(keyPath([identifier("b", next)], next), "=", int(1, next + 4), next),
+        );
+    });
+
+    test("counts key path segments toward the limit", () => {
+        expect(() => parse(`a${".b".repeat(limit - 1)} = 1`)).not.toThrow();
+
+        const error = getThrown(() => parse(`a${".b".repeat(limit)} = 1`));
+
+        expect(error.code).toBe("syntax.too-deep");
+        expect(error.params).toStrictEqual({ limit });
+        expect(error.loc?.offset).toBe(1 + 2 * (limit - 1));
+    });
+
+    test("recovers from a key path past the limit", () => {
+        const source = `a${".b".repeat(limit)} = 1\nc = 2`;
+        const { document, diagnostics } = parseRecovering(source);
+
+        expect(diagnostics).toHaveLength(1);
+        expect(diagnostics[0]?.code).toBe("syntax.too-deep");
+        expect(document.body).toHaveLength(2);
+        expect(document.body[1]?.type).toBe("keyValue");
+    });
+
+    test("counts directives together with the containers around them", () => {
+        const error = getThrown(() => parse(`x = ${"[@a @a ".repeat(limit)}`));
+
+        expect(error.code).toBe("syntax.too-deep");
+    });
+
+    test("limits directive arguments that are directives", () => {
+        expect(() => parse(`@a${" @a".repeat(limit - 1)}`)).not.toThrow();
+
+        const error = getThrown(() => parse(`@a${" @a".repeat(limit)}`));
+
+        expect(error.code).toBe("syntax.too-deep");
+        expect(error.params).toStrictEqual({ limit });
+        expect(error.loc?.offset).toBe(3 * limit);
+    });
+
+    test("recovers from a long directive chain", () => {
+        const source = `@a${" @a".repeat(limit)}\nc = 2`;
+        const { document, diagnostics } = parseRecovering(source);
+
+        expect(diagnostics).toHaveLength(1);
+        expect(diagnostics[0]?.code).toBe("syntax.too-deep");
+        expect(document.body).toHaveLength(2);
+    });
+
+    test("handles 100,000 nested brackets in both modes", () => {
+        const deep = `a = ${"[".repeat(100_000)}${"]".repeat(100_000)}`;
+
+        const error = getThrown(() => parse(deep));
+        expect(error.code).toBe("syntax.too-deep");
+
+        const { document, diagnostics } = parseRecovering(`${deep}\nb = 1`);
+        expect(diagnostics).toHaveLength(1);
+        expect(diagnostics[0]?.code).toBe("syntax.too-deep");
+        expect(document.body).toHaveLength(2);
+        expect(document.body[1]?.type).toBe("keyValue");
+    });
+
+    test("handles 100,000 chained directives without overflowing the stack", () => {
+        const source = `@a${" @a".repeat(100_000)}\nc = 2`;
+        const { diagnostics } = parseRecovering(source);
+
+        expect(diagnostics).toHaveLength(1);
+        expect(diagnostics[0]?.code).toBe("syntax.too-deep");
+    });
+});
+
 describe("Parser diagnostics", () => {
     test("does not throw on bad source", () => {
         expect(() => parseRecovering("= 1")).not.toThrow();

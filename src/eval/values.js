@@ -73,9 +73,21 @@ export function toResolvedValue(value) {
                     continue;
                 }
 
-                result[keyComponentName(segment)] = toResolvedValue(
-                    /** @type {EvaluatedValue} */ (statement.value),
-                );
+                const name = keyComponentName(segment);
+                const resolved = toResolvedValue(/** @type {EvaluatedValue} */ (statement.value));
+
+                if (name === "__proto__") {
+                    // Assigning it would set the prototype instead of adding a key.
+                    Object.defineProperty(result, name, {
+                        value: resolved,
+                        configurable: true,
+                        enumerable: true,
+                        writable: true,
+                    });
+                    continue;
+                }
+
+                result[name] = resolved;
             }
 
             return result;

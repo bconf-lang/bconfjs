@@ -3,8 +3,6 @@
  *   BlockLiteralNode,
  *   Expression,
  *   IdentifierNode,
- *   KeyComponent,
- *   KeyPathNode,
  *   KeyValueNode,
  *   Statement,
  *   StringLiteralNode
@@ -31,6 +29,7 @@ import {
     createBlockLiteralNode,
     createBooleanLiteralNode,
     createFloatLiteralNode,
+    createIdentifierNode,
     createIntLiteralNode,
     createKeyPathNode,
     createKeyValueNode,
@@ -41,7 +40,7 @@ import {
 import { BconfError } from "../diagnostics/errors.js";
 import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
 import { isFloatNumberSource, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
-import { isResolvedString, keyComponentName, primitiveToString, stringValue } from "./utils.js";
+import { keyComponentName, primitiveToString, stringValue } from "./utils.js";
 
 /**
  * @template {ErrorCode} C
@@ -778,76 +777,6 @@ async function directiveStringArg(argument, ctx, name) {
 }
 
 /**
- * @param {KeyComponent} segment
- * @returns {string | undefined}
- */
-function selectionSegmentName(segment) {
-    return segment.type === "indexKey" ? undefined : keyComponentName(segment);
-}
-
-/**
- * @param {KeyPathNode} path
- * @returns {string}
- */
-function describeSelectionPath(path) {
-    return path.segments
-        .map((segment) =>
-            segment.type === "indexKey" ? `[${segment.index}]` : keyComponentName(segment),
-        )
-        .join(".");
-}
-
-/**
- * @param {BlockLiteralNode} root
- * @param {KeyComponent[]} segments
- * @returns {EvaluatedValue | undefined}
- */
-function findImportedValue(root, segments) {
-    /** @type {EvaluatedValue} */
-    let current = root;
-
-    for (const segment of segments) {
-        if (segment.type === "indexKey") {
-            if (current.type !== "array") {
-                return undefined;
-            }
-
-            const index = segment.index < 0 ? current.values.length + segment.index : segment.index;
-            if (index < 0 || index >= current.values.length) {
-                return undefined;
-            }
-
-            current = /** @type {EvaluatedValue} */ (current.values[index]);
-            continue;
-        }
-
-        if (current.type !== "block") {
-            return undefined;
-        }
-
-        const name = keyComponentName(segment);
-        const statement = current.body.find((item) => {
-            if (item.type !== "keyValue") {
-                return false;
-            }
-
-            const first = item.path.segments[0];
-            return (
-                first !== undefined && first.type !== "indexKey" && keyComponentName(first) === name
-            );
-        });
-
-        if (statement?.type !== "keyValue") {
-            return undefined;
-        }
-
-        current = /** @type {EvaluatedValue} */ (statement.value);
-    }
-
-    return current;
-}
-
-/**
  * @param {string} name
  * @param {ExportedVariable} variable
  * @param {BuiltinContext} ctx
@@ -862,114 +791,6 @@ function createImportVariable(name, variable, ctx) {
         variable.value,
         start,
     );
-}
-
-/**
- * @param {BlockLiteralNode} selection
- * @param {BuiltinContext} ctx
- * @returns {{
- *     values: KeyPathNode[];
- *     variables: string[];
- *     rest: { name: string; isConstant: boolean } | undefined;
- * }}
- */
-function readImportSelection(selection, ctx) {
-    /** @type {KeyPathNode[]} */
-    const values = [];
-    /** @type {string[]} */
-    const variables = [];
-    /** @type {{ name: string; isConstant: boolean } | undefined} */
-    let rest;
-
-    for (const [index, statement] of selection.body.entries()) {
-        if (statement.type === "spread") {
-            const source = statement.source;
-            const first = source.type === "variable" ? source.segments[0] : undefined;
-
-            if (
-                source.type !== "variable" ||
-                source.segments.length !== 1 ||
-                first?.type !== "variableKey"
-            ) {
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "@import",
-                    detail: "a rest binding must use a variable key",
-                });
-            }
-
-            if (rest !== undefined) {
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "@import",
-                    detail: "a rest binding may appear at most once",
-                });
-            }
-
-            if (index !== selection.body.length - 1) {
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "@import",
-                    detail: "a rest binding must be the last item",
-                });
-            }
-
-            rest = { name: first.name, isConstant: first.isConstant };
-            continue;
-        }
-
-        if (statement.type !== "keyValue") {
-            return fail(ctx, "eval.invalid-argument", {
-                name: "@import",
-                detail: "only key paths, variables, and a rest binding are allowed",
-            });
-        }
-
-        const first = statement.path.segments[0];
-        if (first?.type === "variableKey") {
-            if (statement.path.segments.length === 1 && statement.value === null) {
-                variables.push(first.name);
-                continue;
-            }
-
-            return fail(ctx, "eval.invalid-argument", {
-                name: "@import",
-                detail: "a variable selection must be written as `$name`",
-            });
-        }
-
-        if (statement.value !== null) {
-            return fail(ctx, "eval.invalid-argument", {
-                name: "@import",
-                detail: "a value selection must be a key path without a value",
-            });
-        }
-
-        if (statement.path.segments.some((segment) => segment.type === "variableKey")) {
-            return fail(ctx, "eval.invalid-argument", {
-                name: "@import",
-                detail: "a value selection cannot contain a variable key",
-            });
-        }
-
-        for (const segment of statement.path.segments) {
-            if (
-                segment.type === "badExpression" ||
-                (segment.type === "string" &&
-                    segment.chunks.some((chunk) => chunk.type === "badExpression"))
-            ) {
-                return fail(ctx, "eval.invalid-syntax", {});
-            }
-
-            if (segment.type === "string" && !isResolvedString(segment)) {
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "@import",
-                    detail: "a value selection cannot contain an embedded value",
-                });
-            }
-        }
-
-        values.push(statement.path);
-    }
-
-    return { values, variables, rest };
 }
 
 /** @type {Record<string, BuiltinDirectiveFn>} */
@@ -1028,61 +849,143 @@ export const builtinDirectives = {
             return createBlockLiteralNode(body, ctx.start);
         }
 
-        const { values, variables, rest } = readImportSelection(selection, ctx);
-        /** @type {Set<string>} */
-        const selectedValues = new Set();
+        /** @type {Map<string, KeyValueNode>} */
+        const values = new Map();
 
-        for (const keyPath of values) {
-            const value = findImportedValue(root, keyPath.segments);
-            if (value === undefined) {
-                return fail(ctx, "eval.undefined-key", {
-                    path: describeSelectionPath(keyPath),
-                });
+        for (const statement of root.body) {
+            if (statement.type !== "keyValue") {
+                continue;
             }
 
-            const firstName = keyPath.segments[0];
-            if (firstName !== undefined) {
-                const name = selectionSegmentName(firstName);
-                if (name !== undefined) {
-                    selectedValues.add(name);
-                }
+            const first = statement.path.segments[0];
+            if (first === undefined || first.type === "variableKey") {
+                continue;
             }
 
-            body.push(createKeyValueNode(keyPath, "=", value, ctx.start));
+            const name = keyComponentName(first);
+            if (!values.has(name)) {
+                values.set(name, statement);
+            }
         }
 
         /** @type {Set<string>} */
+        const selectedValues = new Set();
+        /** @type {Set<string>} */
         const selectedVariables = new Set();
+        /** @type {{ name: string; isConstant: boolean } | undefined} */
+        let rest;
 
-        for (const name of variables) {
-            const variable = exports.get(name);
-            if (variable === undefined) {
-                return fail(ctx, "eval.not-exported", {
-                    name,
-                    path,
+        for (const item of selection.body) {
+            if (rest !== undefined) {
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "@import",
+                    detail: "a rest binding must be the last item",
                 });
             }
 
-            selectedVariables.add(name);
-            body.push(createImportVariable(name, variable, ctx));
+            if (item.type === "spread") {
+                const source = item.source;
+                const first = source.type === "variable" ? source.segments[0] : undefined;
+
+                if (
+                    source.type !== "variable" ||
+                    source.segments.length !== 1 ||
+                    first?.type !== "variableKey"
+                ) {
+                    return fail(ctx, "eval.invalid-argument", {
+                        name: "@import",
+                        detail: "a rest binding must use a variable key",
+                    });
+                }
+
+                rest = { name: first.name, isConstant: first.isConstant };
+                continue;
+            }
+
+            if (item.type !== "keyValue") {
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "@import",
+                    detail: "only keys, variables, and a rest binding are allowed",
+                });
+            }
+
+            const segments = item.path.segments;
+            const first = segments[0];
+
+            if (segments.length !== 1 || first === undefined || item.value !== null) {
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "@import",
+                    detail: "a selected key must be a single name without a value",
+                });
+            }
+
+            if (first.type === "variableKey") {
+                const variable = exports.get(first.name);
+                if (variable === undefined) {
+                    return fail(ctx, "eval.not-exported", {
+                        name: first.name,
+                        path,
+                    });
+                }
+
+                if (!selectedVariables.has(first.name)) {
+                    selectedVariables.add(first.name);
+                    body.push(createImportVariable(first.name, variable, ctx));
+                }
+                continue;
+            }
+
+            if (first.type !== "identifier" && first.type !== "string") {
+                return fail(ctx, "eval.invalid-argument", {
+                    name: "@import",
+                    detail: "a selected key must be a name",
+                });
+            }
+
+            let name;
+            if (first.type === "identifier") {
+                name = first.name;
+            } else {
+                // oxlint-disable-next-line no-await-in-loop -- selection keys are evaluated in order
+                const value = await ctx.evaluate(first);
+                if (value.type !== "string") {
+                    return fail(ctx, "eval.invalid-argument", {
+                        name: "@import",
+                        detail: "a selected key must resolve to a string",
+                    });
+                }
+                name = stringValue(value);
+                if (name.length === 0) {
+                    return fail(ctx, "eval.empty-key", {});
+                }
+            }
+
+            const selected = values.get(name);
+            if (selected === undefined) {
+                return fail(ctx, "eval.undefined-key", { path: name });
+            }
+
+            if (!selectedValues.has(name)) {
+                selectedValues.add(name);
+                body.push(
+                    createKeyValueNode(
+                        createKeyPathNode([createIdentifierNode(name, ctx.start)], ctx.start),
+                        "=",
+                        selected.value,
+                        ctx.start,
+                    ),
+                );
+            }
         }
 
         if (rest !== undefined) {
             /** @type {Statement[]} */
             const restBody = [];
 
-            for (const statement of root.body) {
-                if (statement.type !== "keyValue") {
-                    continue;
+            for (const [name, statement] of values) {
+                if (!selectedValues.has(name)) {
+                    restBody.push(statement);
                 }
-
-                const first = statement.path.segments[0];
-                const name = first === undefined ? undefined : selectionSegmentName(first);
-                if (name !== undefined && selectedValues.has(name)) {
-                    continue;
-                }
-
-                restBody.push(statement);
             }
 
             for (const [name, variable] of exports) {
@@ -1133,20 +1036,7 @@ export const builtinDirectives = {
             });
         }
 
-        await ctx.runVariableDeclarations(block);
-
-        for (const statement of block.body) {
-            if (statement.type !== "keyValue") {
-                continue;
-            }
-
-            const first = statement.path.segments[0];
-            if (first?.type !== "variableKey") {
-                continue;
-            }
-
-            ctx.exportVariable(first.name, first.start);
-        }
+        await ctx.exportVariables(block);
 
         return undefined;
     },

@@ -69,8 +69,8 @@ const config = await bconf.load("config.bconf", {
 they are decoded as strict UTF-8, while `readFile(path, "utf8")` and `response.text()` silently
 replace invalid bytes.
 
-Each file is evaluated once per call, however many files import it, so custom functions in a shared
-file also run once.
+Each file is evaluated every time it is imported, so a custom function in a shared file runs once
+per import. Only parsing is cached.
 
 ### Custom modifiers and directives
 

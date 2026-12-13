@@ -67,7 +67,6 @@ export const ErrorMessages = Object.freeze({
 
     // Evaluator: declarations and directives
     "eval.constant-assignment": ({ name }) => `Cannot modify constant ${quoteLiteral(name)}`,
-    "eval.duplicate-export": ({ name }) => `Variable ${quoteLiteral(name)} is already exported`,
     "eval.not-exported": ({ name, path }) =>
         `Variable ${quoteLiteral(name)} is not exported by ${quoteLiteral(path)}`,
     "eval.remote-import": ({ specifier }) =>

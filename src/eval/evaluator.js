@@ -576,7 +576,7 @@ export class Evaluator {
 
             /** @type {Assignment} */
             const assignment = {
-                segments: structuredClone(statement.path.segments),
+                segments: cloneKeySegments(statement.path.segments),
                 segmentIndex: 0,
                 op: "=",
                 value: this.#cloneValue(/** @type {EvaluatedValue} */ (statement.value)),
@@ -646,7 +646,7 @@ export class Evaluator {
             case "float":
             case "boolean":
             case "null":
-                return structuredClone(node);
+                return { ...node };
             case "array":
                 return this.#evaluateArray(node, scope);
             case "block":
@@ -1249,13 +1249,13 @@ export class Evaluator {
             );
         }
 
-        const existing = findBlockEntry(block, name)?.value;
-        const child = getOrCreateContainer(existing, childSegment, segment.loc);
+        const existing = findBlockEntry(block, name);
+        const child = getOrCreateContainer(existing?.value, childSegment, segment.loc);
         await this.#assignInValue(child, {
             ...assignment,
             segmentIndex: segmentIndex + 1,
         });
-        setBlockEntry(block, name, child, segment.loc);
+        setBlockEntry(block, name, child, segment.loc, existing);
     }
 
     /**
@@ -1297,11 +1297,12 @@ export class Evaluator {
 
         if (last) {
             if (op === "<<") {
-                const values =
-                    entry.value.type === "array"
-                        ? [.../** @type {EvaluatedValue[]} */ (entry.value.values), value]
-                        : [value];
-                blockScope.set(segment.name, createArrayLiteralNode(values, loc), false);
+                const current = entry.value;
+                if (current.type === "array") {
+                    current.values.push(value);
+                } else {
+                    blockScope.set(segment.name, createArrayLiteralNode([value], loc), false);
+                }
                 return;
             }
 
@@ -1309,12 +1310,11 @@ export class Evaluator {
             return;
         }
 
-        const copy = this.#cloneValue(entry.value);
-        await this.#assignInValue(copy, {
+        // The entry is in the block's own scope, so its value is not shared with any other scope.
+        await this.#assignInValue(entry.value, {
             ...assignment,
             segmentIndex: segmentIndex + 1,
         });
-        blockScope.set(segment.name, copy, false);
     }
 
     /**
@@ -1436,10 +1436,11 @@ export class Evaluator {
             );
         }
 
-        const existing = scope.get(first.name);
+        const own = scope.variables.get(first.name);
+        const existing = own ?? scope.get(first.name);
 
         if (segments.length === 1) {
-            if (scope.variables.get(first.name)?.isConstant) {
+            if (own?.isConstant) {
                 throw new BconfError(
                     ErrorCode.EVAL_REASSIGN_CONSTANT,
                     { name: first.name },
@@ -1448,6 +1449,11 @@ export class Evaluator {
             }
 
             if (op === "<<") {
+                if (own !== undefined && own.value.type === "array") {
+                    own.value.values.push(value);
+                    return;
+                }
+
                 const values =
                     existing?.value.type === "array"
                         ? [.../** @type {EvaluatedValue[]} */ (existing.value.values), value]
@@ -1474,6 +1480,13 @@ export class Evaluator {
                 { name: first.name },
                 { loc: first.loc, filename: this.#filename },
             );
+        }
+
+        // A variable in this scope owns its value, so paths and appends mutate it in place. A
+        // variable inherited from a parent scope must be copied to shadow it in this scope.
+        if (own !== undefined) {
+            await this.#assignInValue(own.value, { ...assignment, segmentIndex: 1 });
+            return;
         }
 
         const copy = this.#cloneValue(existing.value);
@@ -1537,7 +1550,7 @@ export class Evaluator {
             case "float":
             case "boolean":
             case "null":
-                return structuredClone(value);
+                return cloneLeafValue(value);
             case "array": {
                 const copy = createArrayLiteralNode([], value.loc);
                 seen.set(value, copy);
@@ -1589,7 +1602,7 @@ export class Evaluator {
         }
 
         return createKeyValueNode(
-            createKeyPathNode(structuredClone(statement.path.segments), statement.path.loc),
+            createKeyPathNode(cloneKeySegments(statement.path.segments), statement.path.loc),
             statement.op,
             this.#cloneValue(
                 /** @type {EvaluatedValue} */ (statement.value),
@@ -1620,27 +1633,59 @@ export class Evaluator {
 }
 
 /**
- * @param {BlockLiteralNode} block
- * @param {string} name
- * @returns {KeyValueNode | undefined}
+ * @typedef {object} BlockEntryIndex
+ * @property {Map<string, KeyValueNode>} entries First statement per key name
+ * @property {number} length Body length the index was built from
  */
-function findBlockEntry(block, name) {
+
+/**
+ * Name indexes for evaluated blocks. The body of a block can also be extended directly, so an index
+ * whose stored length no longer matches the body is rebuilt.
+ *
+ * @type {WeakMap<BlockLiteralNode, BlockEntryIndex>}
+ */
+const blockEntryIndexes = new WeakMap();
+
+/**
+ * @param {BlockLiteralNode} block
+ * @returns {BlockEntryIndex}
+ */
+function buildBlockEntryIndex(block) {
+    /** @type {Map<string, KeyValueNode>} */
+    const entries = new Map();
+
     for (const statement of block.body) {
         if (statement.type !== "keyValue") {
             continue;
         }
 
         const segment = statement.path.segments[0];
-        if (
-            segment !== undefined &&
-            segment.type !== "indexKey" &&
-            keyComponentName(segment) === name
-        ) {
-            return statement;
+        if (segment === undefined || segment.type === "indexKey") {
+            continue;
+        }
+
+        const name = keyComponentName(segment);
+        if (!entries.has(name)) {
+            entries.set(name, statement);
         }
     }
 
-    return undefined;
+    return { entries, length: block.body.length };
+}
+
+/**
+ * @param {BlockLiteralNode} block
+ * @param {string} name
+ * @returns {KeyValueNode | undefined}
+ */
+function findBlockEntry(block, name) {
+    let index = blockEntryIndexes.get(block);
+    if (index === undefined || index.length !== block.body.length) {
+        index = buildBlockEntryIndex(block);
+        blockEntryIndexes.set(block, index);
+    }
+
+    return index.entries.get(name);
 }
 
 /**
@@ -1648,22 +1693,27 @@ function findBlockEntry(block, name) {
  * @param {string} name
  * @param {EvaluatedValue} value
  * @param {SourceLocation} loc
+ * @param {KeyValueNode} [existing] Entry already found for `name`
  */
-function setBlockEntry(block, name, value, loc) {
-    const existing = findBlockEntry(block, name);
+function setBlockEntry(block, name, value, loc, existing = findBlockEntry(block, name)) {
     if (existing !== undefined) {
         existing.value = value;
         return;
     }
 
-    block.body.push(
-        createKeyValueNode(
-            createKeyPathNode([createIdentifierNode(name, loc)], loc),
-            "=",
-            value,
-            loc,
-        ),
+    const statement = createKeyValueNode(
+        createKeyPathNode([createIdentifierNode(name, loc)], loc),
+        "=",
+        value,
+        loc,
     );
+    block.body.push(statement);
+
+    const index = blockEntryIndexes.get(block);
+    if (index !== undefined) {
+        index.entries.set(name, statement);
+        index.length = block.body.length;
+    }
 }
 
 /**
@@ -1680,12 +1730,34 @@ function applyBlockAssignment(block, name, op, value, loc) {
         if (existing?.value.type === "array") {
             existing.value.values.push(value);
         } else {
-            setBlockEntry(block, name, createArrayLiteralNode([value], loc), loc);
+            setBlockEntry(block, name, createArrayLiteralNode([value], loc), loc, existing);
         }
         return;
     }
 
-    setBlockEntry(block, name, value, loc);
+    setBlockEntry(block, name, value, loc, existing);
+}
+
+/**
+ * @param {EvaluatedValue} value
+ * @returns {EvaluatedValue}
+ */
+function cloneLeafValue(value) {
+    if (value.type === "string") {
+        return { ...value, chunks: [...value.chunks] };
+    }
+
+    return { ...value };
+}
+
+/**
+ * @param {KeyComponent[]} segments
+ * @returns {KeyComponent[]}
+ */
+function cloneKeySegments(segments) {
+    return segments.map((segment) =>
+        segment.type === "string" ? { ...segment, chunks: [...segment.chunks] } : { ...segment },
+    );
 }
 
 /**

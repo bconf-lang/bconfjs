@@ -350,6 +350,34 @@ describe("Variables", () => {
         );
     });
 
+    test("path writes in a nested block shadow parent variables", async () => {
+        assert.deepEqual(
+            await evalSource(`
+                    $x = { a = 1 }
+                    block {
+                        $x.a = 2
+                        inner = $x.a
+                    }
+                    outer = $x.a
+                `),
+            { block: { inner: 2 }, outer: 1 },
+        );
+    });
+
+    test("appends in a nested block shadow parent variables", async () => {
+        assert.deepEqual(
+            await evalSource(`
+                    $list = [1]
+                    block {
+                        $list << 2
+                        inner = $list
+                    }
+                    outer = $list
+                `),
+            { block: { inner: [1, 2] }, outer: [1] },
+        );
+    });
+
     test("writes through variable keys at any path position", async () => {
         assert.deepEqual(
             await evalSource(`
@@ -422,6 +450,19 @@ describe("Variables", () => {
                     source = $cfg.nested.x
                 `),
             { copy: { nested: { x: 2 } }, source: 1 },
+        );
+    });
+
+    test("variable copies do not share nested values", async () => {
+        assert.deepEqual(
+            await evalSource(`
+                    $a = { k = 1 }
+                    $b = $a
+                    $b.k = 2
+                    original = $a.k
+                    copy = $b.k
+                `),
+            { original: 1, copy: 2 },
         );
     });
 
@@ -585,6 +626,74 @@ describe("Blocks", () => {
                     outer = $x
                 `),
             { items: [1, { inner: 2 }], outer: 1 },
+        );
+    });
+
+    test("reassigning an early key keeps its position in large blocks", async () => {
+        const result = (await evalSource(`
+                    k0 = 0
+                    k1 = 1
+                    k2 = 2
+                    k3 = 3
+                    k4 = 4
+                    k5 = 5
+                    k6 = 6
+                    k7 = 7
+                    k8 = 8
+                    k9 = 9
+                    k10 = 10
+                    k11 = 11
+                    k0 = 100
+                `)) as Record<string, unknown>;
+
+        assert.deepEqual(result, {
+            k0: 100,
+            k1: 1,
+            k2: 2,
+            k3: 3,
+            k4: 4,
+            k5: 5,
+            k6: 6,
+            k7: 7,
+            k8: 8,
+            k9: 9,
+            k10: 10,
+            k11: 11,
+        });
+        assert.deepEqual(Object.keys(result).slice(0, 2), ["k0", "k1"]);
+        assert.equal(Object.keys(result).length, 12);
+    });
+
+    test("appends and conditional assignments target existing keys in large blocks", async () => {
+        assert.deepEqual(
+            await evalSource(`
+                    k0 = 0
+                    k1 = 1
+                    k2 = 2
+                    k3 = 3
+                    k4 = 4
+                    k5 = 5
+                    k6 = 6
+                    k7 = 7
+                    k8 = 8
+                    list << 1
+                    k0 ?= 99
+                    missing ?= 7
+                    list << 2
+                `),
+            {
+                k0: 0,
+                k1: 1,
+                k2: 2,
+                k3: 3,
+                k4: 4,
+                k5: 5,
+                k6: 6,
+                k7: 7,
+                k8: 8,
+                list: [1, 2],
+                missing: 7,
+            },
         );
     });
 });

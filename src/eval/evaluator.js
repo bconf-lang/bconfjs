@@ -31,11 +31,11 @@
  *   DirectiveFn,
  *   DirectiveResult,
  *   EvaluatedValue,
- *   EvaluationContext,
  *   EvaluatorOpts,
  *   ExportedVariable,
  *   FileEvaluation,
  *   FileLoader,
+ *   FunctionContext,
  *   LoadedFile,
  *   ModifierFn,
  *   ResolvedObject,
@@ -59,6 +59,7 @@ import { defaultFileLoader } from "#default-loader";
 import { BconfError, attachFilename } from "../diagnostics/errors.js";
 import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
 import { isVariableShorthand, keyComponentName, primitiveToString, stringValue } from "./utils.js";
+import { toEvaluatedValue, toResolvedValue, unsupportedNode } from "./values.js";
 
 /**
  * @typedef {object} Assignment
@@ -108,91 +109,11 @@ function createRootBlock() {
 }
 
 /**
- * Only reachable with nodes built by hand, such as the result of a custom directive.
- *
- * @param {{ type?: string; loc?: SourceLocation }} node
- * @returns {BconfError}
- */
-function unsupportedNode(node) {
-    return new BconfError(
-        "eval.invalid-node",
-        { detail: `unsupported type ${quoteLiteral(node.type)}` },
-        { loc: node.loc },
-    );
-}
-
-/**
- * @param {EvaluatedValue} value
- * @returns {ResolvedValue}
- */
-function toResolvedValue(value) {
-    switch (value.type) {
-        case "string":
-            return stringValue(value);
-        case "int":
-        case "float":
-            return value.value;
-        case "boolean":
-            return value.value;
-        case "null":
-            return null;
-        case "array":
-            return /** @type {EvaluatedValue[]} */ (value.values).map(toResolvedValue);
-        case "block": {
-            /** @type {Record<string, ResolvedValue>} */
-            const result = {};
-
-            for (const statement of value.body) {
-                if (statement.type !== "keyValue") {
-                    continue;
-                }
-
-                const segment = statement.path.segments[0];
-                if (segment === undefined || segment.type === "indexKey") {
-                    continue;
-                }
-
-                result[keyComponentName(segment)] = toResolvedValue(
-                    /** @type {EvaluatedValue} */ (statement.value),
-                );
-            }
-
-            return result;
-        }
-        default:
-            throw unsupportedNode(value);
-    }
-}
-
-/**
  * @param {unknown} error
  * @returns {error is BconfError}
  */
 function isBconfError(error) {
     return error instanceof BconfError;
-}
-
-/**
- * @param {unknown} value
- * @returns {value is EvaluatedValue}
- */
-function isEvaluatedValue(value) {
-    if (typeof value !== "object" || value === null) {
-        return false;
-    }
-
-    switch (/** @type {{ type?: string }} */ (value).type) {
-        case "string":
-        case "int":
-        case "float":
-        case "boolean":
-        case "null":
-        case "array":
-        case "block":
-            return true;
-        default:
-            return false;
-    }
 }
 
 class EvaluationRuntime {
@@ -926,28 +847,24 @@ export class Evaluator {
             }
         }
 
-        const context = this.#context(node.loc, scope, isBuiltin(modifier));
         let result;
         try {
-            result = await modifier(args, context);
+            if (isBuiltin(modifier)) {
+                return await /** @type {BuiltinModifierFn} */ (modifier)(
+                    args,
+                    this.#builtinContext(node.loc, scope),
+                );
+            }
+
+            result = await /** @type {ModifierFn} */ (modifier)(args.map(toResolvedValue), {
+                ...this.#functionContext(node.loc),
+                args,
+            });
         } catch (error) {
             throw this.#wrapThrown("modifier", node.name, node.loc, error);
         }
 
-        if (!isEvaluatedValue(result)) {
-            throw new BconfError(
-                "eval.invalid-result",
-                {
-                    kind: "modifier",
-                    name: node.name,
-                    expected: "a value",
-                    actual: describeValue(result),
-                },
-                { loc: node.loc },
-            );
-        }
-
-        return result;
+        return this.#toNode(result, "modifier", node.name, node.loc);
     }
 
     /**
@@ -1054,32 +971,54 @@ export class Evaluator {
             throw new BconfError("eval.unknown-directive", { name: node.name }, { loc: node.loc });
         }
 
-        const context = this.#context(node.loc, scope, isBuiltin(directive));
         try {
-            return await directive(node.args, context);
+            if (isBuiltin(directive)) {
+                return await /** @type {BuiltinDirectiveFn} */ (directive)(
+                    node.args,
+                    this.#builtinContext(node.loc, scope),
+                );
+            }
+
+            return await /** @type {DirectiveFn} */ (directive)(node.args, {
+                ...this.#functionContext(node.loc),
+                evaluate: (expression) => this.#evaluateExpression(expression, scope),
+                resolve: async (expression) =>
+                    toResolvedValue(await this.#evaluateExpression(expression, scope)),
+                toNode: (value) => this.#toNode(value, "directive", node.name, node.loc),
+            });
         } catch (error) {
             throw this.#wrapThrown("directive", node.name, node.loc, error);
         }
     }
 
     /**
-     * Builds the context passed to a function. Custom functions get only the public members;
-     * built-ins also get the evaluator internals.
+     * Converts a plain value from a custom function to an evaluated node. Its blocks get a scope,
+     * which marks them as evaluated so they are not evaluated again.
+     *
+     * @param {ResolvedValue} value
+     * @param {"modifier" | "directive"} kind
+     * @param {string} name
+     * @param {SourceLocation} loc
+     * @returns {EvaluatedValue}
+     */
+    #toNode(value, kind, name, loc) {
+        return toEvaluatedValue(value, loc, {
+            kind,
+            name,
+            onBlock: (block) => {
+                this.#runtime.setBlockScope(block, new Scope());
+            },
+        });
+    }
+
+    /**
+     * Builds the context members shared by custom modifiers and directives.
      *
      * @param {SourceLocation} loc
-     * @param {Scope} scope
-     * @param {boolean} builtin
-     * @returns {BuiltinContext}
+     * @returns {FunctionContext}
      */
-    #context(loc, scope, builtin) {
-        /**
-         * @param {Expression} node
-         * @returns {Promise<EvaluatedValue>}
-         */
-        const evaluate = (node) => this.#evaluateExpression(node, scope);
-
-        /** @type {EvaluationContext} */
-        const context = {
+    #functionContext(loc) {
+        return {
             loc,
             env: this.#runtime.env,
             state: this.#runtime.state,
@@ -1092,20 +1031,23 @@ export class Evaluator {
             fail: (message, opts) => {
                 throw new BconfError("eval.custom", { message }, { loc, ...opts });
             },
-            evaluate,
-            resolve: evaluate,
             lookup: async (path) => {
                 const value = await this.#lookupNode(path, loc);
                 return value === undefined ? undefined : toResolvedValue(value);
             },
         };
+    }
 
-        if (!builtin) {
-            return /** @type {BuiltinContext} */ (context);
-        }
-
+    /**
+     * @param {SourceLocation} loc
+     * @param {Scope} scope
+     * @returns {BuiltinContext}
+     */
+    #builtinContext(loc, scope) {
         return {
-            ...context,
+            loc,
+            env: this.#runtime.env,
+            evaluate: (node) => this.#evaluateExpression(node, scope),
             evaluateFile: (specifier) =>
                 this.#evaluateFileIn(
                     this.#filename === undefined ? this.#chain : [...this.#chain, this.#filename],

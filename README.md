@@ -58,17 +58,41 @@ const config = await bconf.load("config.bconf", {
 
 ### Custom modifiers and directives
 
-Custom functions receive a context with these members:
+Custom modifiers take and return plain JavaScript values:
 
-- `loc`: the source location of the call.
-- `env`: the `env` option.
-- `state`: the `state` option.
-- `filename`: the filename of the document being evaluated.
-- `fail(message, opts?)`: throws a `BconfError` with code `"eval.custom"`.
-- `evaluate(node)`: evaluates an expression node in the current scope.
-- `resolve(node)`: evaluates an expression node in the current scope.
-- `lookup(path)`: reads a key path from the document root. Returns a plain value, or `undefined`
-  when the key does not exist.
+```js
+const config = await bconf.evaluate(document, {
+    modifiers: {
+        double: ([value]) => value * 2,
+        server: ([host], ctx) => ({ host, debug: ctx.env.DEBUG === "1" }),
+    },
+});
+```
+
+Whole numbers become ints and other numbers become floats, so a modifier cannot return `2.0` as a
+float.
+
+Custom directives receive raw argument nodes and return nodes. Use `resolve` for plain values and
+`toNode` to convert a plain value back to a node:
+
+```js
+const config = await bconf.evaluate(document, {
+    directives: {
+        // `@retry 3` adds a `retry` block to the document.
+        retry: async ([limit], ctx) => ctx.toNode({ retry: { limit: await ctx.resolve(limit) } }),
+    },
+});
+```
+
+Contexts have these members:
+
+- Shared: `loc`, `env`, `state`, `filename`, `fail(message, opts?)`, `lookup(path)`. `fail` throws
+  a `BconfError` with code `"eval.custom"`. `lookup` reads a key path from the document root and
+  returns a plain value, or `undefined` when the key does not exist.
+- Modifiers: `args`, the evaluated argument nodes. Use it when a modifier needs the int/float
+  distinction or argument locations.
+- Directives: `evaluate(node)` returns the evaluated node, `resolve(node)` returns the plain value,
+  and `toNode(value)` converts a plain value to a node located at `loc`.
 
 ### Subpath API
 

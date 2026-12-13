@@ -38,20 +38,48 @@ export type FileLoader = (specifier: string, from: string | undefined) => MaybeP
 export type EvaluationState = Record<string, unknown>;
 
 /**
- * Context passed to custom modifiers and directives.
+ * Members shared by every custom modifier and directive context.
  *
- * `evaluate` and `resolve` evaluate an expression node in the current scope. `lookup` reads a key
- * path from the document root and returns a plain JavaScript value.
+ * `lookup` reads a key path from the document root and returns a plain JavaScript value.
  */
-export type EvaluationContext = {
+export type FunctionContext = {
+    /** Source location of the call. */
     loc: SourceLocation;
+    /** The `env` option. */
     env: Record<string, string | undefined>;
+    /** The mutable `state` option. */
     state: EvaluationState;
+    /** Filename of the document being evaluated. */
     filename: string | undefined;
+    /** Throws a `BconfError` with code `"eval.custom"`. */
     fail(message: string, opts?: { related?: RelatedInformation[]; cause?: unknown }): never;
-    evaluate(node: Expression): Promise<EvaluatedValue>;
-    resolve(node: Expression): Promise<EvaluatedValue>;
+    /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
     lookup(path: string): Promise<ResolvedValue | undefined>;
+};
+
+/**
+ * Context passed to custom modifiers.
+ *
+ * `args` holds the evaluated argument nodes. Use it when a modifier needs the int/float distinction
+ * or argument locations.
+ */
+export type ModifierContext = FunctionContext & {
+    args: EvaluatedValue[];
+};
+
+/**
+ * Context passed to custom directives.
+ *
+ * Directives receive raw argument nodes and return nodes. `evaluate` and `resolve` evaluate a node
+ * in the calling scope; `toNode` converts a plain value to a node located at `loc`.
+ */
+export type DirectiveContext = FunctionContext & {
+    /** Evaluates an expression in the calling scope and returns the evaluated node. */
+    evaluate(node: Expression): Promise<EvaluatedValue>;
+    /** Evaluates an expression in the calling scope and returns the plain value. */
+    resolve(node: Expression): Promise<ResolvedValue>;
+    /** Converts a plain value to an evaluated node located at `loc`. */
+    toNode(value: ResolvedValue): EvaluatedValue;
 };
 
 export type ExportedVariable = {
@@ -65,16 +93,18 @@ export type FileEvaluation = {
     exports: ReadonlyMap<string, ExportedVariable>;
 };
 
+/** A custom modifier. Arguments and the return value are plain JavaScript values. */
 export type ModifierFn = (
-    args: EvaluatedValue[],
-    ctx: EvaluationContext,
-) => MaybePromise<EvaluatedValue>;
+    args: ResolvedValue[],
+    ctx: ModifierContext,
+) => MaybePromise<ResolvedValue>;
 
 export type DirectiveResult = Statement | Expression | DocumentNode | undefined;
 
+/** A custom directive. Arguments and the result are AST nodes. */
 export type DirectiveFn = (
     args: (IdentifierNode | Expression)[],
-    ctx: EvaluationContext,
+    ctx: DirectiveContext,
 ) => MaybePromise<DirectiveResult>;
 
 declare const builtin: unique symbol;

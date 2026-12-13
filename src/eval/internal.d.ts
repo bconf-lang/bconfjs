@@ -3,13 +3,15 @@ import type { SourceLocation } from "../diagnostics/index.d.ts";
 import type {
     DirectiveResult,
     EvaluatedValue,
-    EvaluationContext,
     FileEvaluation,
+    FunctionContext,
     MaybePromise,
 } from "./types.d.ts";
 
 /** Context passed to the built-in modifiers and directives, which need evaluator internals. */
-export type BuiltinContext = EvaluationContext & {
+export type BuiltinContext = Pick<FunctionContext, "loc" | "env"> & {
+    /** Evaluates an expression in the calling scope and returns the evaluated node. */
+    evaluate(node: Expression): Promise<EvaluatedValue>;
     evaluateFile(specifier: string): Promise<FileEvaluation>;
     exportVariable(name: string, loc?: SourceLocation): void;
     runVariableDeclarations(block: BlockLiteralNode): Promise<void>;

@@ -29,7 +29,6 @@
  * } from "./internal.d.ts"
  * @import {
  *   DirectiveFn,
- *   DirectiveResult,
  *   EvaluatedValue,
  *   EvaluatorOpts,
  *   ExportedVariable,
@@ -587,62 +586,22 @@ export class Evaluator {
      * @returns {Promise<void>}
      */
     async #evaluateDirectiveStatement(statement, output, scope) {
-        const rawResult = /** @type {unknown} */ (await this.#callDirective(statement, scope));
+        const result = await this.#callDirective(statement, scope);
 
-        if (rawResult === undefined) {
+        if (result === undefined) {
             return;
         }
 
-        if (rawResult === null || typeof rawResult !== "object") {
-            throw new BconfError(
-                "eval.invalid-result",
-                {
-                    kind: "directive",
-                    name: statement.name,
-                    expected: "a statement, block, document, or nothing",
-                    actual: describeValue(rawResult),
-                },
-                { loc: this.#at(statement) },
-            );
+        if (result.type !== "block") {
+            throw this.#invalidDirectiveResult(statement, "a block or nothing", result.type);
         }
 
-        const result = /** @type {NonNullable<DirectiveResult>} */ (rawResult);
-
-        if (result.type === "doc") {
-            await this.#evaluateStatements(result.body, output, scope);
+        if (this.#runtime.getBlockScope(result) !== undefined) {
+            await this.#mergeBlockValue(result, output, scope);
             return;
         }
 
-        if (result.type === "block") {
-            if (this.#runtime.getBlockScope(result) !== undefined) {
-                await this.#mergeBlockValue(result, output, scope);
-                return;
-            }
-
-            await this.#evaluateStatements(result.body, output, scope);
-            return;
-        }
-
-        if (
-            result.type === "keyValue" ||
-            result.type === "directive" ||
-            result.type === "spread" ||
-            result.type === "badStatement"
-        ) {
-            await this.#evaluateStatements([result], output, scope);
-            return;
-        }
-
-        throw new BconfError(
-            "eval.invalid-result",
-            {
-                kind: "directive",
-                name: statement.name,
-                expected: "a statement, block, document, or nothing",
-                actual: result.type,
-            },
-            { loc: this.#at(statement) },
-        );
+        await this.#evaluateStatements(result.body, output, scope);
     }
 
     /**
@@ -977,53 +936,14 @@ export class Evaluator {
      * @returns {Promise<EvaluatedValue>}
      */
     async #evaluateDirectiveValue(node, scope) {
-        const rawResult = /** @type {unknown} */ (await this.#callDirective(node, scope));
+        const result = await this.#callDirective(node, scope);
 
-        if (rawResult === undefined) {
+        if (result === undefined) {
             return createNullLiteralNode(node.start);
-        }
-
-        if (rawResult === null || typeof rawResult !== "object") {
-            throw new BconfError(
-                "eval.invalid-result",
-                {
-                    kind: "directive",
-                    name: node.name,
-                    expected: "a value node",
-                    actual: describeValue(rawResult),
-                },
-                { loc: this.#at(node) },
-            );
-        }
-
-        const result = /** @type {NonNullable<DirectiveResult>} */ (rawResult);
-
-        if (result.type === "doc") {
-            return this.#evaluateBlockValue(
-                createBlockLiteralNode(result.body, result.start),
-                scope,
-            );
         }
 
         if (result.type === "block" && this.#runtime.getBlockScope(result) !== undefined) {
             return this.#cloneValue(result);
-        }
-
-        if (
-            result.type === "keyValue" ||
-            result.type === "spread" ||
-            result.type === "badStatement"
-        ) {
-            throw new BconfError(
-                "eval.invalid-result",
-                {
-                    kind: "directive",
-                    name: node.name,
-                    expected: "a value node",
-                    actual: result.type,
-                },
-                { loc: this.#at(node) },
-            );
         }
 
         return this.#evaluateExpression(result, scope);
@@ -1031,8 +951,26 @@ export class Evaluator {
 
     /**
      * @param {DirectiveNode} node
+     * @param {string} expected
+     * @param {string} actual
+     * @returns {BconfError}
+     */
+    #invalidDirectiveResult(node, expected, actual) {
+        return new BconfError(
+            "eval.invalid-result",
+            { kind: "directive", name: node.name, expected, actual },
+            { loc: this.#at(node) },
+        );
+    }
+
+    /**
+     * Calls a directive and checks its result. A directive may return nothing, a literal node, or a
+     * document, which counts as a block with its body. The node is returned unevaluated, so its
+     * dynamic parts are resolved in the scope of the call.
+     *
+     * @param {DirectiveNode} node
      * @param {Scope} scope
-     * @returns {Promise<DirectiveResult>}
+     * @returns {Promise<EvaluatedValue | undefined>}
      */
     async #callDirective(node, scope) {
         const name = node.name.startsWith("@") ? node.name.slice(1) : node.name;
@@ -1045,27 +983,61 @@ export class Evaluator {
             );
         }
 
+        /** @type {unknown} */
+        let returned;
         try {
             if (isBuiltin(directive)) {
-                return await /** @type {BuiltinDirectiveFn} */ (directive)(
+                returned = await /** @type {BuiltinDirectiveFn} */ (directive)(
                     node.args,
                     this.#builtinContext(node.start, scope),
                 );
+            } else {
+                returned = await /** @type {DirectiveFn} */ (directive)(
+                    node.args,
+                    this.#functionContext(node.start, {
+                        evaluate: (expression) => this.#evaluateExpression(expression, scope),
+                        resolve: async (expression) =>
+                            toResolvedValue(await this.#evaluateExpression(expression, scope)),
+                        toNode: (value) => this.#toNode(value, "directive", node.name, node.start),
+                    }),
+                );
             }
-
-            return await /** @type {DirectiveFn} */ (directive)(
-                node.args,
-                this.#functionContext(node.start, {
-                    // Copied because the result can hold containers shared with other importers.
-                    evaluate: async (expression) =>
-                        this.#cloneValue(await this.#evaluateExpression(expression, scope)),
-                    resolve: async (expression) =>
-                        toResolvedValue(await this.#evaluateExpression(expression, scope)),
-                    toNode: (value) => this.#toNode(value, "directive", node.name, node.start),
-                }),
-            );
         } catch (error) {
             throw this.#wrapThrown("directive", node.name, node.start, error);
+        }
+
+        if (returned === undefined) {
+            return undefined;
+        }
+
+        // Custom directives are plain JavaScript, so they can return anything.
+        if (returned === null || typeof returned !== "object") {
+            throw this.#invalidDirectiveResult(
+                node,
+                "a primitive, block, array, document, or nothing",
+                describeValue(returned),
+            );
+        }
+
+        const result = /** @type {Statement | Expression | DocumentNode} */ (returned);
+
+        switch (result.type) {
+            case "string":
+            case "int":
+            case "float":
+            case "boolean":
+            case "null":
+            case "array":
+            case "block":
+                return result;
+            case "doc":
+                return createBlockLiteralNode(result.body, result.start);
+            default:
+                throw this.#invalidDirectiveResult(
+                    node,
+                    "a primitive, block, array, document, or nothing",
+                    typeof result.type === "string" ? result.type : describeValue(returned),
+                );
         }
     }
 

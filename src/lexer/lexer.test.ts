@@ -44,7 +44,7 @@ function assertTokens(actual: Token[] | { tokens: Token[] }, expected: ExpectedT
 function expectTokens(
     input: string,
     expected: ExpectedToken[],
-    opts: LexerOpts = { recover: true },
+    opts: LexerOpts = { recover: true, comments: true },
 ): void {
     assertTokens(new Lexer(input, opts).tokenize(), expected);
 }
@@ -2215,6 +2215,32 @@ describe("Edge cases", () => {
 });
 
 describe("Lexer options", () => {
+    test("creates no tokens for comments by default", () => {
+        expectTokens(
+            "// one\na = 1// two\r\n// three",
+            [
+                t(TokenTypes.Newline, "\n", 6),
+                t(TokenTypes.Identifier, "a", 7),
+                t(TokenTypes.AssignOp, "=", 9),
+                t(TokenTypes.Integer, "1", 11),
+                t(TokenTypes.Newline, "\r\n", 18),
+                t(TokenTypes.EOF, "", 28),
+            ],
+            {},
+        );
+    });
+
+    test("reports illegal characters in comments that get no tokens", () => {
+        const source = "// a\x07b\x08\na";
+        const { tokens, diagnostics } = new Lexer(source, { recover: true }).tokenize();
+
+        expect(() => new Lexer(source).tokenize()).toThrow(/in a comment/);
+        expect(tokens.map((token) => token.type)).toStrictEqual(["Newline", "Identifier", "EOF"]);
+        expect(diagnostics).toStrictEqual(
+            new Lexer(source, { recover: true, comments: true }).tokenize().diagnostics,
+        );
+    });
+
     test("throws on an illegal token by default", () => {
         expect(() => new Lexer("\x00").tokenize()).toThrow(/Unexpected character/);
         expect(() => new Lexer("\x00").nextToken()).toThrow(/Unexpected character/);

@@ -276,7 +276,7 @@ export function parseKeyPath(source) {
         });
     }
 
-    const next = cursor.peek();
+    const next = cursor.found;
     if (next.type !== TokenTypes.EOF) {
         cursor.raise(next, "syntax.expected-token", {
             expected: "the end of the key path",
@@ -299,12 +299,14 @@ export function parseKeyPath(source) {
  */
 class TokenCursor {
     /** @type {readonly Token[]} */ #tokens;
+    /** @type {string} */ #source;
     /** @type {LineIndex} */ #lines;
     /** @type {string | undefined} */ #filename;
     /** @type {boolean} */ #endPositions;
     /** @type {boolean} */ #recover;
     /** @type {number} */ #pos = 0;
     /** @type {number} */ #end = 0;
+    /** @type {number} Last position that comments were read up to */ #commentsRead = -1;
     /** @type {Container[]} Open containers, the current one last */ #containers = [DOCUMENT];
     /** @type {number | null} */ #lastErrorOffset = null;
     /** @type {number} */ maxDepth;
@@ -318,6 +320,7 @@ class TokenCursor {
      */
     constructor(tokens, source, opts = {}) {
         this.#tokens = tokens;
+        this.#source = source;
         this.#lines = new LineIndex(source);
         this.#recover = opts.recover ?? false;
         this.#endPositions = opts.endPositions ?? false;
@@ -347,11 +350,38 @@ class TokenCursor {
         return token;
     }
 
+    /**
+     * What comes next in the source, for errors. This is the current token, unless there is a
+     * comment before it that the lexer made no token for. Errors are then the same with and without
+     * the `comments` option.
+     *
+     * @returns {Token}
+     */
+    get found() {
+        const token = this.peek();
+        const previous = this.#tokens[this.#pos - 1];
+        const start = previous === undefined ? 0 : previous.offset + previous.literal.length;
+
+        if (this.#commentsRead === this.#pos || token.offset === start) {
+            return token;
+        }
+
+        const gap = this.#source.slice(start, token.offset).trimStart();
+        return gap.startsWith("//")
+            ? { type: TokenTypes.Comment, literal: "//", offset: token.offset - gap.length }
+            : token;
+    }
+
+    /** Marks the comments before the current token as read, so `found` is the token itself. */
+    passComments() {
+        this.#commentsRead = this.#pos;
+    }
+
     /** @returns {boolean} Whether whitespace comes before the current token. */
     isAfterGap() {
         const previous = this.#tokens[this.#pos - 1];
         return (
-            previous !== undefined && this.peek().offset > previous.offset + previous.literal.length
+            previous !== undefined && this.found.offset > previous.offset + previous.literal.length
         );
     }
 
@@ -427,7 +457,7 @@ class TokenCursor {
      * @returns {BadExpression}
      */
     fail(code, params, related, stop) {
-        const token = this.peek();
+        const token = this.found;
 
         // The lexer already reported an illegal token.
         if (token.type !== TokenTypes.Illegal) {
@@ -447,7 +477,7 @@ class TokenCursor {
      * @returns {BadExpression}
      */
     expected(code) {
-        return this.fail(code, { found: describeToken(this.peek()) });
+        return this.fail(code, { found: describeToken(this.found) });
     }
 
     /**
@@ -703,6 +733,7 @@ class Comments {
                 }
                 this.#newlines = 0;
             } else {
+                cursor.passComments();
                 return newline;
             }
         }
@@ -1128,7 +1159,7 @@ function readModifier(cursor) {
     if (open.type !== TokenTypes.LeftParen || cursor.isAfterGap()) {
         return cursor.fail("syntax.expected-token", {
             expected: "`(` immediately after the modifier name",
-            found: describeToken(open),
+            found: describeToken(cursor.found),
         });
     }
 

@@ -100,6 +100,7 @@ const Keyword = Object.freeze({
 export class Lexer {
     /** @type {string} */ #input;
     /** @type {boolean} */ #recover;
+    /** @type {boolean} */ #comments;
     /** @type {string | undefined} */ #filename;
     /** @type {LineIndex} */ #lines;
     /** @type {number} */ #offset = 0;
@@ -114,6 +115,7 @@ export class Lexer {
         this.#input = input;
         this.#lines = new LineIndex(input);
         this.#recover = opts.recover ?? false;
+        this.#comments = opts.comments ?? false;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
         this.#skipByteOrderMark();
     }
@@ -390,6 +392,23 @@ export class Lexer {
         return this.#createToken(TokenTypes.Text, lit, offset);
     }
 
+    /** Reads a comment without creating tokens. Invalid characters in it are still errors. */
+    #skipComment() {
+        let char = this.#peek();
+
+        while (char !== EOF && !this.#isNewline(char)) {
+            const offset = this.#offset;
+            this.#advance();
+
+            if (!isAllowedCommentChar(char)) {
+                const literal = this.#input.slice(offset, this.#offset);
+                this.#createIllegalToken(literal, offset, "comment");
+            }
+
+            char = this.#peek();
+        }
+    }
+
     /** @returns {string} */
     #readIdentifier() {
         const start = this.#offset;
@@ -510,6 +529,10 @@ export class Lexer {
             case Char.ForwardSlash:
                 if (this.#peek() === Char.ForwardSlash) {
                     this.#advance();
+                    if (!this.#comments) {
+                        this.#skipComment();
+                        return this.#readToken();
+                    }
                     this.#contextStack.push(LexerMode.Comment, StringTypes.None);
                     return this.#createToken(TokenTypes.Comment, "//", offset);
                 }

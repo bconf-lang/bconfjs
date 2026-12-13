@@ -55,6 +55,14 @@ export type LexerOpts = {
      */
     recover?: boolean;
 
+    /**
+     * Whether to create tokens for comments. They are checked either way, so an invalid character
+     * in a comment is always an error.
+     *
+     * @default false
+     */
+    comments?: boolean;
+
     /** Optional filename attached to diagnostics produced by the lexer. */
     filename?: string | URL | undefined;
 };

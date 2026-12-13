@@ -141,6 +141,10 @@ Set `endPositions: true` on the parser to add an `end` offset to every node, so
 `source.slice(node.start, node.end)` is the node's full source text. Without it nodes carry only
 `start`. A token ends at `token.offset + token.literal.length`.
 
+Set `comments: true` on the parser or lexer to keep comments, for tools such as formatters. Nodes
+then carry the comments around them, and the tokens include them. Without it comments are only
+checked, which uses less memory. Errors are the same either way.
+
 A `keyValue` node keeps the written form: `op` is `null` when no operator was written, as in `a`
 and `c { }`, and `value` is `null` only for a standalone key such as `a`, which means `true`.
 

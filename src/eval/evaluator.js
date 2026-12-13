@@ -43,11 +43,7 @@
  */
 
 import { Parser, parseKeyPath } from "../parser/parser.js";
-import {
-    createBlockLiteralNode,
-    createIdentifierNode,
-    createVariableKeyComponent,
-} from "../ast/builders.js";
+import { createIdentifierNode, createVariableKeyComponent } from "../ast/builders.js";
 import { builtinDirectives, builtinModifiers, isBuiltin } from "./builtins.js";
 import { defaultFileLoader } from "#default-loader";
 import { BconfError, attachFilename } from "../diagnostics/errors.js";
@@ -144,8 +140,9 @@ export class Evaluator {
 
     // Each document is evaluated by its own child evaluator, so one evaluator can run several at
     // once. The fields below belong to the document.
-    /** @type {readonly string[]} */ #chain = [];
+    /** @type {readonly string[]} Files being evaluated, ending with this one */ #chain = [];
     /** @type {LineIndex} */ #lines = new LineIndex("");
+    /** @type {number | undefined} Offset to report instead of the offsets of nodes */ #callStart;
     /** @type {BlockValue} */ #root = new BlockValue();
     /** @type {Map<string, Value>} */ #exports = new Map();
 
@@ -196,6 +193,7 @@ export class Evaluator {
     async evaluate(document) {
         const evaluator = new Evaluator({}, this);
         evaluator.#filename = this.#filename ?? document.filename;
+        evaluator.#chain = evaluator.#filename === undefined ? [] : [evaluator.#filename];
         /** @type {T} */
         const result = evaluator.#finish(await evaluator.#evaluateDocument(document));
         this.exports = evaluator.exports;
@@ -210,7 +208,7 @@ export class Evaluator {
      * @returns {Promise<T>}
      */
     async load(specifier) {
-        return this.#finish(await this.#evaluateFile(String(specifier), []));
+        return this.#finish(await this.#evaluateFile(String(specifier)));
     }
 
     /**
@@ -220,7 +218,7 @@ export class Evaluator {
      * @returns {Promise<FileEvaluation>}
      */
     async evaluateFile(specifier) {
-        const { block, exports } = await this.#evaluateFile(specifier, []);
+        const { block, exports } = await this.#evaluateFile(specifier);
         // A block value always becomes a block node.
         const root = /** @type {BlockLiteralNode} */ (toNode(block, 0));
         return { root, exports: plainExports(exports) };
@@ -256,11 +254,10 @@ export class Evaluator {
 
     /**
      * @param {string} specifier
-     * @param {readonly string[]} chain File ids being evaluated above the loaded file
      * @param {{ start: number }} [node] Node that loads the file, to locate errors
      * @returns {Promise<ImportedFile>}
      */
-    async #evaluateFile(specifier, chain, node) {
+    async #evaluateFile(specifier, node) {
         const from = this.#filename;
         const loc = () => node && this.#at(node);
 
@@ -286,12 +283,9 @@ export class Evaluator {
             );
         }
 
-        if (chain.includes(file.id)) {
-            throw new BconfError(
-                "eval.circular-file",
-                { chain: [...chain, file.id] },
-                { filename: file.id },
-            );
+        const chain = [...this.#chain, file.id];
+        if (this.#chain.includes(file.id)) {
+            throw new BconfError("eval.circular-file", { chain }, { filename: file.id });
         }
 
         let document = this.#documents.get(file.id);
@@ -312,7 +306,7 @@ export class Evaluator {
      * @returns {SourceLocation}
      */
     #at(node) {
-        return this.#lines.locationAt(node.start);
+        return this.#lines.locationAt(this.#callStart ?? node.start);
     }
 
     /**
@@ -826,7 +820,49 @@ export class Evaluator {
             return null;
         }
 
-        return result instanceof BlockValue ? result : this.#evaluate(result, scope);
+        if (result instanceof BlockValue) {
+            return result;
+        }
+
+        if (result.type === "doc") {
+            const block = new BlockValue();
+            await this.#evaluateReturnedDocument(result, node, new Scope(block, scope));
+            return block;
+        }
+
+        return this.#evaluate(result, scope);
+    }
+
+    /**
+     * Evaluates a document that a custom directive returned. One with a filename reports errors and
+     * resolves imports as that file. The offsets of one without a filename mean nothing to the
+     * reader, so its errors point at the call.
+     *
+     * @param {DocumentNode} document
+     * @param {DirectiveNode} call
+     * @param {Scope} scope
+     * @returns {Promise<void>}
+     */
+    async #evaluateReturnedDocument({ body, source, filename }, call, scope) {
+        const evaluator = new Evaluator({}, this);
+        evaluator.#filename = filename ?? this.#filename;
+        evaluator.#root = this.#root;
+        evaluator.#exports = this.#exports;
+
+        if (filename === undefined) {
+            evaluator.#chain = this.#chain;
+            evaluator.#lines = this.#lines;
+            evaluator.#callStart = this.#callStart ?? call.start;
+        } else {
+            evaluator.#chain = [...this.#chain, filename];
+            evaluator.#lines = new LineIndex(source);
+        }
+
+        try {
+            await evaluator.#evaluateStatements(body, scope);
+        } catch (error) {
+            throw evaluator.#attributeError(error);
+        }
     }
 
     /**
@@ -844,6 +880,10 @@ export class Evaluator {
         }
 
         if (!(result instanceof BlockValue)) {
+            if (result.type === "doc") {
+                return this.#evaluateReturnedDocument(result, node, scope);
+            }
+
             if (result.type !== "block") {
                 throw this.#invalidResult("directive", node, "a block or nothing", result.type);
             }
@@ -868,7 +908,7 @@ export class Evaluator {
      *
      * @param {DirectiveNode} node
      * @param {Scope} scope
-     * @returns {Promise<BlockValue | EvaluatedValue | undefined>}
+     * @returns {Promise<BlockValue | EvaluatedValue | DocumentNode | undefined>}
      */
     async #callDirective(node, scope) {
         const name = node.name.startsWith("@") ? node.name.slice(1) : node.name;
@@ -906,9 +946,8 @@ export class Evaluator {
             case "null":
             case "array":
             case "block":
-                return returned;
             case "doc":
-                return createBlockLiteralNode(returned.body, returned.start);
+                return returned;
             default:
                 if (returned === undefined) {
                     return undefined;
@@ -1033,12 +1072,7 @@ export class Evaluator {
             },
             env: this.#env,
             evaluate: (expression) => this.#evaluate(expression, scope),
-            evaluateFile: (specifier) =>
-                this.#evaluateFile(
-                    specifier,
-                    this.#filename === undefined ? this.#chain : [...this.#chain, this.#filename],
-                    node,
-                ),
+            evaluateFile: (specifier) => this.#evaluateFile(specifier, node),
             exportVariables: (block) => this.#exportVariables(block, scope, node),
             lookup: (path) => this.#lookup(path, node, node.args[0]),
         };

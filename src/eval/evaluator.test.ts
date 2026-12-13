@@ -84,6 +84,12 @@ function makeLoader(files: Record<string, string>): FileLoader {
     };
 }
 
+// Options with an `@part` directive that returns `source` parsed as a document.
+function returningDocument(source: string, filename?: string): EvaluatorOpts {
+    const document = new Parser(source, filename === undefined ? {} : { filename }).parseDocument();
+    return { filename: "/main.bconf", directives: { part: () => document } };
+}
+
 /**
  * @param {string[]} sources
  * @returns {FileLoader}
@@ -2208,6 +2214,96 @@ describe("Directives", () => {
                     },
                 }),
             ).toStrictEqual({ fromDoc: 7, value: 1 });
+        });
+
+        describe("Returned documents", () => {
+            test.each([
+                ["statement", "a = 1\n@part"],
+                ["value", "a = 1\nb = @part"],
+            ])(
+                "reports positions in the document's file when used as a %s",
+                async (_use, source) => {
+                    const part = "// comment\n\nfirst = 1\nkey = $missing";
+                    const error = await getRejection(
+                        evalSource(source, returningDocument(part, "/dir/part.bconf")),
+                    );
+
+                    expect(error.code).toBe("eval.undefined-variable");
+                    expect(error.filename).toBe("/dir/part.bconf");
+                    expect(error.loc).toStrictEqual({
+                        offset: part.indexOf("$missing"),
+                        row: 4,
+                        col: 7,
+                    });
+                },
+            );
+
+            test.each([
+                ["statement", "a = 1\n  @part"],
+                ["value", "a = 1\nb=@part"],
+            ])("points at the call without a filename when used as a %s", async (_use, source) => {
+                const error = await getRejection(
+                    evalSource(source, returningDocument("first = 1\n\n\nkey = $missing")),
+                );
+
+                expect(error.code).toBe("eval.undefined-variable");
+                expect(error.filename).toBe("/main.bconf");
+                expect(error.loc).toStrictEqual({
+                    offset: source.indexOf("@part"),
+                    row: 2,
+                    col: 3,
+                });
+            });
+
+            test("reports later errors in the calling file", async () => {
+                const source = "@part\nb = $missing";
+                const error = await getRejection(
+                    evalSource(source, returningDocument("a = 1", "/dir/part.bconf")),
+                );
+
+                expect(error.filename).toBe("/main.bconf");
+                expect(error.loc?.row).toBe(2);
+            });
+
+            test("shares the root, variables and exports of the calling document", async () => {
+                const part = '$$shared = $base\n@export { $$shared }\ncopy = ref("a")';
+                const evaluator = new Evaluator(returningDocument(part, "/dir/part.bconf"));
+
+                expect(
+                    await evaluator.evaluate(parse("$base = 2\na = 1\n@part\nb = $$shared")),
+                ).toStrictEqual({ a: 1, copy: 1, b: 2 });
+                expect(evaluator.exports).toStrictEqual(new Map([["$$shared", 2]]));
+            });
+
+            test.each([
+                ["/dir/part.bconf", "/dir/part.bconf"],
+                [undefined, "/main.bconf"],
+            ])("resolves imports of a document named %s from %s", async (filename, from) => {
+                const calls: unknown[] = [];
+
+                await evalSource("@part", {
+                    ...returningDocument('@import "./other.bconf"', filename),
+                    loadFile: (specifier, importer): LoadedFile => {
+                        calls.push([specifier, importer]);
+                        return { id: "/other.bconf", source: "a = 1" };
+                    },
+                });
+                expect(calls).toStrictEqual([["./other.bconf", from]]);
+            });
+
+            test.each(["/main.bconf", "/dir/part.bconf"])(
+                "rejects a document that imports %s, which is being evaluated",
+                async (path) => {
+                    const error = await getRejection(
+                        evalSource("@part", {
+                            ...returningDocument(`@import "${path}"`, "/dir/part.bconf"),
+                            loadFile: makeLoader({ "/main.bconf": "", "/dir/part.bconf": "" }),
+                        }),
+                    );
+
+                    expect(error.code).toBe("eval.circular-file");
+                },
+            );
         });
 
         test("accepts each literal node kind as a value", async () => {

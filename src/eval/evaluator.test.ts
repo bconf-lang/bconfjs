@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { parse } from "../parser/index.js";
-import { BconfError } from "../diagnostics/index.js";
+import { BconfError, ErrorCode } from "../diagnostics/index.js";
 import { Evaluator } from "./index.js";
 import {
     createArrayLiteralNode,
@@ -17,13 +18,40 @@ import {
     createTextChunk,
     createVariableKeyComponent,
 } from "../ast/builders.js";
-import type { EvaluatedValue, EvaluatorOpts } from "./types.d.ts";
+import type { DirectiveResult, EvaluatedValue, EvaluatorOpts, FileLoader } from "./types.d.ts";
 import type { KeyValueNode } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     const document = parse(source).document;
     return new Evaluator(opts).evaluate(document);
+}
+
+/**
+ * @param {Record<string, string>} files
+ * @returns {FileLoader}
+ */
+function makeLoader(files: Record<string, string>): FileLoader {
+    return (specifier) => {
+        const source = files[specifier];
+        if (source === undefined) {
+            throw new Error(`Missing test file ${specifier}`);
+        }
+        return { id: specifier, source };
+    };
+}
+
+/**
+ * @param {string[]} sources
+ * @returns {FileLoader}
+ */
+function makeSequenceLoader(sources: string[]): FileLoader {
+    let calls = 0;
+    return (specifier) => {
+        const source = sources[calls] ?? "";
+        calls += 1;
+        return { id: specifier, source };
+    };
 }
 
 /**
@@ -58,6 +86,82 @@ describe("Documents", () => {
         assert.deepEqual(await evalSource(""), {});
         assert.deepEqual(await evalSource("   \n\t\n// only a comment\n"), {});
         assert.deepEqual(await evalSource(";;;\na = 1;;;\n;;;"), { a: 1 });
+    });
+});
+
+describe("File evaluation", () => {
+    test("reparses a file when the loader returns different source", async () => {
+        const evaluator = new Evaluator({ loadFile: makeSequenceLoader(["v = 1", "v = 2"]) });
+
+        assert.deepEqual(await evaluator.load("config"), { v: 1 });
+        assert.deepEqual(await evaluator.load("config"), { v: 2 });
+    });
+
+    test("evaluates a shared file concurrently without a false circular error", async () => {
+        const files: Record<string, string> = {
+            a: '@import "shared"\na = 1',
+            b: '@import "shared"\nb = 1',
+            shared: "@wait\nshared = true",
+        };
+        const evaluator = new Evaluator({
+            loadFile: makeLoader(files),
+            directives: {
+                wait: async (): Promise<undefined> => {
+                    await delay(10);
+                    return undefined;
+                },
+            },
+        });
+
+        const [first, second] = await Promise.all([evaluator.load("a"), evaluator.load("b")]);
+
+        assert.deepEqual(first, { shared: true, a: 1 });
+        assert.deepEqual(second, { shared: true, b: 1 });
+    });
+
+    test("evaluates the same file concurrently from a directive", async () => {
+        const files: Record<string, string> = { "/shared": "shared = true" };
+        const evaluator = new Evaluator({
+            filename: "/main",
+            loadFile: makeLoader(files),
+            directives: {
+                twice: async (_args, ctx): Promise<DirectiveResult> => {
+                    const results = await Promise.all([
+                        ctx.evaluateFile("/shared"),
+                        ctx.evaluateFile("/shared"),
+                    ]);
+                    return createIntLiteralNode(results.length, ctx.loc);
+                },
+            },
+        });
+
+        assert.deepEqual(await evaluator.evaluate(parse("value = @twice").document), {
+            value: 2,
+        });
+    });
+
+    test("loads a file whose own filename was given", async () => {
+        const evaluator = new Evaluator({
+            filename: "/a",
+            loadFile: makeLoader({ "/a": "a = 1" }),
+        });
+
+        assert.deepEqual(await evaluator.load("/a"), { a: 1 });
+    });
+
+    test("still rejects real circular file evaluation", async () => {
+        const files: Record<string, string> = {
+            "/a": '@import "/b"',
+            "/b": '@import "/a"',
+        };
+        const evaluator = new Evaluator({ loadFile: makeLoader(files) });
+
+        await assert.rejects(evaluator.load("/a"), (error) => {
+            assert.ok(error instanceof BconfError);
+            assert.equal(error.code, ErrorCode.EVAL_CIRCULAR_FILE);
+            assert.equal(error.message, "Circular file evaluation: /a -> /b -> /a");
+            return true;
+        });
     });
 });
 
@@ -780,6 +884,27 @@ describe("Modifiers", () => {
             });
         });
 
+        test("rejects null and undefined modifier results at the call location", async () => {
+            await Promise.all(
+                [null, undefined].map((result) =>
+                    assert.rejects(
+                        evalSource("value = invalid()", {
+                            modifiers: {
+                                // @ts-expect-error intentionally forcing the incorrect type
+                                invalid: () => result,
+                            },
+                        }),
+                        (error) => {
+                            assert.ok(error instanceof BconfError);
+                            assert.equal(error.code, ErrorCode.EVAL_MODIFIER_INVALID_RESULT);
+                            assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
+                            return true;
+                        },
+                    ),
+                ),
+            );
+        });
+
         test("throws for unknown modifiers", async () => {
             await assert.rejects(evalSource("value = nope()"), /Unknown modifier/);
         });
@@ -1020,6 +1145,51 @@ describe("Directives", () => {
                         makeEntry("fromKeyValue", createIntLiteralNode(3, ctx.loc), ctx.loc),
                 },
             });
+        });
+
+        test("rejects null and primitive statement directive results", async () => {
+            await Promise.all(
+                [null, 42].map((result) =>
+                    assert.rejects(
+                        evalSource("@invalid", {
+                            directives: {
+                                // @ts-expect-error intentionally forcing the incorrect type
+                                invalid: () => result,
+                            },
+                        }),
+                        (error) => {
+                            assert.ok(error instanceof BconfError);
+                            assert.equal(
+                                error.code,
+                                ErrorCode.EVAL_DIRECTIVE_INVALID_STATEMENT_RESULT,
+                            );
+                            assert.deepEqual(error.loc, { offset: 0, row: 1, col: 1 });
+                            return true;
+                        },
+                    ),
+                ),
+            );
+        });
+
+        test("rejects null and primitive value directive results", async () => {
+            await Promise.all(
+                [null, 42].map((result) =>
+                    assert.rejects(
+                        evalSource("value = @invalid", {
+                            directives: {
+                                // @ts-expect-error intentionally forcing the incorrect type
+                                invalid: () => result,
+                            },
+                        }),
+                        (error) => {
+                            assert.ok(error instanceof BconfError);
+                            assert.equal(error.code, ErrorCode.EVAL_DIRECTIVE_INVALID_VALUE_RESULT);
+                            assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
+                            return true;
+                        },
+                    ),
+                ),
+            );
         });
 
         test("does not evaluate unused directive arguments", async () => {
@@ -1443,6 +1613,36 @@ describe("Comments", () => {
 });
 
 describe("Error handling", () => {
+    test("reports key path syntax errors without a duplicated location", async () => {
+        await assert.rejects(evalSource('value = ref("x..y")'), (error) => {
+            assert.ok(error instanceof BconfError);
+            assert.equal(
+                error.message,
+                "Invalid key path `x..y`: Expected a key after `.` but found `.` at 1:9",
+            );
+            return true;
+        });
+    });
+
+    test("rejects bad syntax in key segments with the segment location", async () => {
+        const cases = [
+            { source: "a. = 1", offset: 3 },
+            { source: '"a${}" = 1', offset: 4 },
+        ];
+
+        await Promise.all(
+            cases.map(({ source, offset }) => {
+                const document = parse(source, { recover: true }).document;
+                return assert.rejects(new Evaluator().evaluate(document), (error) => {
+                    assert.ok(error instanceof BconfError);
+                    assert.equal(error.code, ErrorCode.EVAL_INVALID_SYNTAX);
+                    assert.equal(error.loc?.offset, offset);
+                    return true;
+                });
+            }),
+        );
+    });
+
     test("rejects bad syntax nodes", async () => {
         await assert.rejects(() => {
             const document = parse("value = ", { recover: true }).document;

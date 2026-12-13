@@ -205,7 +205,7 @@ export class Parser {
         this.#lines = new LineIndex(source);
         this.#recover = opts.recover ?? false;
         this.#endPositions = opts.endPositions ?? false;
-        this.#filename = opts.filename;
+        this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
     }
 
     /** @returns {Diagnostic[]} */
@@ -2209,6 +2209,10 @@ export class Parser {
         const { body, innerComments } = this.#parseBlockBody(TokenTypes.EOF);
         const end = this.#endPositions ? this.#peek().offset : undefined;
         const document = createDocumentNode(body, this.#source, 0, end);
+
+        if (this.#filename !== undefined) {
+            document.filename = this.#filename;
+        }
 
         if (innerComments.length > 0) {
             document.comments = innerComments;

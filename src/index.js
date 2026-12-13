@@ -13,7 +13,7 @@ export { BconfError } from "./diagnostics/errors.js";
 
 /**
  * @param {string} source
- * @param {{ filename?: string | undefined }} [opts]
+ * @param {{ filename?: string | URL | undefined }} [opts]
  * @returns {DocumentNode}
  */
 function parse(source, opts) {
@@ -32,7 +32,7 @@ async function evaluate(document, opts) {
 
 /**
  * @template {object} [T=ResolvedObject]
- * @param {string} specifier
+ * @param {string | URL} specifier
  * @param {EvaluatorOpts} [opts]
  * @returns {Promise<T>}
  */

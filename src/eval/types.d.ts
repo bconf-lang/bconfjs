@@ -123,7 +123,7 @@ export type BuiltinModifier = { readonly [builtin]: "modifier" };
 export type BuiltinDirective = { readonly [builtin]: "directive" };
 
 export type EvaluatorOpts = {
-    filename?: string;
+    filename?: string | URL;
     env?: Record<string, string | undefined>;
     state?: EvaluationState;
     /**

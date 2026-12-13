@@ -323,6 +323,82 @@ describe("File evaluation", () => {
         expect(await evaluator.load("/a")).toStrictEqual({ a: 1 });
     });
 
+    test("uses the filename remembered by the parsed document", async () => {
+        const froms: (string | undefined)[] = [];
+        const document = new Parser('@import "./child.bconf"\nwho = name()', {
+            filename: "/dir/main.bconf",
+        }).parseDocument();
+        const evaluator = new Evaluator({
+            loadFile: (specifier, from): LoadedFile => {
+                froms.push(from);
+                return { id: "/dir/child.bconf", source: "a = 1" };
+            },
+            modifiers: {
+                name: (_args, ctx): string => ctx.filename ?? "",
+            },
+        });
+
+        expect(await evaluator.evaluate(document)).toStrictEqual({
+            a: 1,
+            who: "/dir/main.bconf",
+        });
+        expect(froms).toStrictEqual(["/dir/main.bconf"]);
+    });
+
+    test("lets the evaluate filename override the document's", async () => {
+        const froms: (string | undefined)[] = [];
+        const document = new Parser('@import "./child.bconf"', {
+            filename: "/dir/main.bconf",
+        }).parseDocument();
+
+        await new Evaluator({
+            filename: "/other/main.bconf",
+            loadFile: (_specifier, from): LoadedFile => {
+                froms.push(from);
+                return { id: "child", source: "" };
+            },
+        }).evaluate(document);
+
+        expect(document.filename).toBe("/dir/main.bconf");
+        expect(froms).toStrictEqual(["/other/main.bconf"]);
+    });
+
+    test("uses each document's filename on every evaluate", async () => {
+        const froms: (string | undefined)[] = [];
+        const evaluator = new Evaluator({
+            loadFile: (_specifier, from): LoadedFile => {
+                froms.push(from);
+                return { id: `${from}/child`, source: "" };
+            },
+        });
+
+        await evaluator.evaluate(
+            new Parser('@import "./child.bconf"', { filename: "/one/main" }).parseDocument(),
+        );
+        await evaluator.evaluate(
+            new Parser('@import "./child.bconf"', { filename: "/two/main" }).parseDocument(),
+        );
+
+        await evaluator.load("/three");
+
+        expect(froms).toStrictEqual(["/one/main", "/two/main", undefined]);
+    });
+
+    test("accepts a URL filename and load specifier", async () => {
+        const calls: [string, string | undefined][] = [];
+        const filename = new URL("file:///dir/main.bconf");
+        const evaluator = new Evaluator({
+            filename,
+            loadFile: (specifier, from): LoadedFile => {
+                calls.push([specifier, from]);
+                return { id: "file:///dir/child.bconf", source: "a = 1" };
+            },
+        });
+
+        expect(await evaluator.load(new URL("file:///dir/child.bconf"))).toStrictEqual({ a: 1 });
+        expect(calls).toStrictEqual([["file:///dir/child.bconf", filename.href]]);
+    });
+
     test("still rejects real circular file evaluation", async () => {
         const files: Record<string, string> = {
             "/a": '@import "/b"',

@@ -939,6 +939,17 @@ export const builtinDirectives = {
 
         const path = await directiveStringArg(pathArg, ctx, "@import");
 
+        const url = URL.parse(path, "file:///");
+        // The base lets paths parse too, so this sees a host or scheme wherever a browser would. A
+        // two-character protocol is a Windows drive letter, such as `c:`.
+        if (
+            url === null ||
+            url.host !== "" ||
+            (url.protocol !== "file:" && url.protocol.length !== 2)
+        ) {
+            return fail(ctx, "eval.remote-import", { specifier: path });
+        }
+
         if (selection !== undefined && selection.type !== "block") {
             return fail(ctx, "eval.argument-type", {
                 name: "@import",

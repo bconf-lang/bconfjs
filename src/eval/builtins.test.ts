@@ -1185,6 +1185,60 @@ describe("Built-in directives", () => {
                 loadFile: makeLoader({}),
             });
         });
+
+        test("only allows paths and file: URLs in @import", async () => {
+            const rejected = [
+                "https://x/y",
+                " https://x/y",
+                "HTTP:x",
+                "data:text/plain,x",
+                "//host/x",
+                "\\\\server\\share",
+                "file://host/x",
+            ];
+            const accepted = [
+                "./a.bconf",
+                "a.bconf",
+                "/etc/a.bconf",
+                "C:\\a.bconf",
+                "C:/a.bconf",
+                "file:///etc/a.bconf",
+                "./a:b.bconf",
+            ];
+
+            for (const specifier of rejected) {
+                const calls: string[] = [];
+                // oxlint-disable-next-line no-await-in-loop -- each case is checked in turn
+                const error = await getRejection(
+                    evalSource(`@import ${JSON.stringify(specifier)}`, {
+                        filename: "/main.bconf",
+                        loadFile: (path) => {
+                            calls.push(path);
+                            return { id: path, source: "a = 1" };
+                        },
+                    }),
+                );
+
+                expect(error.code).toBe("eval.remote-import");
+                expect(error.params).toStrictEqual({ specifier });
+                expect(calls).toStrictEqual([]);
+            }
+
+            for (const specifier of accepted) {
+                const calls: string[] = [];
+                // oxlint-disable-next-line no-await-in-loop -- each case is checked in turn
+                const value = await evalSource(`@import ${JSON.stringify(specifier)}`, {
+                    filename: "/main.bconf",
+                    loadFile: (path) => {
+                        calls.push(path);
+                        return { id: path, source: "a = 1" };
+                    },
+                });
+
+                expect(value).toStrictEqual({ a: 1 });
+                expect(calls).toStrictEqual([specifier]);
+            }
+        });
     });
 });
 

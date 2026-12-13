@@ -4,6 +4,8 @@ export type DocumentNode = NodeRange & {
     comments?: CommentNode[];
     /** The source text the offsets refer to. */
     source: string;
+    /** The filename the document was parsed with, when one was given. */
+    filename?: string;
 };
 
 /**

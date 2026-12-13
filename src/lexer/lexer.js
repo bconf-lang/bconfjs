@@ -97,15 +97,10 @@ const Keyword = Object.freeze({
     Null: "null",
 });
 
-/** @type {LexerOpts} */
-const defaultLexerOpts = {
-    recover: false,
-    filename: undefined,
-};
-
 export class Lexer {
     /** @type {string} */ #input;
-    /** @type {LexerOpts} */ #opts;
+    /** @type {boolean} */ #recover;
+    /** @type {string | undefined} */ #filename;
     /** @type {LineIndex} */ #lines;
     /** @type {number} */ #offset = 0;
     /** @type {ContextStack} */ #contextStack = new ContextStack();
@@ -115,10 +110,11 @@ export class Lexer {
      * @param {string} input
      * @param {LexerOpts} [opts]
      */
-    constructor(input, opts) {
+    constructor(input, opts = {}) {
         this.#input = input;
         this.#lines = new LineIndex(input);
-        this.#opts = { ...defaultLexerOpts, ...structuredClone(opts) };
+        this.#recover = opts.recover ?? false;
+        this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
         this.#skipByteOrderMark();
     }
 
@@ -174,7 +170,7 @@ export class Lexer {
      * @throws {BconfError}
      */
     #illegalToken(error, literal, offset) {
-        if (!this.#opts.recover) {
+        if (!this.#recover) {
             throw error;
         }
 
@@ -194,7 +190,7 @@ export class Lexer {
             new BconfError(
                 "syntax.unexpected-character",
                 { character, context },
-                { loc: this.#lines.locationAt(offset), filename: this.#opts.filename },
+                { loc: this.#lines.locationAt(offset), filename: this.#filename },
             ),
             character,
             offset,
@@ -213,7 +209,7 @@ export class Lexer {
             new BconfError(
                 "syntax.missing-name",
                 { sigil },
-                { loc: this.#lines.locationAt(offset), filename: this.#opts.filename },
+                { loc: this.#lines.locationAt(offset), filename: this.#filename },
             ),
             literal,
             offset,

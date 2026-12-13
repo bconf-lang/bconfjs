@@ -1,11 +1,8 @@
 /**
  * @import {
- *   ArrayLiteralNode,
  *   BlockLiteralNode,
  *   Expression,
- *   FloatLiteralNode,
  *   IdentifierNode,
- *   IntLiteralNode,
  *   KeyComponent,
  *   KeyPathNode,
  *   KeyValueNode,
@@ -67,17 +64,49 @@ function makeString(value, ctx) {
 }
 
 /**
- * Preserves integer-ness for numeric modifiers when every operand is an integer.
+ * Orders keys by Unicode code point. `<` compares UTF-16 code units, which puts characters above
+ * U+FFFF before U+E000-U+FFFF.
  *
- * @param {EvaluatedValue[]} values
- * @param {number} result
- * @param {BuiltinContext} ctx
- * @returns {IntLiteralNode | FloatLiteralNode}
+ * @param {{ name: string }} left
+ * @param {{ name: string }} right
+ * @returns {number}
  */
-function makeNumberResult(values, result, ctx) {
-    return values.every((value) => value.type === "int")
-        ? createIntLiteralNode(result, ctx.start)
-        : createFloatLiteralNode(result, ctx.start);
+function compareNames({ name: left }, { name: right }) {
+    const length = Math.min(left.length, right.length);
+
+    for (let index = 0; index < length; index += 1) {
+        const difference = (left.codePointAt(index) ?? 0) - (right.codePointAt(index) ?? 0);
+
+        if (difference !== 0) {
+            return difference;
+        }
+    }
+
+    return left.length - right.length;
+}
+
+/**
+ * @param {BlockLiteralNode} block
+ * @returns {{ name: string; value: Expression }[]}
+ */
+function sortedEntries(block) {
+    /** @type {{ name: string; value: Expression }[]} */
+    const entries = [];
+
+    for (const statement of block.body) {
+        if (statement.type !== "keyValue" || statement.value === null) {
+            continue;
+        }
+
+        const segment = statement.path.segments[0];
+        entries.push({
+            name: segment === undefined ? "" : keyComponentName(segment),
+            value: statement.value,
+        });
+    }
+
+    entries.sort(compareNames);
+    return entries;
 }
 
 /**
@@ -241,7 +270,9 @@ function toNumber(value, ctx) {
                 });
             }
 
-            return { value: number, isFloat: isFloatNumberSource(source) };
+            const isFloat = isFloatNumberSource(source);
+            // "-0" is the integer 0, and stays 0 when converted to a float.
+            return { value: isFloat || number !== 0 ? number : 0, isFloat };
         }
         default:
             return fail(ctx, "eval.invalid-conversion", {
@@ -287,12 +318,17 @@ export const builtinModifiers = {
      * @returns {MaybePromise<EvaluatedValue>}
      */
     env(args, ctx) {
-        expectArgs(args, 1, 1, "env", ctx);
+        expectArgs(args, 1, 2, "env", ctx);
         const name = expectString(arg(args, 0), "env", 1, ctx);
+        const fallback = args[1] === undefined ? undefined : expectString(args[1], "env", 2, ctx);
         const value = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
 
         if (value === undefined) {
-            return fail(ctx, "eval.missing-env", { name });
+            if (fallback === undefined) {
+                return fail(ctx, "eval.missing-env", { name });
+            }
+
+            return makeString(fallback, ctx);
         }
 
         return makeString(value, ctx);
@@ -540,13 +576,7 @@ export const builtinModifiers = {
     keys(args, ctx) {
         expectArgs(args, 1, 1, "keys", ctx);
         const block = expectBlock(arg(args, 0), "keys", 1, ctx);
-        const values = block.body
-            .filter((statement) => statement.type === "keyValue")
-            .map((statement) => {
-                const segment = statement.path.segments[0];
-                return makeString(segment === undefined ? "" : keyComponentName(segment), ctx);
-            });
-
+        const values = sortedEntries(block).map((entry) => makeString(entry.name, ctx));
         return createArrayLiteralNode(values, ctx.start);
     },
 
@@ -558,16 +588,10 @@ export const builtinModifiers = {
     values(args, ctx) {
         expectArgs(args, 1, 1, "values", ctx);
         const block = expectBlock(arg(args, 0), "values", 1, ctx);
-        /** @type {Expression[]} */
-        const values = [];
-
-        for (const statement of block.body) {
-            if (statement.type === "keyValue" && statement.value !== null) {
-                values.push(statement.value);
-            }
-        }
-
-        return createArrayLiteralNode(values, ctx.start);
+        return createArrayLiteralNode(
+            sortedEntries(block).map((entry) => entry.value),
+            ctx.start,
+        );
     },
 
     /**
@@ -578,25 +602,9 @@ export const builtinModifiers = {
     entries(args, ctx) {
         expectArgs(args, 1, 1, "entries", ctx);
         const block = expectBlock(arg(args, 0), "entries", 1, ctx);
-        /** @type {ArrayLiteralNode[]} */
-        const values = [];
-
-        for (const statement of block.body) {
-            if (statement.type !== "keyValue" || statement.value === null) {
-                continue;
-            }
-
-            const segment = statement.path.segments[0];
-            values.push(
-                createArrayLiteralNode(
-                    [
-                        makeString(segment === undefined ? "" : keyComponentName(segment), ctx),
-                        statement.value,
-                    ],
-                    ctx.start,
-                ),
-            );
-        }
+        const values = sortedEntries(block).map((entry) =>
+            createArrayLiteralNode([makeString(entry.name, ctx), entry.value], ctx.start),
+        );
 
         return createArrayLiteralNode(values, ctx.start);
     },
@@ -638,7 +646,11 @@ export const builtinModifiers = {
      */
     lower(args, ctx) {
         expectArgs(args, 1, 1, "lower", ctx);
-        return makeString(expectString(arg(args, 0), "lower", 1, ctx).toLowerCase(), ctx);
+        const text = expectString(arg(args, 0), "lower", 1, ctx);
+        return makeString(
+            text.replace(/[A-Z]/g, (char) => char.toLowerCase()),
+            ctx,
+        );
     },
 
     /**
@@ -648,7 +660,11 @@ export const builtinModifiers = {
      */
     upper(args, ctx) {
         expectArgs(args, 1, 1, "upper", ctx);
-        return makeString(expectString(arg(args, 0), "upper", 1, ctx).toUpperCase(), ctx);
+        const text = expectString(arg(args, 0), "upper", 1, ctx);
+        return makeString(
+            text.replace(/[a-z]/g, (char) => char.toUpperCase()),
+            ctx,
+        );
     },
 
     /**
@@ -658,11 +674,21 @@ export const builtinModifiers = {
      */
     min(args, ctx) {
         expectArgs(args, 1, Number.POSITIVE_INFINITY, "min", ctx);
-        return makeNumberResult(
-            args,
-            Math.min(...args.map((value, index) => expectNumber(value, "min", index + 1, ctx))),
-            ctx,
-        );
+
+        let lowest = arg(args, 0);
+        let lowestValue = expectNumber(lowest, "min", 1, ctx);
+
+        for (let index = 1; index < args.length; index += 1) {
+            const candidate = arg(args, index);
+            const value = expectNumber(candidate, "min", index + 1, ctx);
+
+            if (value < lowestValue) {
+                lowest = candidate;
+                lowestValue = value;
+            }
+        }
+
+        return lowest;
     },
 
     /**
@@ -672,11 +698,21 @@ export const builtinModifiers = {
      */
     max(args, ctx) {
         expectArgs(args, 1, Number.POSITIVE_INFINITY, "max", ctx);
-        return makeNumberResult(
-            args,
-            Math.max(...args.map((value, index) => expectNumber(value, "max", index + 1, ctx))),
-            ctx,
-        );
+
+        let highest = arg(args, 0);
+        let highestValue = expectNumber(highest, "max", 1, ctx);
+
+        for (let index = 1; index < args.length; index += 1) {
+            const candidate = arg(args, index);
+            const value = expectNumber(candidate, "max", index + 1, ctx);
+
+            if (value > highestValue) {
+                highest = candidate;
+                highestValue = value;
+            }
+        }
+
+        return highest;
     },
 
     /**
@@ -686,18 +722,29 @@ export const builtinModifiers = {
      */
     clamp(args, ctx) {
         expectArgs(args, 3, 3, "clamp", ctx);
-        const value = expectNumber(arg(args, 0), "clamp", 1, ctx);
-        const min = expectNumber(arg(args, 1), "clamp", 2, ctx);
-        const max = expectNumber(arg(args, 2), "clamp", 3, ctx);
+        const value = arg(args, 0);
+        const min = arg(args, 1);
+        const max = arg(args, 2);
+        const valueNumber = expectNumber(value, "clamp", 1, ctx);
+        const minNumber = expectNumber(min, "clamp", 2, ctx);
+        const maxNumber = expectNumber(max, "clamp", 3, ctx);
 
-        if (min > max) {
+        if (minNumber > maxNumber) {
             return fail(ctx, "eval.invalid-argument", {
                 name: "clamp()",
                 detail: "min must be less than or equal to max",
             });
         }
 
-        return makeNumberResult(args, Math.min(Math.max(value, min), max), ctx);
+        if (valueNumber < minNumber) {
+            return min;
+        }
+
+        if (valueNumber > maxNumber) {
+            return max;
+        }
+
+        return value;
     },
 };
 

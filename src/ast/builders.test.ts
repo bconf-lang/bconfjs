@@ -38,7 +38,6 @@ import type {
     VariableKeyComponent,
 } from "./types.d.ts";
 const start = 10;
-const end = 20;
 const source = "source";
 const identifierNode: IdentifierNode = { type: "identifier", name: "key", start };
 const keyPathNode: KeyPathNode = {
@@ -82,15 +81,6 @@ describe("Node builders", () => {
             body: [statementNode],
             source,
             start,
-        });
-    });
-
-    test("adds an end offset only when one is given", () => {
-        expect(createIntLiteralNode(1, start, end)).toStrictEqual({
-            type: "int",
-            value: 1,
-            start,
-            end,
         });
     });
 

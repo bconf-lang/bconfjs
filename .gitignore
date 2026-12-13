@@ -7,3 +7,6 @@ Thumbs.db
 # IDEs
 .vscode/*
 !.vscode/extensions.json
+
+# Vitest
+.vitest

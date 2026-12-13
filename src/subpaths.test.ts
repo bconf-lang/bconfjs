@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, expect, test } from "vitest";
 import bconf, { BconfError as RootBconfError, type ResolvedValue } from "bconfjs";
 import ast, {
     createDocumentNode,
@@ -44,13 +43,13 @@ const loc: SourceLocation = { offset: 0, row: 1, col: 1 };
 describe("subpath exports", () => {
     test("ast exposes supporting types and builder functions", () => {
         const document: DocumentNode = createDocumentNode([], loc);
-        assert.equal(document.type, "doc");
-        assert.equal(ast.document([], loc).type, "doc");
+        expect(document.type).toBe("doc");
+        expect(ast.document([], loc).type).toBe("doc");
 
         const path = createKeyPathNode([createIdentifierNode("a", loc)], loc);
         const value = createIntLiteralNode(1, loc);
         const statement = createKeyValueNode(path, "=", value, loc);
-        assert.equal(statement.type, "keyValue");
+        expect(statement.type).toBe("keyValue");
     });
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {
@@ -58,10 +57,10 @@ describe("subpath exports", () => {
         const error = new BconfError(code, { character: "x" }, { loc });
         const diagnostic: Diagnostic = error.toDiagnostic();
 
-        assert.equal(diagnostic.code, code);
-        assert.deepEqual(diagnostic.params, { character: "x" });
-        assert.equal(typeof formatDiagnostic(diagnostic, "x"), "string");
-        assert.ok(error instanceof BconfError);
+        expect(diagnostic.code).toBe(code);
+        expect(diagnostic.params).toStrictEqual({ character: "x" });
+        expect(typeof formatDiagnostic(diagnostic, "x")).toBe("string");
+        expect(error).toBeInstanceOf(BconfError);
     });
 
     test("eval exposes the evaluator, builtins, and loaders", async () => {
@@ -71,12 +70,12 @@ describe("subpath exports", () => {
         const loader: FileLoader = defaultFileLoader;
         const loaded: LoadedFile = { id: "test.bconf", source: "" };
 
-        assert.deepEqual(value, { a: 1 });
-        assert.deepEqual(await new Evaluator(opts).evaluate(document), { a: 1 });
-        assert.equal(typeof builtinModifiers.trim, "function");
-        assert.equal(typeof builtinDirectives.import, "function");
-        assert.equal(typeof loader, "function");
-        assert.equal(loaded.id, "test.bconf");
+        expect(value).toStrictEqual({ a: 1 });
+        expect(await new Evaluator(opts).evaluate(document)).toStrictEqual({ a: 1 });
+        expect(typeof builtinModifiers.trim).toBe("function");
+        expect(typeof builtinDirectives.import).toBe("function");
+        expect(typeof loader).toBe("function");
+        expect(loaded.id).toBe("test.bconf");
     });
 
     test("lexer exposes the lexer, token types, and tokenize", () => {
@@ -85,10 +84,10 @@ describe("subpath exports", () => {
         const tokens = result.tokens;
         const tokenType: TokenType = TokenTypes.EOF;
 
-        assert.equal(tokens[0]?.type, TokenTypes.Identifier);
-        assert.equal(tokenType, "EOF");
-        assert.equal(typeof Char.Space, "number");
-        assert.equal(new Lexer("a", opts).nextToken().type, TokenTypes.Identifier);
+        expect(tokens[0]?.type).toBe(TokenTypes.Identifier);
+        expect(tokenType).toBe("EOF");
+        expect(typeof Char.Space).toBe("number");
+        expect(new Lexer("a", opts).nextToken().type).toBe(TokenTypes.Identifier);
     });
 
     test("parser exposes the parser and parse result", () => {
@@ -96,20 +95,17 @@ describe("subpath exports", () => {
         const result: ParseResult = parse("a = 1", opts);
         const parser = new Parser(tokenize("a = 1").tokens, opts);
 
-        assert.equal(result.document.type, "doc");
-        assert.deepEqual(result.diagnostics, []);
-        assert.equal(parser.parseDocument().type, "doc");
-        assert.deepEqual(parser.diagnostics, []);
+        expect(result.document.type).toBe("doc");
+        expect(result.diagnostics).toStrictEqual([]);
+        expect(parser.parseDocument().type).toBe("doc");
+        expect(parser.diagnostics).toStrictEqual([]);
     });
 
     test("root exports remain available alongside subpaths", async () => {
         const document = bconf.parse("a = 1", { filename: "test.bconf" });
         const value: ResolvedValue = await bconf.evaluate(document, { filename: "test.bconf" });
 
-        assert.deepEqual(value, { a: 1 });
-        assert.equal(
-            new RootBconfError("eval.internal", { message: "boom" }).code,
-            "eval.internal",
-        );
+        expect(value).toStrictEqual({ a: 1 });
+        expect(new RootBconfError("eval.internal", { message: "boom" }).code).toBe("eval.internal");
     });
 });

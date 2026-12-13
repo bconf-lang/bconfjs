@@ -60,16 +60,20 @@
     },
     "scripts": {
         "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json && tsc -p tsconfig.public.json",
-        "test": "node --test \"src/**/*.test.{js,ts}\"",
+        "test": "vitest run --project node",
+        "test:browser": "vitest run --project browser",
         "lint": "oxlint",
         "format": "oxfmt"
     },
     "devDependencies": {
         "@types/node": "^26.6.11",
+        "@vitest/browser-playwright": "^5.1.2",
         "oxfmt": "^0.80.0",
         "oxlint": "^1.95.0",
+        "playwright": "^1.66.0",
         "tsrs": "7.1.0-beta.tsrs5",
-        "typescript": "^7.0.2"
+        "typescript": "^7.0.2",
+        "vitest": "^5.1.2"
     },
     "devEngines": {
         "packageManager": {

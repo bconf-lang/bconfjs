@@ -70,6 +70,8 @@ export const ErrorMessages = Object.freeze({
     "eval.duplicate-export": ({ name }) => `Variable ${quoteLiteral(name)} is already exported`,
     "eval.not-exported": ({ name, path }) =>
         `Variable ${quoteLiteral(name)} is not exported by ${quoteLiteral(path)}`,
+    "eval.remote-import": ({ specifier }) =>
+        `Cannot import ${quoteLiteral(specifier)}: only paths and file: URLs can be imported`,
     "eval.unknown-modifier": ({ name }) => `Unknown modifier ${quoteLiteral(name)}`,
     "eval.unknown-directive": ({ name }) => `Unknown directive ${quoteLiteral(name)}`,
     "eval.invalid-result": ({ kind, name, expected, actual }) =>

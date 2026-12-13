@@ -8,8 +8,8 @@ export type ParserOpts = {
      */
     recover?: boolean;
 
-    /** Optional filename attached to diagnostics produced by the parser. */
-    filename?: string | undefined;
+    /** Optional filename attached to diagnostics and to the parsed document. */
+    filename?: string | URL | undefined;
 
     /**
      * Whether or not every node should have the offset just past its last character in `end`. This

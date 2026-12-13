@@ -78,6 +78,9 @@ import { toEvaluatedValue, toResolvedValue, unsupportedNode } from "./values.js"
  * @property {number} start Statement start offset
  */
 
+// `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 class Scope {
     /** @type {Scope | null} */ parent;
     /** @type {Map<string, ExportedVariable>} */ variables = new Map();
@@ -303,8 +306,10 @@ class EvaluationRuntime {
         }
 
         let file;
+        let source;
         try {
             file = await this.#loadFile(specifier, from);
+            source = typeof file.source === "string" ? file.source : decoder.decode(file.source);
         } catch (error) {
             throw new BconfError(
                 "eval.file-load-failed",
@@ -319,11 +324,11 @@ class EvaluationRuntime {
 
         const cached = this.#documentCache.get(file.id);
 
-        if (cached !== undefined && cached.source === file.source) {
+        if (cached !== undefined && cached.source === source) {
             return { file, document: cached };
         }
 
-        const document = new Parser(file.source, { filename: file.id }).parseDocument();
+        const document = new Parser(source, { filename: file.id }).parseDocument();
         this.#documentCache.set(file.id, document);
         return { file, document };
     }
@@ -332,6 +337,7 @@ class EvaluationRuntime {
 export class Evaluator {
     /** @type {EvaluationRuntime} */ #runtime;
     /** @type {string | undefined} */ #filename;
+    /** @type {string | undefined} */ #optionFilename;
     /** @type {readonly string[]} */ #chain;
     /** @type {BlockLiteralNode} */ #root = createRootBlock();
     /** @type {Scope} */ #scope = new Scope();
@@ -345,7 +351,8 @@ export class Evaluator {
      */
     constructor(opts = {}, runtime = new EvaluationRuntime(opts), chain = []) {
         this.#runtime = runtime;
-        this.#filename = opts.filename;
+        this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
+        this.#optionFilename = this.#filename;
         this.#chain = chain;
         this.#runtime.setBlockScope(this.#root, this.#scope);
     }
@@ -383,6 +390,7 @@ export class Evaluator {
     async evaluate(document) {
         this.#reset();
         this.#runtime.resetFileEvaluations();
+        this.#filename = this.#optionFilename ?? document.filename;
 
         try {
             const root = await this.#evaluateDocument(document);
@@ -396,12 +404,13 @@ export class Evaluator {
      * Loads, parses and evaluates a file through the configured file loader.
      *
      * @template {object} [T=ResolvedObject]
-     * @param {string} specifier
+     * @param {string | URL} specifier
      * @returns {Promise<T>}
      */
     async load(specifier) {
+        this.#filename = this.#optionFilename;
         this.#runtime.resetFileEvaluations();
-        const { root, exports } = await this.evaluateFile(specifier);
+        const { root, exports } = await this.evaluateFile(String(specifier));
         this.#exports = new Map(exports);
 
         try {

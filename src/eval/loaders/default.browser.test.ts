@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import bconf from "bconfjs";
 import type { LoadedFile } from "../types.d.ts";
 
-// default.browser.js reads `window`, which only the browser tsconfig declares. It is loaded at
-// runtime so the Node type-check never reaches it.
+// default.browser.js reads browser globals, which only the browser tsconfig declares. It is loaded
+// at runtime so the Node type-check never reaches it.
 const { defaultFileLoader } = (await import(
     /* @vite-ignore */ new URL("./default.browser.js", import.meta.url).href
 )) as {
@@ -37,7 +37,7 @@ describe("browser loader", () => {
 
         expect(requested).toStrictEqual(["https://example.com/app/b.bconf"]);
         expect(file.id).toBe("https://example.com/app/b.bconf");
-        expect(file.source).toBe("x = 1\n");
+        expect(file.source).toStrictEqual(new TextEncoder().encode("x = 1\n"));
     });
 
     test("reports non-success responses", async () => {
@@ -54,6 +54,23 @@ describe("browser loader", () => {
         await defaultFileLoader("./main.bconf");
 
         expect(requested).toStrictEqual([new URL("./main.bconf", pageUrl()).href]);
+    });
+
+    test("resolves relative importing URLs against the page URL", async () => {
+        const requested = stubFetch(() => new Response(""));
+
+        await defaultFileLoader("./b.bconf", "main.bconf");
+
+        const base = new URL("main.bconf", pageUrl());
+        expect(requested).toStrictEqual([new URL("./b.bconf", base).href]);
+    });
+
+    test("treats a file: specifier as its path", async () => {
+        const requested = stubFetch(() => new Response(""));
+
+        await defaultFileLoader("file:///etc/app.bconf", "https://example.com/app/main.bconf");
+
+        expect(requested).toStrictEqual(["https://example.com/etc/app.bconf"]);
     });
 
     test("loads through the real default loader", async () => {

@@ -4333,6 +4333,14 @@ describe("Parser diagnostics", () => {
         expect(error.message).toMatch(/at main\.bconf:1:9$/);
     });
 
+    test("remembers a filename given as a URL", () => {
+        const url = new URL("file:///tmp/main.bconf");
+        const document = new Parser("a = 1", { filename: url }).parseDocument();
+
+        expect(document.filename).toBe(url.href);
+        expect(new Parser("a = 1").parseDocument().filename).toBe(undefined);
+    });
+
     test("returns diagnostics from recovery mode", () => {
         const result = parseRecovering("value = ", { filename: "main.bconf" });
 

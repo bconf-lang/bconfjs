@@ -56,7 +56,7 @@ export type LexerOpts = {
     recover?: boolean;
 
     /** Optional filename attached to diagnostics produced by the lexer. */
-    filename?: string | undefined;
+    filename?: string | URL | undefined;
 };
 
 export type TokenizeResult = {

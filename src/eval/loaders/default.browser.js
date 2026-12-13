@@ -9,16 +9,14 @@
  * @returns {Promise<LoadedFile>}
  */
 export async function defaultFileLoader(specifier, from) {
-    const base = from ?? (typeof window === "undefined" ? undefined : window.location.href);
-    if (base === undefined) {
-        throw new Error(`Cannot resolve ${specifier} without a base URL`);
-    }
-
-    const url = new URL(specifier, base);
+    const location = globalThis.location?.href;
+    const base = from === undefined ? location : new URL(from, location).href;
+    const path = /^file:/i.test(specifier) ? new URL(specifier).pathname : specifier;
+    const url = new URL(path, base);
     const response = await fetch(url);
     if (!response.ok) {
         throw new Error(`Request for ${url.href} failed with status ${response.status}`);
     }
 
-    return { id: url.href, source: await response.text() };
+    return { id: url.href, source: new Uint8Array(await response.arrayBuffer()) };
 }

@@ -17,11 +17,12 @@ const config = await bconf.load("./config.bconf");
 The default export has three functions:
 
 - `bconf.parse(source, opts?)` parses source text into a document. It throws a `BconfError` on the
-  first syntax error. `opts.filename` is attached to error locations.
+  first syntax error. `opts.filename` is attached to error locations and remembered by the
+  document.
 - `bconf.evaluate(document, opts?)` evaluates a parsed document and returns a plain JavaScript
   value.
 - `bconf.load(specifier, opts?)` reads a bconf file through the file loader, then parses and
-  evaluates it.
+  evaluates it. `specifier` may be a path or a `URL`.
 
 Named exports:
 
@@ -34,27 +35,39 @@ Named exports:
 
 - `env`: environment values available to the `env()` modifier.
 - `state`: a mutable object shared with custom modifiers and directives.
-- `filename`: the path of the document being evaluated, used to resolve relative imports.
+- `filename`: the path or `file:` URL of the document being evaluated, used to resolve relative
+  imports. It may be a `URL` object. `evaluate` uses the document's filename when this is omitted.
 - `loadFile`: the loader for bconf files (see below).
 - `modifiers` and `directives`: custom functions that extend or override the built-ins.
 
 ### File loading
 
 `@import` and `bconf.load` read bconf files through a loader. The loader is only used for bconf
-files.
+files. Files must be UTF-8.
 
-- Omit `loadFile` to use the default loader for your environment. In Node.js it reads from disk,
-  resolving relative specifiers against the importing file's directory. In browsers it fetches
-  URLs, resolving against the importing file's URL.
+- A relative import path is joined to the base directory of the document containing the `@import`.
+  For a document loaded from a file, or one with a `filename`, that is the file's directory. A
+  relative `filename` is resolved against the working directory in Node.js, and against the page or
+  worker URL in browsers. Without a `filename`, relative imports resolve against those directly.
+- `@import` may only name a path or a `file:` URL, and a `file:` URL is treated as the path it
+  contains. Any other URL, such as `https://example.com/app.bconf`, is an error, because a document
+  cannot import remote files. This check does not apply to `bconf.load`.
+- Omit `loadFile` to use the default loader for your environment. In Node.js it reads from disk; in
+  browsers it fetches URLs.
 - Pass `loadFile: null` to disable file access. Any import then fails with
   `"eval.no-file-loader"`, while the document's own variables and values still work.
-- Pass a function to use your own loader:
+- Pass a function to use your own loader. It receives the import path as written, including a
+  `file:` URL, and the base filename as its second argument:
 
 ```js
 const config = await bconf.load("config.bconf", {
     loadFile: (specifier, from) => ({ id: specifier, source: lookUp(specifier) }),
 });
 ```
+
+`source` can be a string or a `Uint8Array`. Prefer bytes when you read from a file or a response:
+they are decoded as strict UTF-8, while `readFile(path, "utf8")` and `response.text()` silently
+replace invalid bytes.
 
 Each file is evaluated once per call, however many files import it, so custom functions in a shared
 file also run once.

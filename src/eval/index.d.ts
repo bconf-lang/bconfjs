@@ -30,7 +30,7 @@ export declare class Evaluator {
     evaluate<T extends object = ResolvedObject>(document: DocumentNode): Promise<T>;
 
     /** Loads a bconf file through the file loader, then evaluates it. Returns a plain value. */
-    load<T extends object = ResolvedObject>(specifier: string): Promise<T>;
+    load<T extends object = ResolvedObject>(specifier: string | URL): Promise<T>;
 
     /** Loads and parses a bconf file, then returns its evaluated root and exports. */
     evaluateFile(specifier: string): Promise<FileEvaluation>;

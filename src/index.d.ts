@@ -26,8 +26,8 @@ export type {
 
 /** Options for `bconf.parse`. */
 export type ParseOpts = {
-    /** Attached to the locations of errors thrown while parsing. */
-    filename?: string | undefined;
+    /** Attached to error locations and remembered by the parsed document. */
+    filename?: string | URL | undefined;
 };
 
 export interface Bconf {
@@ -45,7 +45,10 @@ export interface Bconf {
     ): Promise<T>;
 
     /** Loads a bconf file through the file loader, then parses and evaluates it. */
-    load<T extends object = ResolvedObject>(specifier: string, opts?: EvaluatorOpts): Promise<T>;
+    load<T extends object = ResolvedObject>(
+        specifier: string | URL,
+        opts?: EvaluatorOpts,
+    ): Promise<T>;
 }
 
 declare const bconf: Readonly<Bconf>;

@@ -103,6 +103,70 @@ describe("Built-in modifiers", () => {
             await rejectSource('value = defined("a // x")', /Invalid key path/);
         });
 
+        test("ref and defined reject anything outside a key path", async () => {
+            await Promise.all(
+                [" a", "a ", "a\n", "a // x", "// x\na"].flatMap((path) => {
+                    const literal = JSON.stringify(path);
+                    return [
+                        rejectSource(`value = ref(${literal})`, /Invalid key path/),
+                        rejectSource(`value = defined(${literal})`, /Invalid key path/),
+                    ];
+                }),
+            );
+        });
+
+        test("evaluates embedded values in a path in the root scope", async () => {
+            expect(
+                await evalSource(String.raw`
+                        $name = "WEB"
+                        web_1.port = 1
+                        inner {
+                            $name = "other"
+                            port = ref("\"\${lower($name)}_1\".port")
+                            found = defined("\"\${$name}\".port")
+                        }
+                    `),
+            ).toStrictEqual({ web_1: { port: 1 }, inner: { port: 1, found: false } });
+        });
+
+        // `^` marks where the error is reported and is not part of the source.
+        test.each([
+            ["eval.undefined-variable", String.raw`a = 1; value = ref("\"\${^$x}\".port")`],
+            ["eval.type-mismatch", String.raw`$x = {}; value = defined("\"^\${$x}\"")`],
+            ["eval.empty-key", String.raw`$x = ""; value = ref("^\"\${$x}\".a")`],
+            [
+                "eval.unknown-modifier",
+                String.raw`value = ref("\"\${ref(\"\\\"\\\${^x()}\\\"\")}\"")`,
+            ],
+            ["eval.undefined-variable", String.raw`$path = "\"\${$x}\""; value = ^ref($path)`],
+        ])("locates a failed embedded value in the document: %s", async (code, marked) => {
+            const error = await getRejection(
+                evalSource(marked.replace("^", ""), { filename: "/main.bconf" }),
+            );
+            expect(error.code).toBe(code);
+            expect(error.filename).toBe("/main.bconf");
+            expect(error.loc?.offset).toBe(marked.indexOf("^"));
+        });
+
+        // `^` marks where the error is reported and is not part of the source.
+        test.each([
+            'x = 1\nvalue = ref("server.^.hosts")',
+            'value = defined("a[^x]")',
+            'value = ref("^ a")',
+            'value = ref("a.b^ ")',
+            'value = ref("""a.^.b""")',
+            String.raw`value = ref("\"my key\".^.port")`,
+            String.raw`value = ref("a.^\u005d")`,
+            'value = ref("a.^.${"b"}")',
+            'value = ^ref("${"b"}..a")',
+            '$path = "a..b"\nvalue = ^ref($path)',
+        ])("locates an invalid key path in the document: %s", async (marked) => {
+            const offset = marked.indexOf("^");
+            const error = await getRejection(evalSource(marked.replace("^", "")));
+            expect(error.code).toBe("eval.invalid-key-path");
+            expect(error.loc?.offset).toBe(offset);
+        });
+
         test("ref resolves quoted keys and root paths from nested blocks", async () => {
             expect(
                 await evalSource(`

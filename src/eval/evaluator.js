@@ -43,7 +43,7 @@
  * } from "./types.d.ts"
  */
 
-import { Parser } from "../parser/parser.js";
+import { Parser, parseKeyPath } from "../parser/parser.js";
 import {
     createArrayLiteralNode,
     createBlockLiteralNode,
@@ -1021,7 +1021,7 @@ export class Evaluator {
             if (isBuiltin(modifier)) {
                 return await /** @type {BuiltinModifierFn} */ (modifier)(
                     args,
-                    this.#builtinContext(node.start, scope),
+                    this.#builtinContext(node.start, scope, node.args[0]),
                 );
             }
 
@@ -1228,9 +1228,10 @@ export class Evaluator {
     /**
      * @param {number} start
      * @param {Scope} scope
+     * @param {Expression | SpreadNode} [firstArg]
      * @returns {BuiltinContext}
      */
-    #builtinContext(start, scope) {
+    #builtinContext(start, scope, firstArg) {
         const at = () => this.#lines.locationAt(start);
 
         return {
@@ -1249,7 +1250,7 @@ export class Evaluator {
             exportVariable: (name, exportStart) =>
                 this.#exportVariable(name, scope, exportStart ?? start),
             runVariableDeclarations: (block) => this.#evaluateVariableDeclarations(block, scope),
-            lookupNode: (path) => this.#lookupNode(path, start),
+            lookupNode: (path) => this.#lookupNode(path, start, firstArg),
         };
     }
 
@@ -1305,11 +1306,51 @@ export class Evaluator {
     /**
      * @param {string} path
      * @param {number} start
+     * @param {Expression | SpreadNode} [written] The argument the path came from, to locate errors
      * @returns {Promise<EvaluatedValue | undefined>}
      */
-    async #lookupNode(path, start) {
-        const keyPath = parseKeyPath(path, start, this.#lines);
-        const value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
+    async #lookupNode(path, start, written) {
+        /**
+         * Finds where an error is in the document. Its own position is relative to the path.
+         *
+         * @param {unknown} error
+         * @returns {SourceLocation}
+         */
+        const locate = (error) => {
+            const offset =
+                written?.type === "string" && isBconfError(error) && error.loc !== undefined
+                    ? sourceOffset(written, error.loc.offset)
+                    : undefined;
+            return this.#lines.locationAt(offset ?? start);
+        };
+
+        /** @type {KeyPathNode} */
+        let keyPath;
+        try {
+            keyPath = parseKeyPath(path);
+        } catch (error) {
+            const detail = isBconfError(error) ? error.reason : String(error);
+            throw new BconfError(
+                "eval.invalid-key-path",
+                { path, detail },
+                { loc: locate(error), cause: error },
+            );
+        }
+
+        let value;
+        try {
+            value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
+        } catch (error) {
+            // Evaluating an embedded value failed. An error from another file is already right.
+            if (!isBconfError(error) || (error.filename ?? this.#filename) !== this.#filename) {
+                throw error;
+            }
+
+            const { code, params, filename, related, cause } = error;
+            const loc = locate(error);
+            throw new BconfError(code, params, { loc, filename, related, cause });
+        }
+
         return value === undefined ? undefined : this.#cloneValue(value);
     }
 
@@ -2017,45 +2058,32 @@ function getOrCreateContainer(existing, nextSegment, start) {
 }
 
 /**
- * @param {string} source
- * @param {number} start
- * @param {LineIndex} lines
- * @returns {KeyPathNode}
+ * Finds where a character of a string's value was written in the document. Returns `undefined` when
+ * an embedded value comes before it, since its length is only known after evaluation.
+ *
+ * @param {StringLiteralNode} node
+ * @param {number} index
+ * @returns {number | undefined}
  */
-function parseKeyPath(source, start, lines) {
-    let document;
-    try {
-        document = new Parser(`${source} = null`).parseDocument();
-    } catch (error) {
-        throw new BconfError(
-            "eval.invalid-key-path",
-            {
-                path: source,
-                detail:
-                    error instanceof BconfError
-                        ? error.reason
-                        : error instanceof Error
-                          ? error.message
-                          : String(error),
-            },
-            { loc: lines.locationAt(start), cause: error },
-        );
+function sourceOffset(node, index) {
+    let offset = node.start;
+    let remaining = index;
+
+    for (const chunk of node.chunks) {
+        if (chunk.type === "textChunk") {
+            offset = chunk.start + Math.min(remaining, chunk.text.length);
+            remaining -= chunk.text.length;
+        } else if (chunk.type === "escapeSequenceChunk") {
+            offset = chunk.start;
+            remaining -= chunk.value.length;
+        } else {
+            return undefined;
+        }
+
+        if (remaining < 0) {
+            return offset;
+        }
     }
 
-    const statement = document.body[0];
-    if (
-        document.body.length !== 1 ||
-        statement?.type !== "keyValue" ||
-        statement.value === null ||
-        statement.value.type !== "null" ||
-        statement.value.start !== source.length + 3
-    ) {
-        throw new BconfError(
-            "eval.invalid-key-path",
-            { path: source },
-            { loc: lines.locationAt(start) },
-        );
-    }
-
-    return statement.path;
+    return offset;
 }

@@ -8,18 +8,19 @@
  *   ErrorCode,
  *   ErrorParams
  * } from "../diagnostics/types.d.ts"
+ * @import {Call} from "./evaluate.js"
  * @import {
- *   BuiltinContext,
- *   BuiltinDirectiveFn,
- *   BuiltinModifierFn
+ *   InternalDirectiveFn,
+ *   InternalModifierFn,
+ *   Value
  * } from "./internal.d.ts"
- * @import {MaybePromise} from "./types.d.ts"
- * @import {Value} from "./values.js"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
 import { describeValue as describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { isFloatNumberSource, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
+import { evaluateStatements, undefinedVariable } from "./evaluate.js";
+import { Scope } from "./scope.js";
 import {
     ArrayValue,
     BlockValue,
@@ -31,7 +32,7 @@ import {
 
 /**
  * @template {ErrorCode} C
- * @param {BuiltinContext} ctx
+ * @param {Call} ctx
  * @param {C} code
  * @param {ErrorParams[C]} params
  * @returns {never}
@@ -77,7 +78,7 @@ function sortedEntries(block) {
  * @param {number} min
  * @param {number} max
  * @param {string} name
- * @param {BuiltinContext} ctx
+ * @param {Call} ctx
  */
 function expectArgs(args, min, max, name, ctx) {
     if (args.length < min || args.length > max) {
@@ -104,7 +105,7 @@ function arg(args, index) {
  * @param {Value} value
  * @param {string} name
  * @param {number} position
- * @param {BuiltinContext} ctx
+ * @param {Call} ctx
  * @returns {string}
  */
 function expectString(value, name, position, ctx) {
@@ -124,7 +125,7 @@ function expectString(value, name, position, ctx) {
  * @param {Value} value
  * @param {string} name
  * @param {number} position
- * @param {BuiltinContext} ctx
+ * @param {Call} ctx
  * @returns {number}
  */
 function expectNumber(value, name, position, ctx) {
@@ -148,7 +149,7 @@ function expectNumber(value, name, position, ctx) {
  * @param {Value} value
  * @param {string} name
  * @param {number} position
- * @param {BuiltinContext} ctx
+ * @param {Call} ctx
  * @returns {boolean}
  */
 function expectBoolean(value, name, position, ctx) {
@@ -168,7 +169,7 @@ function expectBoolean(value, name, position, ctx) {
  * @param {Value} value
  * @param {string} name
  * @param {number} position
- * @param {BuiltinContext} ctx
+ * @param {Call} ctx
  * @returns {BlockValue}
  */
 function expectBlock(value, name, position, ctx) {
@@ -200,7 +201,7 @@ function constrainedEqual(left, right) {
 
 /**
  * @param {Value} value
- * @param {BuiltinContext} ctx
+ * @param {Call} ctx
  * @returns {{ value: number; isFloat: boolean }}
  */
 function toNumber(value, ctx) {
@@ -247,7 +248,7 @@ function toNumber(value, ctx) {
     });
 }
 
-/** @type {Record<string, BuiltinModifierFn>} */
+/** @type {Record<string, InternalModifierFn>} */
 export const builtinModifiers = {
     async ref(args, ctx) {
         expectArgs(args, 1, 1, "ref", ctx);
@@ -562,7 +563,7 @@ export const builtinModifiers = {
 
 /**
  * @param {Expression | IdentifierNode} argument
- * @param {BuiltinContext} ctx
+ * @param {Call} ctx
  * @param {string} name
  * @returns {Promise<string>}
  */
@@ -590,7 +591,60 @@ async function directiveStringArg(argument, ctx, name) {
     return value;
 }
 
-/** @type {Record<string, BuiltinDirectiveFn>} */
+/**
+ * Evaluates an `@export` block. A standalone `$name` exports the variable visible where `@export`
+ * is called; an assignment declares a variable that only this block can see, so it never changes or
+ * conflicts with one in the calling scope.
+ *
+ * @param {BlockLiteralNode} block
+ * @param {Call} call
+ * @returns {Promise<void>}
+ */
+async function exportVariables(block, { node: call, scope }) {
+    const { exports } = scope.source;
+    const exportScope = new Scope(new BlockValue(), scope, scope.source);
+
+    /**
+     * @param {{ start: number }} at
+     * @param {string} detail
+     * @returns {BconfError}
+     */
+    const invalid = (at, detail) =>
+        new BconfError("eval.invalid-argument", { name: "@export", detail }, { loc: scope.at(at) });
+
+    for (const statement of block.body) {
+        if (statement.type !== "keyValue") {
+            throw invalid(call, "only variables can be exported");
+        }
+
+        const { segments } = statement.path;
+        const first = segments[0];
+        if (first?.type !== "variableKey") {
+            throw invalid(statement, "only variables can be exported");
+        }
+
+        if (statement.value !== null) {
+            // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
+            await evaluateStatements([statement], exportScope);
+        } else if (segments.length > 1) {
+            throw invalid(statement, "a standalone export must be a single variable");
+        }
+
+        const { name } = first;
+        const value = (statement.value === null ? scope : exportScope).get(name);
+        if (value === undefined) {
+            throw undefinedVariable(first, scope);
+        }
+
+        if (name.startsWith("$$") && exports.has(name)) {
+            throw new BconfError("eval.constant-assignment", { name }, { loc: scope.at(first) });
+        }
+
+        exports.set(name, freeze(value));
+    }
+}
+
+/** @type {Record<string, InternalDirectiveFn>} */
 export const builtinDirectives = {
     async import(args, ctx) {
         const [pathArg, selection] = args;
@@ -779,22 +833,7 @@ export const builtinDirectives = {
             });
         }
 
-        await ctx.exportVariables(block);
-
+        await exportVariables(block, ctx);
         return undefined;
     },
 };
-
-/** @type {ReadonlySet<unknown>} */
-const builtins = new Set([...Object.values(builtinModifiers), ...Object.values(builtinDirectives)]);
-
-/**
- * Built-ins are recognised by the function itself, so one registered under another name still
- * works.
- *
- * @param {unknown} fn
- * @returns {boolean}
- */
-export function isBuiltin(fn) {
-    return builtins.has(fn);
-}

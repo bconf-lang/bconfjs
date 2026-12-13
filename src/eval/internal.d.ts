@@ -1,6 +1,22 @@
-import type { BlockLiteralNode, Expression, IdentifierNode } from "../ast/index.d.ts";
-import type { FunctionContext, MaybePromise } from "./types.d.ts";
-import type { BlockValue, Value } from "./values.js";
+import type {
+    DocumentNode,
+    Expression,
+    IdentifierNode,
+    IndexKeyComponent,
+    VariableKeyComponent,
+} from "../ast/index.d.ts";
+import type { Call } from "./evaluate.js";
+import type { EvaluatedValue, MaybePromise } from "./types.d.ts";
+import type { ArrayValue, BlockValue, FloatValue } from "./values.js";
+
+/**
+ * An evaluated value. Integers are plain numbers, kept apart from floats, and variables live on
+ * blocks only.
+ */
+export type Value = string | number | boolean | null | FloatValue | ArrayValue | BlockValue;
+
+/** A key path segment whose name is known. Quoted keys are evaluated to an identifier. */
+export type PathSegment = IdentifierNode | VariableKeyComponent | IndexKeyComponent;
 
 /** An evaluated file that keeps runtime values, for built-ins such as `@import`. */
 export type ImportedFile = {
@@ -8,20 +24,14 @@ export type ImportedFile = {
     exports: ReadonlyMap<string, Value>;
 };
 
-/** Context passed to the built-in modifiers and directives, which need evaluator internals. */
-export type BuiltinContext = Pick<FunctionContext, "loc" | "env"> & {
-    /** Evaluates an expression in the calling scope. */
-    evaluate(node: Expression): MaybePromise<Value>;
-    evaluateFile(specifier: string): Promise<ImportedFile>;
-    /** Evaluates an `@export` block and records its variables. */
-    exportVariables(block: BlockLiteralNode): Promise<void>;
-    /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
-    lookup(path: string): Promise<Value | undefined>;
-};
+/** How the evaluator calls every modifier. `adaptModifier` turns a custom one into this. */
+export type InternalModifierFn = (args: Value[], call: Call) => MaybePromise<Value>;
 
-export type BuiltinModifierFn = (args: Value[], ctx: BuiltinContext) => MaybePromise<Value>;
-
-export type BuiltinDirectiveFn = (
+/**
+ * How the evaluator calls every directive. `adaptDirective` turns a custom one into this. A node is
+ * returned unevaluated, so its dynamic parts are resolved in the scope of the call.
+ */
+export type InternalDirectiveFn = (
     args: (IdentifierNode | Expression)[],
-    ctx: BuiltinContext,
-) => MaybePromise<BlockValue | undefined>;
+    call: Call,
+) => MaybePromise<BlockValue | EvaluatedValue | DocumentNode | undefined>;

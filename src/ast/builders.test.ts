@@ -112,6 +112,16 @@ describe("Node builders", () => {
         });
     });
 
+    test("createKeyValueNode without an operator or value", () => {
+        expect(createKeyValueNode(keyPathNode, null, null, start)).toStrictEqual({
+            type: "keyValue",
+            path: keyPathNode,
+            op: null,
+            value: null,
+            start,
+        });
+    });
+
     test("createDirectiveNode", () => {
         expect(createDirectiveNode("@name", [identifierNode, expressionNode], start)).toStrictEqual(
             {

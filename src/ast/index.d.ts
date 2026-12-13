@@ -44,7 +44,7 @@ export declare function createCommentNode(text: string, start: number, end?: num
 export declare function createKeyValueNode(
     path: KeyPathNode,
     op: KeyValueNode["op"],
-    value: Expression,
+    value: KeyValueNode["value"],
     start: number,
     end?: number,
 ): KeyValueNode;
@@ -75,7 +75,7 @@ export declare function createBlockLiteralNode(
 ): BlockLiteralNode;
 
 export declare function createArrayLiteralNode(
-    values: Expression[],
+    values: ArrayLiteralNode["values"],
     start: number,
     end?: number,
 ): ArrayLiteralNode;
@@ -129,7 +129,7 @@ export declare function createVariablePathNode(
 
 export declare function createModifierNode(
     name: string,
-    args: Expression[],
+    args: ModifierNode["args"],
     start: number,
     end?: number,
 ): ModifierNode;

@@ -1,7 +1,6 @@
 /**
  * @import {
  *   KeyComponent,
- *   KeyValueNode,
  *   StringLiteralNode
  * } from "../ast/index.d.ts"
  * @import {EvaluatedValue} from "./types.d.ts"
@@ -61,18 +60,6 @@ export function keyComponentName(component) {
     throw new BconfError("eval.invalid-node", {
         detail: `invalid key component of type ${quoteLiteral(component.type)}`,
     });
-}
-
-/**
- * @param {KeyValueNode} statement
- * @returns {boolean}
- */
-export function isVariableShorthand(statement) {
-    return (
-        statement.value.type === "boolean" &&
-        statement.value.value &&
-        statement.value.start === statement.path.start
-    );
 }
 
 /**

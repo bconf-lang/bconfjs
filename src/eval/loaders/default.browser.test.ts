@@ -37,7 +37,7 @@ describe("browser loader", () => {
 
         expect(requested).toStrictEqual(["https://example.com/app/b.bconf"]);
         expect(file.id).toBe("https://example.com/app/b.bconf");
-        expect(file.source).toBe("x = 1\n");
+        expect(file.source).toStrictEqual(new TextEncoder().encode("x = 1\n"));
     });
 
     test("reports non-success responses", async () => {
@@ -71,18 +71,6 @@ describe("browser loader", () => {
         await defaultFileLoader("file:///etc/app.bconf", "https://example.com/app/main.bconf");
 
         expect(requested).toStrictEqual(["https://example.com/etc/app.bconf"]);
-    });
-
-    test("decodes UTF-8 strictly and keeps a leading BOM", async () => {
-        stubFetch(
-            () => new Response(new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0x20, 0x3d, 0x20, 0x31])),
-        );
-
-        const file = await defaultFileLoader("https://example.com/a.bconf");
-        expect(file.source).toBe("\uFEFFa = 1");
-
-        stubFetch(() => new Response(new Uint8Array([0xff, 0xfe])));
-        await expect(defaultFileLoader("https://example.com/b.bconf")).rejects.toThrow(TypeError);
     });
 
     test("loads through the real default loader", async () => {

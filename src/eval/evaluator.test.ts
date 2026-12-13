@@ -175,6 +175,29 @@ describe("File evaluation", () => {
         expect(await evaluator.load("config")).toStrictEqual({ v: 2 });
     });
 
+    test("decodes bytes from a loader as strict UTF-8", async () => {
+        const files: Record<string, Uint8Array> = {
+            text: new TextEncoder().encode('name = "é😀"'),
+            bom: new TextEncoder().encode("\uFEFFa = 1"),
+            doubleBom: new TextEncoder().encode("\uFEFF\uFEFFa = 1"),
+            invalid: new Uint8Array([0x61, 0x3d, 0xff]),
+        };
+        const evaluator = new Evaluator({
+            loadFile: (id): LoadedFile => ({ id, source: files[id] ?? "" }),
+        });
+
+        expect(await evaluator.load("text")).toStrictEqual({ name: "é😀" });
+        expect(await evaluator.load("bom")).toStrictEqual({ a: 1 });
+
+        // Only one BOM is allowed, so the second one must reach the lexer.
+        const doubleBom = await getRejection(evaluator.load("doubleBom"));
+        expect(doubleBom.code).toBe("syntax.unexpected-character");
+
+        const invalid = await getRejection(evaluator.load("invalid"));
+        expect(invalid.code).toBe("eval.file-load-failed");
+        expect(invalid.cause).toBeInstanceOf(TypeError);
+    });
+
     test("reparses a file imported twice in one document", async () => {
         const document = parse('first = @import "/v"\nsecond = @import "/v"');
         const loadFile = makeSequenceLoader(["v = 1", "v = 2"]);

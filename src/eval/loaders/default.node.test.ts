@@ -15,9 +15,6 @@ describe("node loader", () => {
         await writeFile(join(root, "a", "main.bconf"), "x = 1\n");
         await writeFile(join(root, "a", "sibling.bconf"), "y = 2\n");
         await writeFile(join(root, "a", "with space.bconf"), "s = 1\n");
-        await writeFile(join(root, "a", "bom.bconf"), "\uFEFFb = 1\n");
-        await writeFile(join(root, "a", "double-bom.bconf"), "\uFEFF\uFEFFb = 1\n");
-        await writeFile(join(root, "a", "invalid.bconf"), Buffer.from([0xff, 0xfe]));
         await writeFile(join(root, "top.bconf"), "z = 3\n");
     });
 
@@ -29,21 +26,21 @@ describe("node loader", () => {
         const file = await defaultFileLoader("./sibling.bconf", join(root, "a", "main.bconf"));
 
         expect(file.id).toBe(join(root, "a", "sibling.bconf"));
-        expect(file.source).toBe("y = 2\n");
+        expect(file.source).toStrictEqual(Buffer.from("y = 2\n"));
     });
 
     test("resolves parent directory specifiers", async () => {
         const file = await defaultFileLoader("../top.bconf", join(root, "a", "main.bconf"));
 
         expect(file.id).toBe(join(root, "top.bconf"));
-        expect(file.source).toBe("z = 3\n");
+        expect(file.source).toStrictEqual(Buffer.from("z = 3\n"));
     });
 
     test("resolves against the working directory without an importing file", async () => {
         const file = await defaultFileLoader("./package.json");
 
         expect(file.id).toBe(resolve(process.cwd(), "package.json"));
-        expect(file.source).toMatch(/"name": "bconfjs"/);
+        expect(String(file.source)).toMatch(/"name": "bconfjs"/);
     });
 
     test("accepts file: URLs for the specifier and the importing file", async () => {
@@ -53,27 +50,13 @@ describe("node loader", () => {
         const file = await defaultFileLoader(specifier, from);
 
         expect(file.id).toBe(join(root, "a", "with space.bconf"));
-        expect(file.source).toBe("s = 1\n");
+        expect(file.source).toStrictEqual(Buffer.from("s = 1\n"));
     });
 
     test("resolves relative importing paths against the working directory", async () => {
         const file = await defaultFileLoader("../package.json", "conf/main.bconf");
 
         expect(file.id).toBe(resolve(process.cwd(), "package.json"));
-    });
-
-    test("keeps a leading BOM for the lexer", async () => {
-        const single = await defaultFileLoader(join(root, "a", "bom.bconf"));
-        const double = await defaultFileLoader(join(root, "a", "double-bom.bconf"));
-
-        expect(single.source).toBe("\uFEFFb = 1\n");
-        expect(double.source).toBe("\uFEFF\uFEFFb = 1\n");
-    });
-
-    test("rejects files that are not valid UTF-8", async () => {
-        await expect(defaultFileLoader(join(root, "a", "invalid.bconf"))).rejects.toThrow(
-            TypeError,
-        );
     });
 
     test("rejects missing files", async () => {

@@ -78,6 +78,9 @@ import { toEvaluatedValue, toResolvedValue, unsupportedNode } from "./values.js"
  * @property {number} start Statement start offset
  */
 
+// `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 class Scope {
     /** @type {Scope | null} */ parent;
     /** @type {Map<string, ExportedVariable>} */ variables = new Map();
@@ -303,8 +306,10 @@ class EvaluationRuntime {
         }
 
         let file;
+        let source;
         try {
             file = await this.#loadFile(specifier, from);
+            source = typeof file.source === "string" ? file.source : decoder.decode(file.source);
         } catch (error) {
             throw new BconfError(
                 "eval.file-load-failed",
@@ -319,11 +324,11 @@ class EvaluationRuntime {
 
         const cached = this.#documentCache.get(file.id);
 
-        if (cached !== undefined && cached.source === file.source) {
+        if (cached !== undefined && cached.source === source) {
             return { file, document: cached };
         }
 
-        const document = new Parser(file.source, { filename: file.id }).parseDocument();
+        const document = new Parser(source, { filename: file.id }).parseDocument();
         this.#documentCache.set(file.id, document);
         return { file, document };
     }

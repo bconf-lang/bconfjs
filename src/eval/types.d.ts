@@ -30,7 +30,8 @@ export type ResolvedValue = string | number | boolean | null | ResolvedValue[] |
 
 export type LoadedFile = {
     id: string;
-    source: string;
+    /** Text or UTF-8 bytes. Bytes are decoded strictly, so invalid UTF-8 is an error. */
+    source: string | Uint8Array;
 };
 
 export type FileLoader = (specifier: string, from: string | undefined) => MaybePromise<LoadedFile>;

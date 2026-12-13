@@ -65,6 +65,10 @@ const config = await bconf.load("config.bconf", {
 });
 ```
 
+`source` can be a string or a `Uint8Array`. Prefer bytes when you read from a file or a response:
+they are decoded as strict UTF-8, while `readFile(path, "utf8")` and `response.text()` silently
+replace invalid bytes.
+
 Each file is evaluated once per call, however many files import it, so custom functions in a shared
 file also run once.
 

@@ -1,8 +1,5 @@
 /** @import {LoadedFile} from "../types.d.ts" */
 
-// `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
-const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
 /**
  * Fetches files over HTTP. Specifiers resolve against the importing file's URL, or the current page
  * URL when there is no importing file.
@@ -21,5 +18,5 @@ export async function defaultFileLoader(specifier, from) {
         throw new Error(`Request for ${url.href} failed with status ${response.status}`);
     }
 
-    return { id: url.href, source: decoder.decode(await response.arrayBuffer()) };
+    return { id: url.href, source: new Uint8Array(await response.arrayBuffer()) };
 }

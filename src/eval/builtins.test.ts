@@ -6,8 +6,9 @@ import type { Expression } from "../ast/index.d.ts";
 import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    const document = new Parser(source).parseDocument();
-    return new Evaluator(opts).evaluate(document);
+    const document = new Parser(source).parse().document;
+    const { value } = await new Evaluator(opts).evaluate(document);
+    return value;
 }
 
 /**

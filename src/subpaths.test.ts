@@ -24,12 +24,10 @@ import {
     defaultFileLoader,
     type DirectiveContext,
     type EvaluatorOpts,
-    type FileEvaluation,
     type FileLoader,
     type FunctionContext,
     type LoadedFile,
     type ModifierContext,
-    type ResolvedValue as EvalResolvedValue,
 } from "bconfjs/eval";
 import {
     Lexer,
@@ -138,12 +136,13 @@ describe("subpath exports", () => {
         const opts: ParserOpts = { recover: true, filename: "test.bconf" };
         new Lexer("value = ", opts).tokenize();
         const parser = new Parser("value = ", opts);
-        const document: DocumentNode = parser.parseDocument();
+        const result = parser.parse();
+        const document: DocumentNode = result.document;
 
         expect(document.type).toBe("doc");
-        expect(parser.diagnostics).toHaveLength(1);
-        expect(parser.diagnostics[0]?.code).toBe("syntax.expected-value");
-        expect(parser.diagnostics[0]?.filename).toBe("test.bconf");
+        expect(result.diagnostics).toHaveLength(1);
+        expect(result.diagnostics[0]?.code).toBe("syntax.expected-value");
+        expect(result.diagnostics[0]?.filename).toBe("test.bconf");
     });
 
     test("eval exposes the evaluator, built-in tables, and the default loader", async () => {
@@ -161,27 +160,16 @@ describe("subpath exports", () => {
         );
         const opts: EvaluatorOpts = { filename: "test.bconf" };
         const evaluator = new Evaluator(opts);
-        const value: EvalResolvedValue = await evaluator.evaluate(document);
+        const { value, exports } = await evaluator.evaluate(document);
 
         expect(value).toStrictEqual({ a: 1 });
-        expect(evaluator.exports.size).toBe(0);
+        expect(exports.size).toBe(0);
 
         const loader: FileLoader = defaultFileLoader;
         const loaded: LoadedFile = { id: "test.bconf", source: "" };
 
         expect(typeof loader).toBe("function");
         expect(loaded.id).toBe("test.bconf");
-    });
-
-    test("eval exposes file evaluation and loading", async () => {
-        const evaluator = new Evaluator({
-            loadFile: (): LoadedFile => ({ id: "entry", source: "a = 1" }),
-        });
-        const file: FileEvaluation = await evaluator.evaluateFile("entry");
-
-        expect(file.root.type).toBe("block");
-        expect(file.exports.size).toBe(0);
-        expect(await evaluator.load("entry")).toStrictEqual({ a: 1 });
     });
 
     test("root exports remain available alongside subpaths", async () => {

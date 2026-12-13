@@ -1,12 +1,6 @@
 import type { DocumentNode } from "../ast/index.d.ts";
 
-import type {
-    EvaluatorOpts,
-    FileEvaluation,
-    FileLoader,
-    ResolvedObject,
-    ResolvedValue,
-} from "./types.d.ts";
+import type { Evaluation, EvaluatorOpts, FileLoader, ResolvedObject } from "./types.d.ts";
 
 export type * from "./types.d.ts";
 
@@ -16,15 +10,9 @@ export declare const defaultFileLoader: FileLoader;
 export declare class Evaluator {
     constructor(opts?: EvaluatorOpts);
 
-    /** Exports of the most recent finished `evaluate` or `load` call. */
-    readonly exports: ReadonlyMap<string, ResolvedValue>;
+    /** Evaluates a parsed document. Starts from an empty scope. */
+    evaluate<T extends object = ResolvedObject>(document: DocumentNode): Promise<Evaluation<T>>;
 
-    /** Evaluates a parsed document and returns a plain value. Starts from an empty scope. */
-    evaluate<T extends object = ResolvedObject>(document: DocumentNode): Promise<T>;
-
-    /** Loads a bconf file through the file loader, then evaluates it. Returns a plain value. */
-    load<T extends object = ResolvedObject>(specifier: string | URL): Promise<T>;
-
-    /** Loads and parses a bconf file, then returns its evaluated root and exports. */
-    evaluateFile(specifier: string): Promise<FileEvaluation>;
+    /** Loads a bconf file through the file loader, then evaluates it. */
+    load<T extends object = ResolvedObject>(specifier: string | URL): Promise<Evaluation<T>>;
 }

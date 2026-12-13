@@ -58,7 +58,7 @@ type DocumentCommented = {
 };
 
 function parse(source: string, opts?: ParserOpts): DocumentNode {
-    return new Parser(source, opts).parseDocument();
+    return new Parser(source, opts).parse().document;
 }
 
 function parseRecovering(
@@ -66,8 +66,7 @@ function parseRecovering(
     opts?: { filename?: string | undefined; maxDepth?: number },
 ): { document: DocumentNode; diagnostics: Diagnostic[] } {
     const parser = new Parser(input, { ...opts, recover: true });
-    const document = parser.parseDocument();
-    const diagnostics = parser.diagnostics;
+    const { document, diagnostics } = parser.parse();
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
     return { document, diagnostics };
 }
@@ -171,75 +170,71 @@ describe("Documents", () => {
 
 describe("Parsing", () => {
     test("throws by default and collects diagnostics with recover", () => {
-        expect(() => new Parser("value = ").parseDocument()).toThrow(/Expected a value/);
+        expect(() => new Parser("value = ").parse()).toThrow(/Expected a value/);
 
         const parser = new Parser("value = ", { recover: true, filename: "main.bconf" });
 
-        expect(parser.parseDocument().type).toBe("doc");
-        expect(parser.diagnostics).toHaveLength(1);
-        expect(parser.diagnostics[0]?.code).toBe("syntax.expected-value");
-        expect(parser.diagnostics[0]?.filename).toBe("main.bconf");
+        const result = parser.parse();
+        expect(result.document.type).toBe("doc");
+        expect(result.diagnostics).toHaveLength(1);
+        expect(result.diagnostics[0]?.code).toBe("syntax.expected-value");
+        expect(result.diagnostics[0]?.filename).toBe("main.bconf");
     });
 
-    test("exposes the tokens it parsed", () => {
+    test("returns the tokens it parsed", () => {
         const source = "a = [1, // one\n2] ?";
         const parser = new Parser(source, { recover: true });
 
-        expect(parser.tokens).toStrictEqual([]);
-
-        parser.parseDocument();
-
-        expect(parser.tokens).toStrictEqual(new Lexer(source, { recover: true }).tokenize().tokens);
+        expect(parser.parse().tokens).toStrictEqual(
+            new Lexer(source, { recover: true }).tokenize().tokens,
+        );
     });
 
     test("combines lexer and parser diagnostics with recover", () => {
         const parser = new Parser("value = $\nother = ", { recover: true });
 
-        expect(parser.parseDocument().type).toBe("doc");
-        expect(parser.diagnostics.map((diagnostic) => diagnostic.code)).toStrictEqual([
+        const result = parser.parse();
+        expect(result.document.type).toBe("doc");
+        expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toStrictEqual([
             "syntax.missing-name",
             "syntax.expected-value",
         ]);
     });
 
     test("reports a missing index integer at the end of the source", () => {
-        expect(() => new Parser("foo[").parseDocument()).toThrow(/Expected an integer array index/);
+        expect(() => new Parser("foo[").parse()).toThrow(/Expected an integer array index/);
     });
 
     test("reports a missing index closing bracket at the end of the source", () => {
-        expect(() => new Parser("foo[1").parseDocument()).toThrow(
-            /Unclosed array index: expected `]`/,
-        );
+        expect(() => new Parser("foo[1").parse()).toThrow(/Unclosed array index: expected `]`/);
     });
 
     test("reports a missing modifier closing parenthesis at the end of the source", () => {
-        expect(() => new Parser("key = trim(1").parseDocument()).toThrow(
-            /Unclosed modifier arguments/,
-        );
+        expect(() => new Parser("key = trim(1").parse()).toThrow(/Unclosed modifier arguments/);
     });
 
     test("reports a missing spread source at the end of the source", () => {
-        expect(() => new Parser("...").parseDocument()).toThrow(/Expected a value/);
+        expect(() => new Parser("...").parse()).toThrow(/Expected a value/);
     });
 
     test("reports a missing array spread source", () => {
-        expect(() => new Parser("key = [...]").parseDocument()).toThrow(/Expected a value/);
+        expect(() => new Parser("key = [...]").parse()).toThrow(/Expected a value/);
     });
 
     test("reports an unterminated string at the end of the source", () => {
-        expect(() => new Parser('key = "').parseDocument()).toThrow(/Unclosed string/);
+        expect(() => new Parser('key = "').parse()).toThrow(/Unclosed string/);
     });
 
     test("reports an unterminated array at the end of the source", () => {
-        expect(() => new Parser("key = [").parseDocument()).toThrow(/Unclosed array/);
+        expect(() => new Parser("key = [").parse()).toThrow(/Unclosed array/);
     });
 
     test("reports an unterminated resolver at the end of the source", () => {
-        expect(() => new Parser("key = (1").parseDocument()).toThrow(/Unclosed resolver/);
+        expect(() => new Parser("key = (1").parse()).toThrow(/Unclosed resolver/);
     });
 
     test("reports an unterminated block at the end of the source", () => {
-        expect(() => new Parser("key = {").parseDocument()).toThrow(/Unclosed block/);
+        expect(() => new Parser("key = {").parse()).toThrow(/Unclosed block/);
     });
 });
 
@@ -4343,10 +4338,10 @@ describe("Parser diagnostics", () => {
 
     test("remembers a filename given as a URL", () => {
         const url = new URL("file:///tmp/main.bconf");
-        const document = new Parser("a = 1", { filename: url }).parseDocument();
+        const document = new Parser("a = 1", { filename: url }).parse().document;
 
         expect(document.filename).toBe(url.href);
-        expect(new Parser("a = 1").parseDocument().filename).toBe(undefined);
+        expect(new Parser("a = 1").parse().document.filename).toBe(undefined);
     });
 
     test("returns diagnostics from recovery mode", () => {
@@ -4431,7 +4426,7 @@ const endPositionCommentKeys = new Set([
 type EndPositionNode = { type: string; start: number; end?: number };
 
 function parseWithEnds(source: string): DocumentNode {
-    return new Parser(source, { recover: true, endPositions: true }).parseDocument();
+    return new Parser(source, { recover: true, endPositions: true }).parse().document;
 }
 
 function nodeAt(root: unknown, path: (string | number)[]): EndPositionNode {

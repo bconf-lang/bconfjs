@@ -83,9 +83,10 @@ export type DirectiveContext = FunctionContext & {
     toNode(value: ResolvedValue): EvaluatedValue;
 };
 
-/** An evaluated file, before conversion to plain values. */
-export type FileEvaluation = {
-    root: BlockLiteralNode;
+/** What a document evaluates to. */
+export type Evaluation<T extends object = ResolvedObject> = {
+    value: T;
+    /** Variables the document exports. */
     exports: ReadonlyMap<string, ResolvedValue>;
 };
 

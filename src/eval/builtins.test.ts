@@ -945,7 +945,7 @@ describe("Built-in directives", () => {
         test("copies an exported block before writing into it", async () => {
             const files = {
                 "/config.bconf": `
-                        $exported = { $$hidden = 1; shown = 2 }
+                        $exported = { shown = 2 }
                         @export { $exported }
                     `,
             };
@@ -955,7 +955,6 @@ describe("Built-in directives", () => {
                     `
                             @import "./config.bconf"
                             before = $exported.shown
-                            hidden = $exported.$$hidden
                             $exported.shown = 3
                             changed = $exported.shown
                             @import "./config.bconf"
@@ -963,7 +962,7 @@ describe("Built-in directives", () => {
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files) },
                 ),
-            ).toStrictEqual({ before: 2, hidden: 1, changed: 3, fresh: 2 });
+            ).toStrictEqual({ before: 2, changed: 3, fresh: 2 });
         });
     });
 

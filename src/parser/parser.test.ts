@@ -782,6 +782,10 @@ describe("Integers", () => {
         assertDocument(source, keyValue(keyPath([identifier("value", 0)], 0), "=", int(42, 8), 0));
     });
 
+    test("parses negative zero as the integer zero", () => {
+        expect(parse("value = -0").body[0]).toMatchObject({ value: { type: "int", value: 0 } });
+    });
+
     test("parses integers with underscores", () => {
         const source = "value = 1_000_000";
         assertDocument(

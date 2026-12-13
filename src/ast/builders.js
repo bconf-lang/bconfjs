@@ -131,12 +131,14 @@ export function createArrayLiteralNode(values, start, end) {
 }
 
 /**
- * @param {number} value
+ * @param {number} number
  * @param {number} start
  * @param {number} [end]
  * @returns {IntLiteralNode}
  */
-export function createIntLiteralNode(value, start, end) {
+export function createIntLiteralNode(number, start, end) {
+    // Integers have no negative zero.
+    const value = number === 0 ? 0 : number;
     return end === undefined ? { type: "int", value, start } : { type: "int", value, start, end };
 }
 

@@ -71,7 +71,10 @@ export function primitiveToString(value) {
         case "string":
             return stringValue(value);
         case "int":
-            return String(value.value);
+            // `String` switches to exponent form at 1e21.
+            return Math.abs(value.value) >= 1e21
+                ? BigInt(value.value).toString()
+                : String(value.value);
         case "float": {
             if (Object.is(value.value, -0)) {
                 return "-0.0";

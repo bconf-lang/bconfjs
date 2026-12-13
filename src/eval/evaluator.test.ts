@@ -962,7 +962,8 @@ describe("Integers", () => {
         expect(result.a).toBe(1);
         expect(result.b).toBe(1_000_000);
         expect(result.c).toBe(17);
-        expect(result.d).toBe(-0);
+        expect(result.d).toBe(0);
+        expect(Object.is(result.d, -0)).toBe(false);
         expect(result.e).toBe(0);
     });
 });

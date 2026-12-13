@@ -157,6 +157,29 @@ describe("Built-in modifiers", () => {
                 value: process.env.PATH,
             });
         });
+
+        test("uses the fallback only when the variable is unset", async () => {
+            expect(
+                await evalSource(
+                    `
+                            a = env("PORT", "8080")
+                            b = env("EMPTY", "fallback")
+                            c = env("APP_ENV", "unused")
+                        `,
+                    { env: { EMPTY: "", APP_ENV: "prod" } },
+                ),
+            ).toStrictEqual({ a: "8080", b: "", c: "prod" });
+        });
+
+        test("validates both arguments even when the variable is set", async () => {
+            await rejectSource('value = env(42, "x")', /must be a string/);
+            await rejectSource('value = env("APP_ENV", 1)', /must be a string/, {
+                env: { APP_ENV: "prod" },
+            });
+            await rejectSource('value = env("APP_ENV", "fallback", "extra")', /expects 1-2/, {
+                env: { APP_ENV: "prod" },
+            });
+        });
     });
 
     describe("Conversions", () => {
@@ -264,6 +287,63 @@ describe("Built-in modifiers", () => {
                 h: "-0.0",
                 i: "1000.0",
             });
+        });
+
+        test("writes large integers in plain base-10 form", async () => {
+            expect(
+                await evalSource(`
+                        a = string(1000000000000000000000)
+                        b = string(-1000000000000000000000)
+                        c = "x=\${1000000000000000000000}"
+                        d = string(100000000000000000000)
+                    `),
+            ).toStrictEqual({
+                a: "1000000000000000000000",
+                b: "-1000000000000000000000",
+                c: "x=1000000000000000000000",
+                d: "100000000000000000000",
+            });
+        });
+
+        test("never produces a negative zero integer", async () => {
+            const result = (await evalSource(`
+                    literal = -0
+                    positive = +0
+                    from_float = int(-0.5)
+                    from_negative_float = int(-0.0)
+                    from_string = int("-0")
+                    from_number = number("-0")
+                    as_string = string(-0)
+                    to_float = float("-0")
+                    float_zero = -0.0
+                `)) as Record<string, number | string>;
+
+            expect(result).toStrictEqual({
+                literal: 0,
+                positive: 0,
+                from_float: 0,
+                from_negative_float: 0,
+                from_string: 0,
+                from_number: 0,
+                as_string: "0",
+                to_float: 0,
+                float_zero: -0,
+            });
+
+            for (const key of [
+                "literal",
+                "positive",
+                "from_float",
+                "from_negative_float",
+                "from_string",
+                "from_number",
+                "to_float",
+            ]) {
+                expect(Object.is(result[key], -0)).toBe(false);
+            }
+
+            expect(Object.is(result.float_zero, -0)).toBe(true);
+            expect(await evalSource("value = string(-0.0)")).toStrictEqual({ value: "-0.0" });
         });
 
         test("rejects invalid conversion inputs", async () => {
@@ -424,6 +504,26 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = values([1])", /must be a block/);
             await rejectSource("value = entries([1])", /must be a block/);
         });
+
+        test("orders keys, values, and entries by code point", async () => {
+            expect(
+                await evalSource(`
+                        $cfg = { "😀" = 1; "～" = 2; "B" = 3; "a" = 4 }
+                        k = keys($cfg)
+                        v = values($cfg)
+                        e = entries($cfg)
+                    `),
+            ).toStrictEqual({
+                k: ["B", "a", "～", "😀"],
+                v: [3, 4, 2, 1],
+                e: [
+                    ["B", 3],
+                    ["a", 4],
+                    ["～", 2],
+                    ["😀", 1],
+                ],
+            });
+        });
     });
 
     describe("String helpers", () => {
@@ -438,6 +538,10 @@ describe("Built-in modifiers", () => {
                         f = trim("  hello  ", "both")
                         g = lower("HÉLLO")
                         h = upper("héllo")
+                        i = lower("Hello World")
+                        j = upper("hello world")
+                        k = lower("İSTANBUL")
+                        l = upper("straße")
                     `),
             ).toStrictEqual({
                 a: "hello",
@@ -446,8 +550,12 @@ describe("Built-in modifiers", () => {
                 d: "abc",
                 e: "ABC",
                 f: "hello",
-                g: "héllo",
-                h: "HÉLLO",
+                g: "hÉllo",
+                h: "HéLLO",
+                i: "hello world",
+                j: "HELLO WORLD",
+                k: "İstanbul",
+                l: "STRAßE",
             });
 
             await rejectSource('value = trim("x", "all")', /side must be/);
@@ -519,6 +627,30 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = clamp(1, 2)", /expects 3/);
             await rejectSource("value = clamp(5, 10, 1)", /min must be less than or equal to max/);
         });
+
+        test("returns the chosen argument unchanged", async () => {
+            expect(
+                await evalSource(`
+                        a = string(min(1.0, 1))
+                        b = string(min(1, 1.0))
+                        c = string(max(1, 1.0))
+                        d = string(max(1.0, 1))
+                        e = string(clamp(5, 1.0, 10))
+                        f = string(clamp(25, 1, 10.0))
+                        g = string(min(3, 1, 2))
+                        h = string(max(1.5, 3))
+                    `),
+            ).toStrictEqual({
+                a: "1.0",
+                b: "1",
+                c: "1",
+                d: "1.0",
+                e: "5",
+                f: "10.0",
+                g: "1",
+                h: "3",
+            });
+        });
     });
 
     describe("Argument validation", () => {
@@ -526,7 +658,7 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = eq(1)", /expects 2/);
             await rejectSource("value = len()", /expects 1/);
             await rejectSource("value = all()", /at least 1/);
-            await rejectSource("value = env()", /expects 1/);
+            await rejectSource("value = env()", /expects 1-2/);
             await rejectSource("value = ref()", /expects 1/);
             await rejectSource("value = defined()", /expects 1/);
             await rejectSource('value = trim("a", "b", "c")', /expects 1-2/);
@@ -537,7 +669,7 @@ describe("Built-in modifiers", () => {
             await rejectSource('value = contains("a")', /expects 2/);
             await rejectSource("value = clamp(1)", /expects 3/);
             await rejectSource("value = clamp(1, 2, 3, 4)", /expects 3/);
-            await rejectSource('value = env("A", "B")', /expects 1/);
+            await rejectSource('value = env("A", "B", "C")', /expects 1-2/);
         });
     });
 });

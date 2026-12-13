@@ -100,6 +100,14 @@ const config = await bconf.evaluate(document, {
 });
 ```
 
+A directive can return nothing, or a string, number, boolean, null, block or array node. A parsed
+document counts as a block. The node can contain variables, modifiers and other dynamic values,
+which are resolved where the directive was called, but it cannot be one itself. Resolve those with
+`evaluate` first.
+
+- Used as a statement, a returned block is merged into the surrounding block. Other nodes are errors.
+- Used as a value, the node is the value, and returning nothing means `null`.
+
 Contexts have these members:
 
 - Shared: `loc` (the source location of the call), `env`, `state`, `filename`,

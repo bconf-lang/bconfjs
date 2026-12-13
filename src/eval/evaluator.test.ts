@@ -9,18 +9,27 @@ import { Parser } from "../parser/parser.js";
 import { Evaluator, builtinDirectives, builtinModifiers } from "./index.js";
 import {
     createArrayLiteralNode,
+    createBadExpression,
+    createBadStatement,
     createBlockLiteralNode,
+    createBooleanLiteralNode,
+    createCommentNode,
     createDirectiveNode,
     createDocumentNode,
+    createEmbeddedValueChunk,
+    createFloatLiteralNode,
     createIdentifierNode,
     createIntLiteralNode,
     createKeyPathNode,
     createKeyValueNode,
+    createModifierNode,
     createNullLiteralNode,
+    createResolverNode,
     createSpreadNode,
     createStringLiteralNode,
     createTextChunk,
     createVariableKeyComponent,
+    createVariablePathNode,
 } from "../ast/builders.js";
 import type {
     DirectiveContext,
@@ -32,7 +41,7 @@ import type {
     ModifierFn,
     ResolvedValue,
 } from "./types.d.ts";
-import type { DocumentNode, Expression, KeyValueNode } from "../ast/index.d.ts";
+import type { DocumentNode, Expression, KeyValueNode, VariablePathNode } from "../ast/index.d.ts";
 
 function delay(milliseconds: number): Promise<void> {
     return new Promise((resolve) => {
@@ -150,13 +159,17 @@ function makeDeepValue(): ResolvedValue {
     return value;
 }
 
-function makeEntry(name: string, value: EvaluatedValue, start: number): KeyValueNode {
+function makeEntry(name: string, value: Expression, start: number): KeyValueNode {
     return createKeyValueNode(
         createKeyPathNode([createIdentifierNode(name, start)], start),
         "=",
         value,
         start,
     );
+}
+
+function makeVariable(name: string, start: number): VariablePathNode {
+    return createVariablePathNode([createVariableKeyComponent(name, false, start)], start);
 }
 
 describe("Documents", () => {
@@ -485,22 +498,34 @@ describe("File evaluation", () => {
 
 describe("Malformed nodes from custom functions", () => {
     const start = 0;
-    const unknown = { type: "unknown", start } as unknown as Expression;
+    const unknownNode = { type: "unknown", start } as unknown as Expression;
 
-    for (const [name, result] of [
-        ["an unknown node", unknown],
-        ["an array containing an unknown node", createArrayLiteralNode([unknown], start)],
-    ] as const) {
-        test(`rejects ${name} returned by a directive`, async () => {
-            const error = await getRejection(
-                evalSource("value = @custom", { directives: { custom: () => result } }),
-            );
-            expect(error).toBeDefined();
-            expect(error).toBeInstanceOf(BconfError);
-            expect(error.code).toBe("eval.invalid-node");
-            expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
+    test("rejects an unknown node returned by a directive", async () => {
+        const error = await getRejection(
+            evalSource("value = @custom", {
+                directives: { custom: () => unknownNode as unknown as DirectiveResult },
+            }),
+        );
+        expect(expectParams(error, "eval.invalid-result")).toStrictEqual({
+            kind: "directive",
+            name: "@custom",
+            expected: "a primitive, block, array, document, or nothing",
+            actual: "unknown",
         });
-    }
+        expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+    });
+
+    test("rejects an unknown node inside a returned array", async () => {
+        const error = await getRejection(
+            evalSource("value = @custom", {
+                directives: { custom: () => createArrayLiteralNode([unknownNode], start) },
+            }),
+        );
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.invalid-node");
+        expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
+    });
 });
 
 describe("Key-value pairs", () => {
@@ -1965,14 +1990,133 @@ describe("Directives", () => {
             ).toStrictEqual({ fromDoc: 7, value: 1 });
         });
 
-        test("uses expression nodes returned by value directives", async () => {
+        test("accepts each literal node kind as a value", async () => {
+            const start = 0;
+            const directives: Record<string, () => DirectiveResult> = {
+                string: () =>
+                    createStringLiteralNode([createTextChunk("text", start)], false, start),
+                int: () => createIntLiteralNode(1, start),
+                float: () => createFloatLiteralNode(1.5, start),
+                boolean: () => createBooleanLiteralNode(true, start),
+                null: () => createNullLiteralNode(start),
+                array: () => createArrayLiteralNode([createIntLiteralNode(2, start)], start),
+                block: () =>
+                    createBlockLiteralNode(
+                        [makeEntry("key", createIntLiteralNode(3, start), start)],
+                        start,
+                    ),
+                doc: () =>
+                    createDocumentNode(
+                        [makeEntry("key", createIntLiteralNode(4, start), start)],
+                        "",
+                        start,
+                    ),
+            };
+
             expect(
-                await evalSource("value = @answer", {
-                    directives: {
-                        answer: (_args, ctx) => createIntLiteralNode(9, ctx.loc.offset),
+                await evalSource(
+                    `
+                            a = @string
+                            b = @int
+                            c = @float
+                            d = @boolean
+                            e = @null
+                            f = @array
+                            g = @block
+                            h = @doc
+                        `,
+                    { directives },
+                ),
+            ).toStrictEqual({
+                a: "text",
+                b: 1,
+                c: 1.5,
+                d: true,
+                e: null,
+                f: [2],
+                g: { key: 3 },
+                h: { key: 4 },
+            });
+        });
+
+        test("resolves dynamic content in the calling scope", async () => {
+            expect(
+                await evalSource(
+                    `
+                            $name = "world"
+                            $items = [1, 2]
+                            $extra = { added = 3 }
+                            text = @text
+                            block = @block
+                            array = @array
+                        `,
+                    {
+                        directives: {
+                            text: (_args, ctx) =>
+                                createStringLiteralNode(
+                                    [
+                                        createTextChunk("hello ", ctx.loc.offset),
+                                        createEmbeddedValueChunk(
+                                            makeVariable("$name", ctx.loc.offset),
+                                            ctx.loc.offset,
+                                        ),
+                                    ],
+                                    false,
+                                    ctx.loc.offset,
+                                ),
+                            block: (_args, ctx) =>
+                                createBlockLiteralNode(
+                                    [
+                                        createKeyValueNode(
+                                            createKeyPathNode(
+                                                [
+                                                    createVariableKeyComponent(
+                                                        "local",
+                                                        false,
+                                                        ctx.loc.offset,
+                                                    ),
+                                                ],
+                                                ctx.loc.offset,
+                                            ),
+                                            "=",
+                                            createIntLiteralNode(10, ctx.loc.offset),
+                                            ctx.loc.offset,
+                                        ),
+                                        makeEntry(
+                                            "copy",
+                                            makeVariable("$name", ctx.loc.offset),
+                                            ctx.loc.offset,
+                                        ),
+                                        createSpreadNode(
+                                            makeVariable("$extra", ctx.loc.offset),
+                                            ctx.loc.offset,
+                                        ),
+                                    ],
+                                    ctx.loc.offset,
+                                ),
+                            array: (_args, ctx) =>
+                                createArrayLiteralNode(
+                                    [
+                                        createSpreadNode(
+                                            makeVariable("$items", ctx.loc.offset),
+                                            ctx.loc.offset,
+                                        ),
+                                        createModifierNode(
+                                            "upper",
+                                            [makeString("x", ctx.loc.offset)],
+                                            ctx.loc.offset,
+                                        ),
+                                    ],
+                                    ctx.loc.offset,
+                                ),
+                        },
                     },
-                }),
-            ).toStrictEqual({ value: 9 });
+                ),
+            ).toStrictEqual({
+                text: "hello world",
+                block: { copy: "world", added: 3 },
+                array: [1, 2, "X"],
+            });
         });
 
         test("treats no directive node as null in value position", async () => {
@@ -2004,153 +2148,74 @@ describe("Directives", () => {
             );
         });
 
-        test("treats directive results according to their context", async () => {
-            expect(
-                await evalSource(
-                    `
-                            value = @array
-                            @keyValue
-                            @spread
-                            @none
-                        `,
-                    {
-                        directives: {
-                            array: (_args, ctx) =>
-                                createArrayLiteralNode(
-                                    [
-                                        createIntLiteralNode(3, ctx.loc.offset),
-                                        createIntLiteralNode(4, ctx.loc.offset),
-                                    ],
-                                    ctx.loc.offset,
-                                ),
-                            keyValue: (_args, ctx) =>
-                                makeEntry(
-                                    "fromKeyValue",
-                                    createIntLiteralNode(3, ctx.loc.offset),
-                                    ctx.loc.offset,
-                                ),
-                            spread: (_args, ctx) =>
-                                createSpreadNode(
-                                    createBlockLiteralNode(
-                                        [
-                                            makeEntry(
-                                                "fromSpread",
-                                                createIntLiteralNode(4, ctx.loc.offset),
-                                                ctx.loc.offset,
-                                            ),
-                                        ],
-                                        ctx.loc.offset,
-                                    ),
-                                    ctx.loc.offset,
-                                ),
-                            none: () => undefined,
-                        },
-                    },
-                ),
-            ).toStrictEqual({ value: [3, 4], fromKeyValue: 3, fromSpread: 4 });
+        test("rejects results that are not literal nodes in either position", async () => {
+            const start = 0;
+            const cases: [string, unknown, string][] = [
+                ["a variable", makeVariable("$x", start), "variable"],
+                ["a modifier", createModifierNode("upper", [], start), "modifier"],
+                ["a resolver", createResolverNode([], start), "resolver"],
+                ["a directive", createDirectiveNode("@nested", [], start), "directive"],
+                [
+                    "a key-value",
+                    makeEntry("key", createIntLiteralNode(1, start), start),
+                    "keyValue",
+                ],
+                ["a spread", createSpreadNode(createIntLiteralNode(1, start), start), "spread"],
+                ["an identifier", createIdentifierNode("key", start), "identifier"],
+                ["a comment", createCommentNode("note", start), "comment"],
+                ["a bad expression", createBadExpression(start), "badExpression"],
+                ["a bad statement", createBadStatement(start), "badStatement"],
+                ["a number", 42, "a value of type `number`"],
+                ["a string", "text", "a value of type `string`"],
+                ["null", null, "null"],
+                ["a plain object", {}, "a value of type `object`"],
+            ];
 
-            expect(
-                await evalSource("arr = [@none, @array, @null]", {
-                    directives: {
-                        array: (_args, ctx) =>
-                            createArrayLiteralNode(
-                                [
-                                    createIntLiteralNode(3, ctx.loc.offset),
-                                    createIntLiteralNode(4, ctx.loc.offset),
-                                ],
-                                ctx.loc.offset,
-                            ),
-                        none: () => undefined,
-                        null: (_args, ctx) => createNullLiteralNode(ctx.loc.offset),
-                    },
-                }),
-            ).toStrictEqual({ arr: [null, [3, 4], null] });
-
-            expect(
-                await evalSource("value = @block", {
-                    directives: {
-                        block: (_args, ctx) =>
-                            createBlockLiteralNode(
-                                [
-                                    makeEntry(
-                                        "fromDirective",
-                                        createIntLiteralNode(5, ctx.loc.offset),
-                                        ctx.loc.offset,
-                                    ),
-                                ],
-                                ctx.loc.offset,
-                            ),
-                    },
-                }),
-            ).toStrictEqual({ value: { fromDirective: 5 } });
-
-            expect(
-                await evalSource("value = @null", {
-                    directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc.offset) },
-                }),
-            ).toStrictEqual({ value: null });
-
-            await rejectSource("@array", /must return a statement/, {
-                directives: {
-                    array: (_args, ctx) =>
-                        createArrayLiteralNode(
-                            [
-                                createIntLiteralNode(3, ctx.loc.offset),
-                                createIntLiteralNode(4, ctx.loc.offset),
-                            ],
-                            ctx.loc.offset,
-                        ),
-                },
-            });
-            await rejectSource("@null", /must return a statement/, {
-                directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc.offset) },
-            });
-            await rejectSource("value = @keyValue", /must return a value node/, {
-                directives: {
-                    keyValue: (_args, ctx) =>
-                        makeEntry(
-                            "fromKeyValue",
-                            createIntLiteralNode(3, ctx.loc.offset),
-                            ctx.loc.offset,
-                        ),
-                },
-            });
-        });
-
-        test("rejects null and primitive statement directive results", async () => {
             await Promise.all(
-                [null, 42].map(async (result) => {
-                    const error = await getRejection(
-                        evalSource("@invalid", {
-                            directives: {
-                                // @ts-expect-error intentionally forcing the incorrect type
-                                invalid: () => result,
-                            },
-                        }),
-                    );
-                    expect(error).toBeDefined();
-                    expect(error).toBeInstanceOf(BconfError);
-                    expect(error.code).toBe("eval.invalid-result");
-                    expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
-                }),
+                cases.flatMap(([label, result, actual]) =>
+                    ["@probe", "value = @probe"].map(async (source) => {
+                        const error = await getRejection(
+                            evalSource(source, {
+                                directives: { probe: () => result as DirectiveResult },
+                            }),
+                        );
+                        expect(expectParams(error, "eval.invalid-result"), label).toStrictEqual({
+                            kind: "directive",
+                            name: "@probe",
+                            expected: "a primitive, block, array, document, or nothing",
+                            actual,
+                        });
+                    }),
+                ),
             );
         });
 
-        test("rejects null and primitive value directive results", async () => {
+        test("rejects literal nodes other than a block as statements", async () => {
+            const start = 0;
+            const cases: [string, DirectiveResult, string][] = [
+                [
+                    "a string",
+                    createStringLiteralNode([createTextChunk("text", start)], false, start),
+                    "string",
+                ],
+                ["an int", createIntLiteralNode(1, start), "int"],
+                ["a float", createFloatLiteralNode(1.5, start), "float"],
+                ["a boolean", createBooleanLiteralNode(true, start), "boolean"],
+                ["null", createNullLiteralNode(start), "null"],
+                ["an array", createArrayLiteralNode([], start), "array"],
+            ];
+
             await Promise.all(
-                [null, 42].map(async (result) => {
+                cases.map(async ([label, result, actual]) => {
                     const error = await getRejection(
-                        evalSource("value = @invalid", {
-                            directives: {
-                                // @ts-expect-error intentionally forcing the incorrect type
-                                invalid: () => result,
-                            },
-                        }),
+                        evalSource("@probe", { directives: { probe: () => result } }),
                     );
-                    expect(error).toBeDefined();
-                    expect(error).toBeInstanceOf(BconfError);
-                    expect(error.code).toBe("eval.invalid-result");
-                    expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+                    expect(expectParams(error, "eval.invalid-result"), label).toStrictEqual({
+                        kind: "directive",
+                        name: "@probe",
+                        expected: "a block or nothing",
+                        actual,
+                    });
                 }),
             );
         });

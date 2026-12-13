@@ -8,7 +8,6 @@ import type {
     IdentifierNode,
     IntLiteralNode,
     NullLiteralNode,
-    Statement,
     StringLiteralNode,
 } from "../ast/index.d.ts";
 import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
@@ -101,9 +100,13 @@ export type ModifierFn = (
     ctx: ModifierContext,
 ) => MaybePromise<ResolvedValue>;
 
-export type DirectiveResult = Statement | Expression | DocumentNode | undefined;
+export type DirectiveResult = EvaluatedValue | DocumentNode | undefined;
 
-/** A custom directive. Arguments and the result are AST nodes. */
+/**
+ * A custom directive. Its arguments and result are AST nodes. The result takes the place of the
+ * call, and a document counts as a block. It can contain dynamic values, which are resolved in the
+ * calling scope, but it cannot be one itself.
+ */
 export type DirectiveFn = (
     args: (IdentifierNode | Expression)[],
     ctx: DirectiveContext,

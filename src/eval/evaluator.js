@@ -609,7 +609,7 @@ export class Evaluator {
         }
 
         if (first.type === "variableKey") {
-            const entry = scope.get(first.name);
+            const entry = scope.variables.get(first.name);
             if (entry === undefined) {
                 return false;
             }
@@ -1501,15 +1501,10 @@ export class Evaluator {
      */
     async #assignBlockVariable(block, segment, assignment) {
         const { segments, segmentIndex, op, value, start } = assignment;
-        let blockScope = this.#runtime.getBlockScope(block);
+        const blockScope = this.#runtime.getBlockScope(block);
+        const entry = blockScope?.variables.get(segment.name);
 
-        if (blockScope === undefined) {
-            blockScope = new Scope();
-            this.#runtime.setBlockScope(block, blockScope);
-        }
-
-        const entry = blockScope.variables.get(segment.name);
-        if (entry === undefined) {
+        if (blockScope === undefined || entry === undefined) {
             throw new BconfError(
                 "eval.undefined-variable",
                 { name: segment.name },
@@ -1525,36 +1520,31 @@ export class Evaluator {
             );
         }
 
-        const last = segmentIndex === segments.length - 1;
+        const next = segments[segmentIndex + 1];
+        /** @type {EvaluatedValue} */
+        let result;
 
-        if (last) {
+        if (next === undefined) {
             if (op === "<<") {
-                const current = entry.value;
-                if (current.type === "array") {
-                    const target = /** @type {ArrayLiteralNode} */ (this.#mutable(current));
-                    if (target !== current) {
-                        blockScope.set(segment.name, target, false);
-                    }
+                if (entry.value.type === "array") {
+                    const target = /** @type {ArrayLiteralNode} */ (this.#mutable(entry.value));
                     target.values.push(value);
+                    result = target;
                 } else {
-                    blockScope.set(segment.name, createArrayLiteralNode([value], start), false);
+                    result = createArrayLiteralNode([value], start);
                 }
-                return;
+            } else {
+                result = value;
             }
-
-            blockScope.set(segment.name, value, false);
-            return;
+        } else {
+            result = this.#mutable(getOrCreateContainer(entry.value, next, start));
+            await this.#assignInValue(result, {
+                ...assignment,
+                segmentIndex: segmentIndex + 1,
+            });
         }
 
-        // The entry lives in this block's own scope, so only the value itself may need unsharing.
-        const target = this.#mutable(entry.value);
-        if (target !== entry.value) {
-            blockScope.set(segment.name, target, false);
-        }
-        await this.#assignInValue(target, {
-            ...assignment,
-            segmentIndex: segmentIndex + 1,
-        });
+        blockScope.set(segment.name, result, false);
     }
 
     /**
@@ -1677,6 +1667,9 @@ export class Evaluator {
     }
 
     /**
+     * Assignments always target the block the statement is in. Its first assignment declares the
+     * variable there with no value, even when an outer block has one with the same name.
+     *
      * @param {Assignment} assignment
      * @returns {Promise<void>}
      */
@@ -1692,48 +1685,8 @@ export class Evaluator {
         }
 
         const own = scope.variables.get(first.name);
-        const existing = own ?? scope.get(first.name);
 
-        if (segments.length === 1) {
-            if (own?.isConstant) {
-                throw new BconfError(
-                    "eval.constant-assignment",
-                    { name: first.name },
-                    { loc: this.#at(first) },
-                );
-            }
-
-            if (op === "<<") {
-                if (own !== undefined && own.value.type === "array") {
-                    const target = /** @type {ArrayLiteralNode} */ (this.#mutable(own.value));
-                    if (target !== own.value) {
-                        scope.set(first.name, target, false);
-                    }
-                    target.values.push(value);
-                    return;
-                }
-
-                const values =
-                    existing?.value.type === "array"
-                        ? [.../** @type {EvaluatedValue[]} */ (existing.value.values), value]
-                        : [value];
-                scope.set(first.name, createArrayLiteralNode(values, start), first.isConstant);
-                return;
-            }
-
-            scope.set(first.name, value, first.isConstant);
-            return;
-        }
-
-        if (existing === undefined) {
-            throw new BconfError(
-                "eval.undefined-variable",
-                { name: first.name },
-                { loc: this.#at(first) },
-            );
-        }
-
-        if (existing.isConstant) {
+        if (own?.isConstant) {
             throw new BconfError(
                 "eval.constant-assignment",
                 { name: first.name },
@@ -1741,20 +1694,28 @@ export class Evaluator {
             );
         }
 
-        // A variable in this scope owns its value, so paths and appends mutate it in place. A
-        // variable inherited from a parent scope must be copied to shadow it in this scope.
-        if (own !== undefined) {
-            const target = this.#mutable(own.value);
-            if (target !== own.value) {
-                scope.set(first.name, target, false);
+        const next = segments[1];
+        /** @type {EvaluatedValue} */
+        let result;
+
+        if (next === undefined) {
+            if (op === "<<") {
+                if (own?.value.type === "array") {
+                    const target = /** @type {ArrayLiteralNode} */ (this.#mutable(own.value));
+                    target.values.push(value);
+                    result = target;
+                } else {
+                    result = createArrayLiteralNode([value], start);
+                }
+            } else {
+                result = value;
             }
-            await this.#assignInValue(target, { ...assignment, segmentIndex: 1 });
-            return;
+        } else {
+            result = this.#mutable(getOrCreateContainer(own?.value, next, start));
+            await this.#assignInValue(result, { ...assignment, segmentIndex: 1 });
         }
 
-        const copy = this.#cloneValue(existing.value);
-        await this.#assignInValue(copy, { ...assignment, segmentIndex: 1 });
-        scope.set(first.name, copy, false);
+        scope.set(first.name, result, first.isConstant);
     }
 
     /**

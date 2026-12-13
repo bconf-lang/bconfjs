@@ -232,6 +232,34 @@ describe("Identifiers", () => {
         );
     });
 
+    test("rejects Unicode whitespace between identifiers", () => {
+        for (const whitespace of [
+            "\u0085",
+            "\u00a0",
+            "\u1680",
+            "\u2000",
+            "\u200a",
+            "\u2028",
+            "\u2029",
+            "\u202f",
+            "\u205f",
+            "\u3000",
+        ]) {
+            expectTokens(`a${whitespace}b`, [
+                t(TokenTypes.Identifier, "a", 0),
+                t(TokenTypes.Illegal, whitespace, 1),
+                t(TokenTypes.Identifier, "b", 2),
+                t(TokenTypes.EOF, "", 3),
+            ]);
+        }
+
+        // Zero-width characters do not have the White_Space property.
+        expectTokens("a\u200bb", [
+            t(TokenTypes.Identifier, "a\u200bb", 0),
+            t(TokenTypes.EOF, "", 3),
+        ]);
+    });
+
     test("consumes all whitespace (space and tab) as a separator between identifier tokens", () => {
         expectTokens("ident1 ident2             ident3        \t\t\t  ident4", [
             t(TokenTypes.Identifier, "ident1", 0),

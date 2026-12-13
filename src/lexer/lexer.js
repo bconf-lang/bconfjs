@@ -693,7 +693,14 @@ function isIdentifierChar(codepoint) {
         (codepoint >= 0x5e && codepoint <= 0x5f) ||
         (codepoint >= 0x61 && codepoint <= 0x7a) ||
         codepoint === 0x7e ||
-        (codepoint >= 0xa1 && codepoint <= 0xd7ff) ||
+        // The gaps from here on are Unicode whitespace, surrogates and the byte order mark.
+        (codepoint >= 0xa1 && codepoint <= 0x167f) ||
+        (codepoint >= 0x1681 && codepoint <= 0x1fff) ||
+        (codepoint >= 0x200b && codepoint <= 0x2027) ||
+        (codepoint >= 0x202a && codepoint <= 0x202e) ||
+        (codepoint >= 0x2030 && codepoint <= 0x205e) ||
+        (codepoint >= 0x2060 && codepoint <= 0x2fff) ||
+        (codepoint >= 0x3001 && codepoint <= 0xd7ff) ||
         (codepoint >= 0xe000 && codepoint <= 0xfefe) ||
         (codepoint >= 0xff00 && codepoint <= 0x10ffff)
     );

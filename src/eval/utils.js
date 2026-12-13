@@ -7,8 +7,8 @@
  * @import {EvaluatedValue} from "./types.d.ts"
  */
 
-import { ErrorCode } from "../diagnostics/constants.js";
 import { BconfError } from "../diagnostics/errors.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
 
 /**
  * @param {StringLiteralNode} value
@@ -27,8 +27,8 @@ export function stringValue(value) {
                 break;
             default:
                 throw new BconfError(
-                    ErrorCode.EVAL_UNSUPPORTED_STRING_CHUNK,
-                    { type: chunk.type },
+                    "eval.invalid-node",
+                    { detail: `unresolved string chunk of type ${quoteLiteral(chunk.type)}` },
                     { loc: chunk.loc },
                 );
         }
@@ -51,8 +51,8 @@ export function keyComponentName(component) {
     }
 
     throw new BconfError(
-        ErrorCode.EVAL_INVALID_KEY_COMPONENT,
-        { type: component.type },
+        "eval.invalid-node",
+        { detail: `invalid key component of type ${quoteLiteral(component.type)}` },
         { loc: component.loc },
     );
 }

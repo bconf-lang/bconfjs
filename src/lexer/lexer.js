@@ -1,7 +1,6 @@
 /**
  * @import {
  *   Diagnostic,
- *   ErrorCodeValue,
  *   SourceLocation
  * } from "../diagnostics/index.js"
  * @import {
@@ -11,7 +10,6 @@
  * } from "./types.d.ts"
  */
 
-import { ErrorCode } from "../diagnostics/constants.js";
 import { BconfError } from "../diagnostics/errors.js";
 import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
 
@@ -172,25 +170,57 @@ export class Lexer {
     }
 
     /**
+     * @param {BconfError} error
      * @param {string} literal
      * @param {SourceLocation} loc
-     * @param {ErrorCodeValue} [code]
      * @returns {Token}
      * @throws {BconfError}
      */
-    #createIllegalToken(literal, loc, code = ErrorCode.LEX_UNEXPECTED_CHARACTER) {
-        const error = new BconfError(
-            code,
-            { literal },
-            { loc, filename: this.#opts.filename, length: literal.length },
-        );
-
+    #illegalToken(error, literal, loc) {
         if (this.#opts.throwOnIllegal) {
             throw error;
         }
 
         this.#diagnostics.push(error.toDiagnostic());
         return this.#createToken(TokenTypes.Illegal, literal, loc);
+    }
+
+    /**
+     * @param {string} character
+     * @param {SourceLocation} loc
+     * @param {"string" | "comment"} [context]
+     * @returns {Token}
+     * @throws {BconfError}
+     */
+    #createIllegalToken(character, loc, context) {
+        return this.#illegalToken(
+            new BconfError(
+                "syntax.unexpected-character",
+                { character, context },
+                { loc, filename: this.#opts.filename, length: character.length },
+            ),
+            character,
+            loc,
+        );
+    }
+
+    /**
+     * @param {string} literal
+     * @param {string} sigil
+     * @param {SourceLocation} loc
+     * @returns {Token}
+     * @throws {BconfError}
+     */
+    #createMissingNameToken(literal, sigil, loc) {
+        return this.#illegalToken(
+            new BconfError(
+                "syntax.missing-name",
+                { sigil },
+                { loc, filename: this.#opts.filename, length: literal.length },
+            ),
+            literal,
+            loc,
+        );
     }
 
     /**
@@ -317,11 +347,7 @@ export class Lexer {
 
                 this.#advance();
                 const lit = this.#input.slice(loc.offset, this.#offset);
-                return this.#createIllegalToken(
-                    lit,
-                    loc,
-                    ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_STRING,
-                );
+                return this.#createIllegalToken(lit, loc, "string");
             }
 
             this.#advance();
@@ -372,11 +398,7 @@ export class Lexer {
 
                 this.#advance();
                 const lit = this.#input.slice(loc.offset, this.#offset);
-                return this.#createIllegalToken(
-                    lit,
-                    loc,
-                    ErrorCode.LEX_UNEXPECTED_CHARACTER_IN_COMMENT,
-                );
+                return this.#createIllegalToken(lit, loc, "comment");
             }
 
             this.#advance();
@@ -546,11 +568,7 @@ export class Lexer {
                         return this.#createToken(TokenTypes.ConstantVar, `$$${ident}`, loc);
                     }
 
-                    return this.#createIllegalToken(
-                        "$$",
-                        loc,
-                        ErrorCode.LEX_INVALID_VARIABLE_TOKEN,
-                    );
+                    return this.#createMissingNameToken("$$", "$", loc);
                 }
 
                 if (isIdentifierChar(this.#peek())) {
@@ -558,7 +576,7 @@ export class Lexer {
                     return this.#createToken(TokenTypes.MutableVar, `$${ident}`, loc);
                 }
 
-                return this.#createIllegalToken("$", loc, ErrorCode.LEX_INVALID_VARIABLE_TOKEN);
+                return this.#createMissingNameToken("$", "$", loc);
 
             case Char.At:
                 if (isIdentifierChar(this.#peek())) {
@@ -566,7 +584,7 @@ export class Lexer {
                     return this.#createToken(TokenTypes.Directive, `@${ident}`, loc);
                 }
 
-                return this.#createIllegalToken("@", loc, ErrorCode.LEX_INVALID_DIRECTIVE_TOKEN);
+                return this.#createMissingNameToken("@", "@", loc);
 
             case Char.Dot:
                 if (this.#peek() === Char.Dot && this.#peek(1) === Char.Dot) {

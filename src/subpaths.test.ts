@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import bconf, { ErrorCode as RootErrorCode, type ResolvedValue } from "bconfjs";
+import bconf, { BconfError as RootBconfError, type ResolvedValue } from "bconfjs";
 import ast, {
     createDocumentNode,
     createIdentifierNode,
@@ -11,10 +11,9 @@ import ast, {
 } from "bconfjs/ast";
 import {
     BconfError,
-    ErrorCode,
     formatDiagnostic,
     type Diagnostic,
-    type ErrorCodeValue,
+    type ErrorCode,
     type ParseResult,
     type SourceLocation,
 } from "bconfjs/diagnostics";
@@ -55,11 +54,12 @@ describe("subpath exports", () => {
     });
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {
-        const code: ErrorCodeValue = ErrorCode.LEX_UNEXPECTED_CHARACTER;
-        const error = new BconfError(code, { literal: "x" }, { loc });
+        const code: ErrorCode = "syntax.unexpected-character";
+        const error = new BconfError(code, { character: "x" }, { loc });
         const diagnostic: Diagnostic = error.toDiagnostic();
 
         assert.equal(diagnostic.code, code);
+        assert.deepEqual(diagnostic.params, { character: "x" });
         assert.equal(typeof formatDiagnostic(diagnostic, "x"), "string");
         assert.ok(error instanceof BconfError);
     });
@@ -107,6 +107,9 @@ describe("subpath exports", () => {
         const value: ResolvedValue = await bconf.evaluate(document, { filename: "test.bconf" });
 
         assert.deepEqual(value, { a: 1 });
-        assert.equal(RootErrorCode.EVAL_INTERNAL, "eval.internal");
+        assert.equal(
+            new RootBconfError("eval.internal", { message: "boom" }).code,
+            "eval.internal",
+        );
     });
 });

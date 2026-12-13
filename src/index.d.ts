@@ -2,11 +2,10 @@ import type { DocumentNode } from "./ast/index.d.ts";
 import type { EvaluatorOpts, ResolvedValue } from "./eval/index.d.ts";
 import type { ParserOpts } from "./parser/index.d.ts";
 
-export {
-    BconfError,
-    ErrorCode,
-    ErrorCodeValue,
+export { BconfError } from "./diagnostics/index.js";
+export type {
     Diagnostic,
+    ErrorCode,
     ErrorParams,
     RelatedInformation,
     SourceLocation,

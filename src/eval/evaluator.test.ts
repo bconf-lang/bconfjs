@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { parse } from "../parser/index.js";
-import { BconfError, ErrorCode } from "../diagnostics/index.js";
+import { BconfError, type ErrorCode, type ErrorParams } from "../diagnostics/index.js";
 import { Evaluator } from "./index.js";
 import {
     createArrayLiteralNode,
@@ -19,7 +19,7 @@ import {
     createVariableKeyComponent,
 } from "../ast/builders.js";
 import type { DirectiveResult, EvaluatedValue, EvaluatorOpts, FileLoader } from "./types.d.ts";
-import type { KeyValueNode } from "../ast/index.d.ts";
+import type { Expression, KeyValueNode } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
@@ -66,6 +66,18 @@ async function rejectSource(
     opts?: EvaluatorOpts,
 ): Promise<void> {
     await assert.rejects(evalSource(source, opts), matcher);
+}
+
+/**
+ * @param {unknown} error
+ * @param {C} code
+ * @returns {ErrorParams[C]}
+ */
+function expectParams<C extends ErrorCode>(error: unknown, code: C): ErrorParams[C] {
+    const failure = error as BconfError<C>;
+    assert.ok(failure instanceof BconfError);
+    assert.equal(failure.code, code);
+    return failure.params;
 }
 
 function makeString(value: string, loc: SourceLocation): EvaluatedValue {
@@ -158,11 +170,33 @@ describe("File evaluation", () => {
 
         await assert.rejects(evaluator.load("/a"), (error) => {
             assert.ok(error instanceof BconfError);
-            assert.equal(error.code, ErrorCode.EVAL_CIRCULAR_FILE);
+            assert.equal(error.code, "eval.circular-file");
             assert.equal(error.message, "Circular file evaluation: /a -> /b -> /a");
             return true;
         });
     });
+});
+
+describe("Malformed nodes from custom functions", () => {
+    const loc = { offset: 0, row: 1, col: 1 };
+    const unknown = { type: "unknown", loc } as unknown as Expression;
+
+    for (const [name, result] of [
+        ["an unknown node", unknown],
+        ["an array containing an unknown node", createArrayLiteralNode([unknown], loc)],
+    ] as const) {
+        test(`rejects ${name} returned by a directive`, async () => {
+            await assert.rejects(
+                evalSource("value = @custom", { directives: { custom: () => result } }),
+                (error) => {
+                    assert.ok(error instanceof BconfError);
+                    assert.equal(error.code, "eval.invalid-node");
+                    assert.deepEqual(error.loc, loc);
+                    return true;
+                },
+            );
+        });
+    }
 });
 
 describe("Key-value pairs", () => {
@@ -512,7 +546,7 @@ describe("Variables", () => {
     });
 
     test("rejects writes to undeclared and constant block variables", async () => {
-        await rejectSource("$c = { value = 1 }; $c.$missing = 2", /Undefined block variable/);
+        await rejectSource("$c = { value = 1 }; $c.$missing = 2", /Undefined variable/);
         await rejectSource("$c = { $$K = 1 }; $c.$$K = 2", /Cannot modify constant/);
     });
 
@@ -697,7 +731,7 @@ world"""
                     $cfg = { host = "localhost" }
                     bad = "Value: \${$cfg}"
                 `,
-            /Embedded values must resolve to a primitive value/,
+            /Embedded value must be a primitive value/,
         );
 
         await rejectSource(
@@ -705,7 +739,7 @@ world"""
                     $items = [1, 2]
                     bad = "Value: \${$items}"
                 `,
-            /Embedded values must resolve to a primitive value/,
+            /Embedded value must be a primitive value/,
         );
     });
 });
@@ -876,7 +910,7 @@ describe("Modifiers", () => {
                 { a: [1, 2], b: { fromModifier: 6 } },
             );
 
-            await rejectSource("value = invalid()", /returned an invalid value/, {
+            await rejectSource("value = invalid()", /must return a value/, {
                 modifiers: {
                     // @ts-expect-error intentionally forcing the incorrect type
                     invalid: (_args, ctx) => createIdentifierNode("invalid", ctx.loc),
@@ -896,7 +930,7 @@ describe("Modifiers", () => {
                         }),
                         (error) => {
                             assert.ok(error instanceof BconfError);
-                            assert.equal(error.code, ErrorCode.EVAL_MODIFIER_INVALID_RESULT);
+                            assert.equal(error.code, "eval.invalid-result");
                             assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
                             return true;
                         },
@@ -1139,7 +1173,7 @@ describe("Directives", () => {
             await rejectSource("@null", /must return a statement/, {
                 directives: { null: (_args, ctx) => createNullLiteralNode(ctx.loc) },
             });
-            await rejectSource("value = @keyValue", /invalid value node/, {
+            await rejectSource("value = @keyValue", /must return a value node/, {
                 directives: {
                     keyValue: (_args, ctx) =>
                         makeEntry("fromKeyValue", createIntLiteralNode(3, ctx.loc), ctx.loc),
@@ -1159,10 +1193,7 @@ describe("Directives", () => {
                         }),
                         (error) => {
                             assert.ok(error instanceof BconfError);
-                            assert.equal(
-                                error.code,
-                                ErrorCode.EVAL_DIRECTIVE_INVALID_STATEMENT_RESULT,
-                            );
+                            assert.equal(error.code, "eval.invalid-result");
                             assert.deepEqual(error.loc, { offset: 0, row: 1, col: 1 });
                             return true;
                         },
@@ -1183,7 +1214,7 @@ describe("Directives", () => {
                         }),
                         (error) => {
                             assert.ok(error instanceof BconfError);
-                            assert.equal(error.code, ErrorCode.EVAL_DIRECTIVE_INVALID_VALUE_RESULT);
+                            assert.equal(error.code, "eval.invalid-result");
                             assert.deepEqual(error.loc, { offset: 8, row: 1, col: 9 });
                             return true;
                         },
@@ -1618,7 +1649,7 @@ describe("Error handling", () => {
             assert.ok(error instanceof BconfError);
             assert.equal(
                 error.message,
-                "Invalid key path `x..y`: Expected a key after `.` but found `.` at 1:9",
+                "Invalid key path `x..y`: Expected a key but found `.` at 1:9",
             );
             return true;
         });
@@ -1635,7 +1666,7 @@ describe("Error handling", () => {
                 const document = parse(source, { recover: true }).document;
                 return assert.rejects(new Evaluator().evaluate(document), (error) => {
                     assert.ok(error instanceof BconfError);
-                    assert.equal(error.code, ErrorCode.EVAL_INVALID_SYNTAX);
+                    assert.equal(error.code, "eval.invalid-syntax");
                     assert.equal(error.loc?.offset, offset);
                     return true;
                 });
@@ -1648,5 +1679,71 @@ describe("Error handling", () => {
             const document = parse("value = ", { recover: true }).document;
             return new Evaluator().evaluate(document);
         }, /Cannot evaluate.*invalid syntax/);
+    });
+
+    test("reports undefined keys for missing block entries", async () => {
+        await assert.rejects(evalSource("$cfg = { a = 1 }\nvalue = $cfg.missing"), (error) => {
+            assert.deepEqual(expectParams(error, "eval.undefined-key"), { path: "missing" });
+            return true;
+        });
+    });
+
+    test("reports type mismatches for indexed and accessed values", async () => {
+        await assert.rejects(evalSource("$x = 1\nvalue = $x[0]"), (error) => {
+            const params = expectParams(error, "eval.type-mismatch");
+            assert.equal(params.subject, "Value indexed with `0`");
+            assert.equal(params.expected, "an array");
+            return true;
+        });
+
+        await assert.rejects(evalSource("$x = 1\nvalue = $x.a"), (error) => {
+            const params = expectParams(error, "eval.type-mismatch");
+            assert.equal(params.subject, "Value accessed with `a`");
+            assert.equal(params.expected, "a block");
+            return true;
+        });
+    });
+
+    test("reports type mismatches for assignment targets", async () => {
+        await assert.rejects(evalSource("$x = 1\n$x[0] = 2"), (error) => {
+            const params = expectParams(error, "eval.type-mismatch");
+            assert.equal(params.subject, "Assignment target");
+            assert.equal(params.expected, "an array");
+            return true;
+        });
+
+        await assert.rejects(evalSource("$x = 1\n$x.a = 2"), (error) => {
+            const params = expectParams(error, "eval.type-mismatch");
+            assert.equal(params.subject, "Assignment target");
+            assert.equal(params.expected, "a block");
+            return true;
+        });
+    });
+
+    test("reports unknown directives with their name", async () => {
+        await assert.rejects(evalSource("@nope"), (error) => {
+            assert.deepEqual(expectParams(error, "eval.unknown-directive"), { name: "@nope" });
+            return true;
+        });
+    });
+
+    test("wraps directive throws with the directive name", async () => {
+        await assert.rejects(
+            evalSource("@boom", {
+                directives: {
+                    boom() {
+                        throw new Error("kaboom");
+                    },
+                },
+            }),
+            (error) => {
+                assert.deepEqual(expectParams(error, "eval.function-threw"), {
+                    kind: "directive",
+                    name: "@boom",
+                    message: "kaboom",
+                });
+                return true;
+            },
+        );
     });
 });

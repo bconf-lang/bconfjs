@@ -25,8 +25,8 @@ The default export has three functions:
 
 Named exports:
 
-- `BconfError`: the error class. Use `error.code` to identify its phase and failure.
-- `ErrorCode`: every error code value, such as `ErrorCode.EVAL_NO_FILE_LOADER`.
+- `BconfError`: the error class. Compare `error.code` against string codes such as
+  `"eval.no-file-loader"`.
 
 ### Options
 
@@ -46,7 +46,7 @@ Named exports:
   resolving relative specifiers against the importing file's directory. In browsers it fetches
   URLs, resolving against the importing file's URL.
 - Pass `loadFile: null` to disable file access. Any import then fails with
-  `EVAL_NO_FILE_LOADER`, while the document's own variables and values still work.
+  `"eval.no-file-loader"`, while the document's own variables and values still work.
 - Pass a function to use your own loader:
 
 ```js

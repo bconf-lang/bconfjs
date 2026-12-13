@@ -12,13 +12,7 @@ import type {
     Statement,
     StringLiteralNode,
 } from "../ast/index.d.ts";
-import type {
-    ErrorCodeValue,
-    ErrorParams,
-    BconfError,
-    RelatedInformation,
-    SourceLocation,
-} from "../diagnostics/index.d.ts";
+import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
 
 export type MaybePromise<T> = T | Promise<T>;
 
@@ -53,13 +47,7 @@ export type EvaluationContext = {
     env: Record<string, string | undefined>;
     state: EvaluationState;
     filename: string | undefined;
-    fail(message: string): never;
-    fail(error: BconfError): never;
-    fail(
-        code: ErrorCodeValue,
-        params?: ErrorParams,
-        opts?: { related?: RelatedInformation[]; cause?: unknown },
-    ): never;
+    fail(message: string, opts?: { related?: RelatedInformation[]; cause?: unknown }): never;
     evaluate(node: Expression): Promise<EvaluatedValue>;
     resolve(node: Expression): Promise<EvaluatedValue>;
     resolveKeyPath(path: KeyPathNode | string): Promise<EvaluatedValue>;

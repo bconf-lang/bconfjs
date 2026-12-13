@@ -1,39 +1,36 @@
 /**
- * @import {ErrorCodeValue} from "./constants.js"
  * @import {
  *   Diagnostic,
+ *   ErrorCode,
+ *   ErrorOptions,
  *   ErrorParams,
  *   RelatedInformation,
  *   SourceLocation
  * } from "./types.d.ts"
  */
-import { ErrorMessages } from "./constants.js";
+import { ErrorMessages } from "./messages.js";
 
 /**
  * Base class for every error produced by bconf.
  *
  * The error retains its code and parameters; readable text is derived from those fields.
+ *
+ * @template {ErrorCode} [C=ErrorCode]
  */
 export class BconfError extends Error {
-    /** @type {ErrorCodeValue} */ code;
-    /** @type {ErrorParams} */ params;
+    /** @type {C} */ code;
+    /** @type {ErrorParams[C]} */ params;
     /** @type {SourceLocation | undefined} */ loc;
     /** @type {string | undefined} */ filename;
     /** @type {RelatedInformation[] | undefined} */ related;
     /** @type {number | undefined} */ length;
 
     /**
-     * @param {ErrorCodeValue} code
-     * @param {ErrorParams} [params]
-     * @param {{
-     *     loc?: SourceLocation | undefined;
-     *     filename?: string | undefined;
-     *     related?: RelatedInformation[] | undefined;
-     *     length?: number | undefined;
-     *     cause?: unknown;
-     * }} [opts]
+     * @param {C} code
+     * @param {ErrorParams[C]} params
+     * @param {ErrorOptions} [opts]
      */
-    constructor(code, params = {}, opts = {}) {
+    constructor(code, params, opts = {}) {
         super(formatReason(getErrorMessage(code, params), opts.loc, opts.filename), {
             cause: opts.cause,
         });
@@ -54,12 +51,15 @@ export class BconfError extends Error {
 
     /** @returns {Diagnostic} */
     toDiagnostic() {
-        /** @type {Diagnostic} */
-        const diagnostic = {
-            severity: "error",
-            code: this.code,
-            reason: this.reason,
-        };
+        // The code/params pair is generic here, so the union member cannot be selected statically.
+        const diagnostic = /** @type {Diagnostic} */ (
+            /** @type {unknown} */ ({
+                severity: "error",
+                code: this.code,
+                params: this.params,
+                reason: this.reason,
+            })
+        );
 
         if (this.loc !== undefined) {
             diagnostic.loc = this.loc;
@@ -76,31 +76,40 @@ export class BconfError extends Error {
 
         return diagnostic;
     }
-
-    /**
-     * Adds the filename at a boundary that only knows it after the error is created.
-     *
-     * @param {string | undefined} filename
-     * @returns {this}
-     */
-    withFilename(filename) {
-        if (this.filename !== undefined || filename === undefined) {
-            return this;
-        }
-
-        this.filename = filename;
-        this.message = formatReason(this.reason, this.loc, filename);
-        return this;
-    }
 }
 
 /**
- * @param {ErrorCodeValue} code
- * @param {ErrorParams} params
+ * Adds the filename at a boundary that only knows it after the error is created.
+ *
+ * @template {ErrorCode} C
+ * @param {BconfError<C>} error
+ * @param {string | undefined} filename
+ * @returns {BconfError<C>}
+ */
+export function attachFilename(error, filename) {
+    if (error.filename !== undefined || filename === undefined) {
+        return error;
+    }
+
+    error.filename = filename;
+    error.message = formatReason(error.reason, error.loc, filename);
+    return error;
+}
+
+/**
+ * @param {string} code
+ * @param {unknown} params
  * @returns {string}
  */
 function getErrorMessage(code, params) {
-    return ErrorMessages[code]?.(params) ?? params.message ?? code;
+    const table = /** @type {Record<string, (params: never) => string>} */ (ErrorMessages);
+    const format = table[code];
+
+    if (format === undefined) {
+        return code;
+    }
+
+    return format(/** @type {never} */ (params));
 }
 
 /**

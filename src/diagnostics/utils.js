@@ -1,9 +1,4 @@
-/**
- * @import {EvaluatedValue} from "../eval/index.d.ts"
- * @import {Token} from "../lexer/index.d.ts"
- * @import {ErrorCodeValue} from "./constants.js"
- */
-import { ERROR_CODE_VALUES } from "./constants.js";
+/** @import {Token} from "../lexer/index.d.ts" */
 
 /**
  * Escapes a literal so it can be embedded in a single-line error message without introducing
@@ -93,9 +88,9 @@ export function describeToken(token) {
 }
 
 /**
- * Turns an evaluated value into a human-readable fragment.
+ * Turns an evaluated value or AST node into a human-readable fragment.
  *
- * @param {EvaluatedValue | undefined | null} value
+ * @param {unknown} value
  * @returns {string}
  */
 export function describeValue(value) {
@@ -107,32 +102,28 @@ export function describeValue(value) {
         return "null";
     }
 
-    switch (value.type) {
+    if (typeof value !== "object") {
+        return `a value of type ${quoteLiteral(typeof value)}`;
+    }
+
+    const typed = /** @type {{ type?: string; value?: unknown }} */ (value);
+
+    switch (typed.type) {
         case "string":
             return "a string";
         case "int":
-            return `int (${value.value})`;
+            return `int (${String(typed.value)})`;
         case "float":
-            return `float (${value.value})`;
+            return `float (${String(typed.value)})`;
         case "boolean":
-            return `boolean (${value.value})`;
+            return `boolean (${String(typed.value)})`;
         case "null":
             return "null";
         case "array":
             return "an array";
         case "block":
             return "a block";
-        default: {
-            const unknownValue = /** @type {{ type?: string }} */ (value);
-            return `a value of type ${quoteLiteral(unknownValue.type ?? typeof unknownValue)}`;
-        }
+        default:
+            return `a value of type ${quoteLiteral(typed.type ?? typeof typed)}`;
     }
-}
-
-/**
- * @param {unknown} value
- * @returns {value is ErrorCodeValue}
- */
-export function isErrorCode(value) {
-    return typeof value === "string" && ERROR_CODE_VALUES.has(value);
 }

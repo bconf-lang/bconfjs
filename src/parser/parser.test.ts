@@ -3749,39 +3749,71 @@ describe("Error recovery", () => {
         );
     });
 
-    test("recovers an unterminated array as a bad expression", () => {
+    test("recovers an unterminated array and keeps its items", () => {
         const source = "value = [1, 2";
 
         assertRecoveringDocument(
             source,
-            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(13), 0),
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                array([int(1, 9), int(2, 12), createBadExpression(13)], 8),
+                0,
+            ),
         );
     });
 
-    test("recovers an unterminated block as a bad expression", () => {
+    test("recovers an unterminated block and keeps its statements", () => {
         const source = "value = { a = 1";
 
         assertRecoveringDocument(
             source,
-            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(15), 0),
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                block(
+                    [
+                        keyValue(keyPath([identifier("a", 10)], 10), "=", int(1, 14), 10),
+                        createBadStatement(15),
+                    ],
+                    8,
+                ),
+                0,
+            ),
         );
     });
 
-    test("recovers an unterminated modifier as a bad expression", () => {
+    test("recovers an unterminated modifier and keeps its arguments", () => {
         const source = "value = trim(1";
 
         assertRecoveringDocument(
             source,
-            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(14), 0),
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                modifier("trim", [int(1, 13), createBadExpression(14)], 8),
+                0,
+            ),
         );
     });
 
-    test("recovers an unterminated resolver as a bad expression", () => {
+    test("recovers an unterminated resolver and keeps its branches", () => {
         const source = "value = (1";
 
         assertRecoveringDocument(
             source,
-            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(10), 0),
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                resolver(
+                    [
+                        branch(int(1, 9), undefined, 9),
+                        branch(createBadExpression(10), undefined, 10),
+                    ],
+                    8,
+                ),
+                0,
+            ),
         );
     });
 
@@ -3830,12 +3862,319 @@ describe("Error recovery", () => {
     });
 });
 
+describe("Recovering broken containers", () => {
+    test("keeps the items of an unclosed array", () => {
+        const source = "a = [1, 2";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array([int(1, 5), int(2, 8), createBadExpression(9)], 4),
+                0,
+            ),
+        );
+    });
+
+    test("continues with statements after an unclosed array", () => {
+        const source = "a = [1, 2\nb = 3\nc = 4";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array([int(1, 5), int(2, 8), createBadExpression(10)], 4),
+                0,
+            ),
+            keyValue(keyPath([identifier("b", 10)], 10), "=", int(3, 14), 10),
+            keyValue(keyPath([identifier("c", 16)], 16), "=", int(4, 20), 16),
+        );
+    });
+
+    test("stops an array before a statement that follows its separator", () => {
+        const source = "a = [1,\nb = 2";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array([int(1, 5), createBadExpression(8)], 4),
+                0,
+            ),
+            keyValue(keyPath([identifier("b", 8)], 8), "=", int(2, 12), 8),
+        );
+    });
+
+    test("keeps array items on both sides of a bad separator", () => {
+        const source = "a = [1 2, 3]";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array([int(1, 5), createBadExpression(7), int(3, 10)], 4),
+                0,
+            ),
+        );
+    });
+
+    test("keeps modifier arguments before a statement", () => {
+        const source = "a = f(1, 2\nb = 3";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                modifier("f", [int(1, 6), int(2, 9), createBadExpression(11)], 4),
+                0,
+            ),
+            keyValue(keyPath([identifier("b", 11)], 11), "=", int(3, 15), 11),
+        );
+    });
+
+    test("keeps resolver branches before a statement", () => {
+        const source = "a = (true => 1 | $x\nb = 3";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                resolver(
+                    [
+                        branch(int(1, 13), bool(true, 5), 5),
+                        branch(variable([varKey("$x", false, 17)], 17), undefined, 17),
+                        branch(createBadExpression(20), undefined, 20),
+                    ],
+                    4,
+                ),
+                0,
+            ),
+            keyValue(keyPath([identifier("b", 20)], 20), "=", int(3, 24), 20),
+        );
+    });
+
+    test("keeps an array inside a modifier that closes after it", () => {
+        const source = "a = f([1, 2)\nb = 3";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                modifier("f", [array([int(1, 7), int(2, 10), createBadExpression(11)], 6)], 4),
+                0,
+            ),
+            keyValue(keyPath([identifier("b", 13)], 13), "=", int(3, 17), 13),
+        );
+    });
+
+    test("keeps a block closed by an enclosing block", () => {
+        const source = "s {\n a = [1, 2\n}\nb = 3";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("s", 0)], 0),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("a", 5)], 5),
+                            "=",
+                            array([int(1, 10), int(2, 13), createBadExpression(15)], 9),
+                            5,
+                        ),
+                    ],
+                    2,
+                ),
+                0,
+            ),
+            keyValue(keyPath([identifier("b", 17)], 17), "=", int(3, 21), 17),
+        );
+    });
+
+    test("keeps the statements of an unclosed block", () => {
+        const source = 's {\n host = "x"\n port = 1';
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("s", 0)], 0),
+                "=",
+                block(
+                    [
+                        keyValue(
+                            keyPath([identifier("host", 5)], 5),
+                            "=",
+                            string([text("x", 13)], false, 12),
+                            5,
+                        ),
+                        keyValue(keyPath([identifier("port", 17)], 17), "=", int(1, 24), 17),
+                        createBadStatement(25),
+                    ],
+                    2,
+                ),
+                0,
+            ),
+        );
+    });
+
+    test("keeps a block closed through an enclosing array", () => {
+        const source = "a = [{ b = 1 ]\nc = 2";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array(
+                    [
+                        block(
+                            [
+                                keyValue(keyPath([identifier("b", 7)], 7), "=", int(1, 11), 7),
+                                createBadStatement(13),
+                            ],
+                            5,
+                        ),
+                    ],
+                    4,
+                ),
+                0,
+            ),
+            keyValue(keyPath([identifier("c", 15)], 15), "=", int(2, 19), 15),
+        );
+    });
+
+    test("recovers a key path index at the assignment operator", () => {
+        const source = "foo[0 = 1\nb = 2";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(keyPath([identifier("foo", 0), createBadExpression(6)], 0), "=", int(1, 8), 0),
+            keyValue(keyPath([identifier("b", 10)], 10), "=", int(2, 14), 10),
+        );
+    });
+
+    test("keeps a directive argument closed before a statement", () => {
+        const source = "@use [1, 2\nb = 3";
+
+        assertRecoveringDocument(
+            source,
+            directive("@use", [array([int(1, 6), int(2, 9), createBadExpression(11)], 5)], 0),
+            keyValue(keyPath([identifier("b", 11)], 11), "=", int(3, 15), 11),
+        );
+    });
+
+    test("keeps an embedded modifier that stops at the embedded closer", () => {
+        const source = 'a = "${f(1}"';
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                string(
+                    [embedded(modifier("f", [int(1, 9), createBadExpression(10)], 7), 5)],
+                    false,
+                    4,
+                ),
+                0,
+            ),
+        );
+    });
+
+    const rows = [
+        { source: "a = [1, 2", code: "syntax.unclosed", offset: 9 },
+        { source: "a = [1, 2\nb = 3\nc = 4", code: "syntax.expected-token", offset: 10 },
+        { source: "a = [1,\nb = 2", code: "syntax.expected-token", offset: 10 },
+        { source: "a = [1 2, 3]", code: "syntax.expected-token", offset: 7 },
+        { source: "a = f(1, 2\nb = 3", code: "syntax.expected-token", offset: 11 },
+        { source: "a = (true => 1 | $x\nb = 3", code: "syntax.expected-token", offset: 20 },
+        { source: "a = f([1, 2)\nb = 3", code: "syntax.expected-token", offset: 11 },
+        { source: "s {\n a = [1, 2\n}\nb = 3", code: "syntax.expected-token", offset: 15 },
+        { source: 's {\n host = "x"\n port = 1', code: "syntax.unclosed", offset: 25 },
+        {
+            source: "a = [{ b = 1 ]\nc = 2",
+            code: "syntax.expected-statement-terminator",
+            offset: 13,
+        },
+        { source: "foo[0 = 1\nb = 2", code: "syntax.expected-token", offset: 6 },
+        { source: "@use [1, 2\nb = 3", code: "syntax.expected-token", offset: 11 },
+        { source: 'a = "${f(1}"', code: "syntax.expected-token", offset: 10 },
+    ];
+
+    test.each(rows)("strict mode keeps its first error for $source", ({ source, code, offset }) => {
+        const error = getThrown(() => parse(source));
+
+        expect(error.code).toBe(code);
+        expect(error.loc?.offset).toBe(offset);
+    });
+
+    test("keeps comments inside an unclosed array", () => {
+        const source = "a = [1, // one\n// two\n2";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array(
+                    [
+                        int(1, 5),
+                        withLeading(int(2, 22), comment("// one", 8), comment("// two", 15)),
+                        createBadExpression(23),
+                    ],
+                    4,
+                ),
+                0,
+            ),
+        );
+    });
+
+    test("attaches skipped comments to the recovered bad item", () => {
+        const source = "a = [1, 2 = // note\nb = 3";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array(
+                    [
+                        int(1, 5),
+                        int(2, 8),
+                        withTrailing(createBadExpression(10), comment("// note", 12)),
+                    ],
+                    4,
+                ),
+                0,
+            ),
+            keyValue(keyPath([identifier("b", 20)], 20), "=", int(3, 24), 20),
+        );
+    });
+});
+
 describe("Parser diagnostics", () => {
     test("does not throw on bad source", () => {
         expect(() => parseRecovering("= 1")).not.toThrow();
         expect(() => parseRecovering("value = ")).not.toThrow();
         expect(() => parseRecovering('value = "a\x01b"')).not.toThrow();
         expect(parseRecovering("= 1").document.type).toBe("doc");
+    });
+
+    test("terminates when a bad statement starts at the same token", () => {
+        const source = "// comment\n}";
+
+        assertRecoveringDocument(
+            source,
+            withLeading(createBadStatement(11), comment("// comment", 0)),
+        );
     });
 
     test("returns illegal character diagnostics instead of throwing", () => {
@@ -4340,6 +4679,21 @@ describe("End positions", () => {
             "value = { = 1 }",
             'value = (1 => "a" | "b")',
             "value[0 // comment",
+            "a = [1, 2",
+            "a = [1, 2\nb = 3\nc = 4",
+            "a = [1,\nb = 2",
+            "a = [1 2, 3]",
+            "a = f(1, 2\nb = 3",
+            "a = (true => 1 | $x\nb = 3",
+            "a = f([1, 2)\nb = 3",
+            "s {\n a = [1, 2\n}\nb = 3",
+            's {\n host = "x"\n port = 1',
+            "a = [{ b = 1 ]\nc = 2",
+            "foo[0 = 1\nb = 2",
+            "@use [1, 2\nb = 3",
+            'a = "${f(1}"',
+            "a = [1, // one\n// two\n2",
+            "a = [1, 2 = // note\nb = 3",
         ];
 
         for (const source of sources) {

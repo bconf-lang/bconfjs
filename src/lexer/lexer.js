@@ -286,13 +286,11 @@ export class Lexer {
     /** @returns {Token} */
     #readString() {
         const offset = this.#offset;
+        const delim = this.#contextStack.current.stringDelim;
 
         while (true) {
             const char = this.#peek();
-            if (
-                this.#atStringDelimiter(char, this.#contextStack.current.stringDelim) ||
-                char === EOF
-            ) {
+            if (this.#atStringDelimiter(char, delim) || char === EOF) {
                 // Prevent creating an additional empty TokenText token when reaching the end
                 // of the comment, otherwise if there was text before reaching the end, it will
                 // be returned properly
@@ -323,16 +321,12 @@ export class Lexer {
                 return this.#createToken(TokenTypes.DollarLeftCurlyBrace, "${", offset);
             }
 
-            if (
-                this.#contextStack.current.stringDelim === StringTypes.MultiLine &&
-                char === Char.CR &&
-                this.#peek(1) === Char.LF
-            ) {
+            if (delim === StringTypes.MultiLine && char === Char.CR && this.#peek(1) === Char.LF) {
                 this.#advance();
                 continue;
             }
 
-            if (!isAllowedStringChar(char, this.#contextStack.current.stringDelim)) {
+            if (!isAllowedStringChar(char, delim)) {
                 if (this.#offset > offset) {
                     break;
                 }
@@ -403,13 +397,10 @@ export class Lexer {
     /** @returns {string} */
     #readIdentifier() {
         const start = this.#offset;
-        while (true) {
-            const char = this.#peek();
-            if (char === EOF || !isIdentifierChar(char)) {
-                break;
-            }
-
-            this.#advance();
+        let char = this.#peek();
+        while (isIdentifierChar(char)) {
+            this.#offset += char > 0xffff ? 2 : 1;
+            char = this.#peek();
         }
 
         return this.#input.slice(start, this.#offset);
@@ -442,7 +433,8 @@ export class Lexer {
                 return this.#createToken(TokenTypes.Null, ident, offset);
             }
 
-            if (VALID_NUMBER_REGEX.test(ident)) {
+            // Numbers start with a sign or digit, so most identifiers skip the slower regex.
+            if (ident.charCodeAt(0) <= 0x39 && VALID_NUMBER_REGEX.test(ident)) {
                 /** @type {TokenType} */
                 let numTokenType = TokenTypes.Integer;
                 if (isFloatNumberSource(ident)) {
@@ -638,29 +630,24 @@ const LexerMode = Object.freeze({
  * }} LexerContext
  */
 
-class ContextStack {
-    /** @type {LexerContext[]} */ #stack = [];
+/** @type {Readonly<LexerContext>} */
+const DEFAULT_CONTEXT = { mode: LexerMode.Default, stringDelim: StringTypes.None };
 
-    /** @returns {LexerContext} */
-    get current() {
-        return (
-            this.#stack[this.#stack.length - 1] ?? {
-                mode: LexerMode.Default,
-                stringDelim: StringTypes.None,
-            }
-        );
-    }
+class ContextStack {
+    /** @type {Readonly<LexerContext>} */ current = DEFAULT_CONTEXT;
+    /** @type {Readonly<LexerContext>[]} Contexts around the current one */ #outer = [];
 
     /**
      * @param {LexerContext["mode"]} mode
      * @param {LexerContext["stringDelim"]} delim
      */
     push(mode, delim) {
-        this.#stack.push({ mode, stringDelim: delim });
+        this.#outer.push(this.current);
+        this.current = { mode, stringDelim: delim };
     }
 
     pop() {
-        this.#stack.pop();
+        this.current = this.#outer.pop() ?? DEFAULT_CONTEXT;
     }
 }
 

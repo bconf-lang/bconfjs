@@ -1,7 +1,7 @@
 import type {
+    BconfErrorOptions,
     Diagnostic,
     ErrorCode,
-    ErrorOptions,
     ErrorParams,
     RelatedInformation,
     SourceLocation,
@@ -22,7 +22,7 @@ export declare class BconfError<C extends ErrorCode = ErrorCode> extends Error {
     filename: string | undefined;
     related: RelatedInformation[] | undefined;
     length: number | undefined;
-    constructor(code: C, params: ErrorParams[C], opts?: ErrorOptions);
+    constructor(code: C, params: ErrorParams[C], opts?: BconfErrorOptions);
     toDiagnostic(): Diagnostic;
 }
 

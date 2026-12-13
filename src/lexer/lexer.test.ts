@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BconfError, type Diagnostic } from "../diagnostics/index.js";
 import { Lexer, TokenTypes } from "./lexer.js";
-import type { Token, TokenType, LexerOpts } from "./types.d.ts";
+import type { LexerOpts, Token, TokenType } from "./types.d.ts";
 
 function getThrown(run: () => unknown): BconfError {
     try {
@@ -43,7 +43,11 @@ function assertTokens(actual: Token[] | { tokens: Token[] }, expected: ExpectedT
     });
 }
 
-function expectTokens(input: string, expected: ExpectedToken[], opts?: LexerOpts): void {
+function expectTokens(
+    input: string,
+    expected: ExpectedToken[],
+    opts: LexerOpts = { recover: true },
+): void {
     assertTokens(new Lexer(input, opts).tokenize(), expected);
 }
 
@@ -2185,117 +2189,31 @@ describe("Edge cases", () => {
 });
 
 describe("Lexer options", () => {
-    test("throws when throwOnIllegal is true and an illegal token is encountered", () => {
-        expect(() => new Lexer("\x00", { throwOnIllegal: true }).tokenize()).toThrow(
-            /Unexpected character/,
-        );
+    test("throws on an illegal token by default", () => {
+        expect(() => new Lexer("\x00").tokenize()).toThrow(/Unexpected character/);
+        expect(() => new Lexer("\x00").nextToken()).toThrow(/Unexpected character/);
     });
 
-    test("collects illegal tokens by default when throwOnIllegal is false", () => {
+    test("collects illegal tokens when recover is true", () => {
         expectTokens("\x00", [t(TokenTypes.Illegal, "\x00", 0), t(TokenTypes.EOF, "", 1)], {
-            throwOnIllegal: false,
+            recover: true,
         });
     });
 
-    test("does not throw by default", () => {
-        expectTokens("\x00", [t(TokenTypes.Illegal, "\x00", 0), t(TokenTypes.EOF, "", 1)]);
-    });
-
     test("throws on the illegal token after earlier tokens have been returned via nextToken", () => {
-        const lexer = new Lexer("ident \x00", { throwOnIllegal: true });
+        const lexer = new Lexer("ident \x00");
 
         assertTokens([lexer.nextToken()], [t(TokenTypes.Identifier, "ident", 0)]);
         expect(() => lexer.nextToken()).toThrow(/Unexpected character/);
     });
 
-    test("collects illegal tokens when throwOnIllegal is false even when using nextToken", () => {
-        const lexer = new Lexer("\x00", { throwOnIllegal: false });
+    test("collects illegal tokens when recover is true even when using nextToken", () => {
+        const lexer = new Lexer("\x00", { recover: true });
 
         assertTokens(
             [lexer.nextToken(), lexer.nextToken()],
             [t(TokenTypes.Illegal, "\x00", 0), t(TokenTypes.EOF, "", 1)],
         );
-    });
-});
-
-describe("Reset", () => {
-    test("tokenizes new input with reset position and row tracking", () => {
-        const lexer = new Lexer("line1\nline2");
-
-        lexer.tokenize();
-        lexer.reset("baz");
-
-        assertTokens(lexer.tokenize(), [
-            t(TokenTypes.Identifier, "baz", 0),
-            t(TokenTypes.EOF, "", 3),
-        ]);
-    });
-
-    test("skips a leading byte order mark after reset", () => {
-        const lexer = new Lexer("first");
-
-        lexer.tokenize();
-        lexer.reset("\uFEFFsecond");
-
-        assertTokens(lexer.tokenize(), [
-            t(TokenTypes.Identifier, "second", 1),
-            t(TokenTypes.EOF, "", 7),
-        ]);
-    });
-
-    test("clears any remaining context from the previous input", () => {
-        const lexer = new Lexer(`"unclosed`);
-
-        lexer.tokenize();
-        lexer.reset("= foo");
-
-        assertTokens(lexer.tokenize(), [
-            t(TokenTypes.AssignOp, "=", 0),
-            t(TokenTypes.Identifier, "foo", 2),
-            t(TokenTypes.EOF, "", 5),
-        ]);
-    });
-
-    test("keeps the lexer options", () => {
-        const lexer = new Lexer("ident", { throwOnIllegal: true });
-
-        lexer.tokenize();
-        lexer.reset("\x00");
-
-        expect(() => lexer.tokenize()).toThrow(/Unexpected character/);
-    });
-
-    test("still returns partial tokens after reset when throwOnIllegal is true", () => {
-        const lexer = new Lexer("ident", { throwOnIllegal: true });
-
-        lexer.tokenize();
-        lexer.reset("ident \x00");
-
-        assertTokens([lexer.nextToken()], [t(TokenTypes.Identifier, "ident", 0)]);
-        expect(() => lexer.nextToken()).toThrow(/Unexpected character/);
-    });
-
-    test("can be reset multiple times", () => {
-        const lexer = new Lexer("one");
-
-        lexer.tokenize();
-        lexer.reset("two");
-        lexer.tokenize();
-        lexer.reset("three");
-
-        assertTokens(lexer.tokenize(), [
-            t(TokenTypes.Identifier, "three", 0),
-            t(TokenTypes.EOF, "", 5),
-        ]);
-    });
-
-    test("can reset to empty input", () => {
-        const lexer = new Lexer("ident");
-
-        lexer.tokenize();
-        lexer.reset("");
-
-        assertTokens(lexer.tokenize(), [t(TokenTypes.EOF, "", 0)]);
     });
 });
 
@@ -2309,7 +2227,7 @@ describe("Lexer diagnostics", () => {
     });
 
     test("throws a BconfError with structured location and filename", () => {
-        const lexer = new Lexer("\x00", { throwOnIllegal: true, filename: "main.bconf" });
+        const lexer = new Lexer("\x00", { filename: "main.bconf" });
 
         const error = getThrown(() => lexer.nextToken());
         expect(error).toBeDefined();
@@ -2322,7 +2240,10 @@ describe("Lexer diagnostics", () => {
     });
 
     test("collects diagnostics without throwing", () => {
-        const { diagnostics } = new Lexer("ident \x01", { filename: "main.bconf" }).tokenize();
+        const { diagnostics } = new Lexer("ident \x01", {
+            recover: true,
+            filename: "main.bconf",
+        }).tokenize();
 
         expect(diagnostics.length).toBe(1);
         expect(diagnostics[0]?.code).toBe("syntax.unexpected-character");
@@ -2330,9 +2251,45 @@ describe("Lexer diagnostics", () => {
         expect(diagnostics[0]?.loc).toStrictEqual({ offset: 6, row: 1, col: 7 });
     });
 
+    test("keeps diagnostics readable after tokenize", () => {
+        const lexer = new Lexer("ident \x01", { recover: true });
+        const { diagnostics } = lexer.tokenize();
+
+        expect(diagnostics).toStrictEqual(lexer.diagnostics);
+        expect(lexer.diagnostics.length).toBe(1);
+
+        lexer.diagnostics.length = 0;
+        expect(lexer.diagnostics.length).toBe(1);
+    });
+
+    test("collects diagnostics while iterating with nextToken", () => {
+        const lexer = new Lexer('value = "a\x01b"', { recover: true });
+        const tokens: Token[] = [];
+
+        while (true) {
+            const token = lexer.nextToken();
+            tokens.push(token);
+            if (token.type === TokenTypes.EOF) {
+                break;
+            }
+        }
+
+        expect(tokens.some((token) => token.type === TokenTypes.Illegal)).toBe(true);
+        expect(lexer.diagnostics.length).toBe(1);
+        expect(lexer.diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(lexer.diagnostics[0]?.params).toStrictEqual({
+            character: "\x01",
+            context: "string",
+        });
+    });
+
     test("distinguishes string and comment contexts", () => {
-        const { diagnostics: stringDiagnostics } = new Lexer('"a\x01b"').tokenize();
-        const { diagnostics: commentDiagnostics } = new Lexer("// a\x7Fb").tokenize();
+        const { diagnostics: stringDiagnostics } = new Lexer('"a\x01b"', {
+            recover: true,
+        }).tokenize();
+        const { diagnostics: commentDiagnostics } = new Lexer("// a\x7Fb", {
+            recover: true,
+        }).tokenize();
 
         const stringDiagnostic = stringDiagnostics[0] as
             | Diagnostic<"syntax.unexpected-character">
@@ -2348,8 +2305,10 @@ describe("Lexer diagnostics", () => {
     });
 
     test("uses syntax.missing-name for invalid sigils", () => {
-        const { diagnostics: variableDiagnostics } = new Lexer("$").tokenize();
-        const { diagnostics: directiveDiagnostics } = new Lexer("@").tokenize();
+        const { diagnostics: variableDiagnostics } = new Lexer("$", { recover: true }).tokenize();
+        const { diagnostics: directiveDiagnostics } = new Lexer("@", {
+            recover: true,
+        }).tokenize();
 
         const variableDiagnostic = variableDiagnostics[0] as
             | Diagnostic<"syntax.missing-name">

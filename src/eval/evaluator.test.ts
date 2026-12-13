@@ -1,10 +1,17 @@
 import { describe, expect, test } from "vitest";
-import { parse } from "../parser/index.js";
-import { BconfError, type ErrorCode, type ErrorParams } from "../diagnostics/index.js";
-import { Evaluator } from "./index.js";
+import {
+    BconfError,
+    type Diagnostic,
+    type ErrorCode,
+    type ErrorParams,
+} from "../diagnostics/index.js";
+import { Lexer } from "../lexer/lexer.js";
+import { Parser, parseStrict } from "../parser/parser.js";
+import { Evaluator, builtinDirectives, builtinModifiers } from "./index.js";
 import {
     createArrayLiteralNode,
     createBlockLiteralNode,
+    createDirectiveNode,
     createDocumentNode,
     createIdentifierNode,
     createIntLiteralNode,
@@ -16,8 +23,16 @@ import {
     createTextChunk,
     createVariableKeyComponent,
 } from "../ast/builders.js";
-import type { DirectiveResult, EvaluatedValue, EvaluatorOpts, FileLoader } from "./types.d.ts";
-import type { Expression, KeyValueNode } from "../ast/index.d.ts";
+import type {
+    DirectiveResult,
+    EvaluatedValue,
+    EvaluationContext,
+    EvaluatorOpts,
+    FileLoader,
+    LoadedFile,
+    ResolvedValue,
+} from "./types.d.ts";
+import type { DocumentNode, Expression, IdentifierNode, KeyValueNode } from "../ast/index.d.ts";
 import type { SourceLocation } from "../diagnostics/index.d.ts";
 
 function delay(milliseconds: number): Promise<void> {
@@ -27,8 +42,22 @@ function delay(milliseconds: number): Promise<void> {
 }
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    const document = parse(source).document;
+    const document = parseStrict(source);
     return new Evaluator(opts).evaluate(document);
+}
+
+// Parses source text with both stages recovering, the way the old recovering `parse` did.
+function parseRecovering(input: string): {
+    document: DocumentNode;
+    diagnostics: Diagnostic[];
+} {
+    const lexer = new Lexer(input, { recover: true });
+    const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
+    const parser = new Parser(tokens, { recover: true });
+    const document = parser.parseDocument();
+    const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];
+    diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
+    return { document, diagnostics };
 }
 
 /**
@@ -130,6 +159,16 @@ describe("File evaluation", () => {
         expect(await evaluator.load("config")).toStrictEqual({ v: 2 });
     });
 
+    test("reparses a file imported twice in one document", async () => {
+        const document = parseStrict('first = @import "/v"\nsecond = @import "/v"');
+        const loadFile = makeSequenceLoader(["v = 1", "v = 2"]);
+
+        expect(await new Evaluator({ loadFile }).evaluate(document)).toStrictEqual({
+            first: { v: 1 },
+            second: { v: 2 },
+        });
+    });
+
     test("evaluates a shared file concurrently without a false circular error", async () => {
         const files: Record<string, string> = {
             a: '@import "shared"\na = 1',
@@ -153,22 +192,35 @@ describe("File evaluation", () => {
     });
 
     test("evaluates the same file concurrently from a directive", async () => {
-        const files: Record<string, string> = { "/shared": "shared = true" };
-        const evaluator = new Evaluator({
+        const files: Record<string, string> = { "/shared": "@wait\nshared = true" };
+        const opts: EvaluatorOpts = {
             filename: "/main",
             loadFile: makeLoader(files),
             directives: {
-                twice: async (_args, ctx): Promise<DirectiveResult> => {
+                wait: async (): Promise<undefined> => {
+                    await delay(5);
+                    return undefined;
+                },
+                twice: async (
+                    _args: (IdentifierNode | Expression)[],
+                    ctx: EvaluationContext,
+                ): Promise<DirectiveResult> => {
+                    const path = createStringLiteralNode(
+                        [createTextChunk("/shared", ctx.loc)],
+                        false,
+                        ctx.loc,
+                    );
+                    const statement = createDirectiveNode("@import", [path], ctx.loc);
                     const results = await Promise.all([
-                        ctx.evaluateFile("/shared"),
-                        ctx.evaluateFile("/shared"),
+                        ctx.evaluate(statement),
+                        ctx.evaluate(statement),
                     ]);
                     return createIntLiteralNode(results.length, ctx.loc);
                 },
             },
-        });
+        };
 
-        expect(await evaluator.evaluate(parse("value = @twice").document)).toStrictEqual({
+        expect(await new Evaluator(opts).evaluate(parseStrict("value = @twice"))).toStrictEqual({
             value: 2,
         });
     });
@@ -194,6 +246,37 @@ describe("File evaluation", () => {
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("eval.circular-file");
         expect(error.message).toBe("Circular file evaluation: /a -> /b -> /a");
+    });
+
+    test("exposes the variables exported with @export after evaluate", async () => {
+        const document = parseStrict('$$host = "localhost"\n@export { $$host }');
+        const evaluator = new Evaluator();
+
+        expect(await evaluator.evaluate(document)).toStrictEqual({});
+        expect([...evaluator.exports.keys()]).toStrictEqual(["$$host"]);
+        expect(evaluator.exports.get("$$host")?.isConstant).toBe(true);
+    });
+
+    test("exposes the variables exported with @export after load", async () => {
+        const evaluator = new Evaluator({
+            loadFile: (): LoadedFile => ({
+                id: "entry",
+                source: '$$host = "localhost"\n@export { $$host }',
+            }),
+        });
+
+        expect(await evaluator.load("entry")).toStrictEqual({});
+        expect([...evaluator.exports.keys()]).toStrictEqual(["$$host"]);
+    });
+
+    test("clears the exports on the next evaluate", async () => {
+        const evaluator = new Evaluator();
+
+        await evaluator.evaluate(parseStrict('$$host = "localhost"\n@export { $$host }'));
+        expect(evaluator.exports.size).toBe(1);
+
+        await evaluator.evaluate(parseStrict("a = 1"));
+        expect(evaluator.exports.size).toBe(0);
     });
 });
 
@@ -926,6 +1009,158 @@ describe("Modifiers", () => {
     });
 });
 
+describe("Custom function context", () => {
+    const publicKeys = ["loc", "env", "state", "filename", "fail", "evaluate", "resolve", "lookup"];
+
+    test("custom modifiers receive only the public members", async () => {
+        let keys: string[] = [];
+
+        await evalSource("value = probe()", {
+            modifiers: {
+                probe: (_args, ctx) => {
+                    keys = Object.keys(ctx);
+                    return createIntLiteralNode(1, ctx.loc);
+                },
+            },
+        });
+
+        expect(keys).toStrictEqual(publicKeys);
+    });
+
+    test("custom directives receive only the public members", async () => {
+        let keys: string[] = [];
+
+        await evalSource("@probe", {
+            directives: {
+                probe: (_args, ctx) => {
+                    keys = Object.keys(ctx);
+                    return undefined;
+                },
+            },
+        });
+
+        expect(keys).toStrictEqual(publicKeys);
+    });
+
+    test("overriding a built-in name receives only the public members", async () => {
+        const modifierKeys: string[] = [];
+        const directiveKeys: string[] = [];
+
+        await evalSource("value = trim(1)\n@import", {
+            modifiers: {
+                trim: (_args, ctx) => {
+                    modifierKeys.push(...Object.keys(ctx));
+                    return createIntLiteralNode(1, ctx.loc);
+                },
+            },
+            directives: {
+                import: (_args, ctx) => {
+                    directiveKeys.push(...Object.keys(ctx));
+                    return undefined;
+                },
+            },
+        });
+
+        expect(modifierKeys).toStrictEqual(publicKeys);
+        expect(directiveKeys).toStrictEqual(publicKeys);
+    });
+
+    test("runs a built-in modifier registered under another name", async () => {
+        const evaluator = new Evaluator({ modifiers: { alias: builtinModifiers.ref! } });
+        const value = await evaluator.evaluate(parseStrict('source = 1\nvalue = alias("source")'));
+
+        expect(value).toStrictEqual({ source: 1, value: 1 });
+    });
+
+    test("runs @import registered under another name", async () => {
+        const evaluator = new Evaluator({
+            directives: { include: builtinDirectives.import! },
+            loadFile: makeLoader({ "/v": "v = 1" }),
+        });
+        const value = await evaluator.evaluate(parseStrict('@include "/v"\nvalue = 1'));
+
+        expect(value).toStrictEqual({ v: 1, value: 1 });
+    });
+});
+
+async function lookupWithModifier(
+    source: string,
+    path: string,
+): Promise<ResolvedValue | undefined> {
+    let seen: ResolvedValue | undefined;
+
+    await evalSource(`${source}\nvalue = probe()`, {
+        modifiers: {
+            probe: async (_args, ctx) => {
+                seen = await ctx.lookup(path);
+                return createNullLiteralNode(ctx.loc);
+            },
+        },
+    });
+
+    return seen;
+}
+
+describe("Evaluation context lookup", () => {
+    test("looks up a nested path", async () => {
+        expect(await lookupWithModifier('server { host = "localhost" }', "server.host")).toBe(
+            "localhost",
+        );
+    });
+
+    test("looks up an index path", async () => {
+        expect(await lookupWithModifier('list = ["a", "b"]', "list[1]")).toBe("b");
+    });
+
+    test("returns undefined for a missing key", async () => {
+        expect(await lookupWithModifier("a = 1", "b")).toBeUndefined();
+    });
+
+    test("returns null for a key set to null", async () => {
+        expect(await lookupWithModifier("a = null", "a")).toBeNull();
+    });
+
+    test("returns a block as a plain object", async () => {
+        expect(await lookupWithModifier("block { a = 1 }", "block")).toStrictEqual({ a: 1 });
+    });
+
+    test("rejects an invalid path like ref", async () => {
+        const error = await getRejection(
+            evalSource("value = probe()", {
+                modifiers: {
+                    probe: async (_args, ctx) => {
+                        await ctx.lookup("x..y");
+                        return createNullLiteralNode(ctx.loc);
+                    },
+                },
+            }),
+        );
+
+        expect(error).toBeDefined();
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.invalid-key-path");
+        expect(error.params).toStrictEqual({
+            path: "x..y",
+            detail: "Expected a key but found `.`",
+        });
+    });
+
+    test("works from a directive", async () => {
+        let seen: ResolvedValue | undefined;
+
+        await evalSource('server { host = "localhost" }\n@probe', {
+            directives: {
+                probe: async (_args, ctx) => {
+                    seen = await ctx.lookup("server.host");
+                    return undefined;
+                },
+            },
+        });
+
+        expect(seen).toBe("localhost");
+    });
+});
+
 describe("Resolvers", () => {
     test("evaluates unconditional, leading-pipe, conditional, and nested branches", async () => {
         expect(
@@ -1610,7 +1845,7 @@ describe("Error handling", () => {
 
         await Promise.all(
             cases.map(async ({ source, offset }) => {
-                const document = parse(source, { recover: true }).document;
+                const document = parseRecovering(source).document;
                 const error = await getRejection(new Evaluator().evaluate(document));
                 expect(error).toBeDefined();
                 expect(error).toBeInstanceOf(BconfError);
@@ -1622,7 +1857,7 @@ describe("Error handling", () => {
 
     test("rejects bad syntax nodes", async () => {
         const rejection = (async (): Promise<unknown> => {
-            const document = parse("value = ", { recover: true }).document;
+            const document = parseRecovering("value = ").document;
             return new Evaluator().evaluate(document);
         })();
 

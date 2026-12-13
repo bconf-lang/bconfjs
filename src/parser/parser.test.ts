@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
-import { Parser, parse as parseSource } from "./index.js";
-import { type TokenType, type Token, Lexer, TokenTypes } from "../lexer/index.js";
+import { Parser, parseStrict } from "./parser.js";
+import { Lexer, TokenTypes, type Token, type TokenType } from "../lexer/index.js";
 import {
     createArrayLiteralNode as array,
     createBadExpression,
@@ -29,8 +29,8 @@ import {
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
 } from "../ast/builders.js";
-import type { CommentNode, Statement } from "../ast/index.d.ts";
-import type { SourceLocation } from "../diagnostics/index.d.ts";
+import type { CommentNode, DocumentNode, Statement } from "../ast/index.d.ts";
+import type { Diagnostic, SourceLocation } from "../diagnostics/index.d.ts";
 
 function getThrown(run: () => unknown): BconfError {
     try {
@@ -58,9 +58,22 @@ type DocumentCommented = {
 
 function parse(
     source: string,
-    opts?: Parameters<typeof parseSource>[1],
-): ReturnType<typeof parseSource>["document"] {
-    return parseSource(source, opts).document;
+    opts?: Parameters<typeof parseStrict>[1],
+): ReturnType<typeof parseStrict> {
+    return parseStrict(source, opts);
+}
+
+function parseRecovering(
+    input: string,
+    opts?: { filename?: string | undefined },
+): { document: DocumentNode; diagnostics: Diagnostic[] } {
+    const lexer = new Lexer(input, { ...opts, recover: true });
+    const { tokens, diagnostics: lexerDiagnostics } = lexer.tokenize();
+    const parser = new Parser(tokens, { ...opts, recover: true });
+    const document = parser.parseDocument();
+    const diagnostics = [...lexerDiagnostics, ...parser.diagnostics];
+    diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
+    return { document, diagnostics };
 }
 
 function loc(offset: number, row = 1, col = offset + 1): SourceLocation {
@@ -109,7 +122,7 @@ function assertDocument(source: string, ...body: Statement[]): void {
 }
 
 function assertRecoveringDocument(source: string, ...body: Statement[]): void {
-    expect(parse(source, { recover: true })).toStrictEqual(createDocumentNode(body, loc(0)));
+    expect(parseRecovering(source).document).toStrictEqual(createDocumentNode(body, loc(0)));
 }
 
 function token(type: TokenType, literal: string, offset = 0): Token {
@@ -212,13 +225,17 @@ describe("Token streams", () => {
         );
     });
 
-    test("can reset the parser with a new token stream", () => {
-        const parser = new Parser(new Lexer('first = "one"').tokenize().tokens);
+    test("throws by default and collects diagnostics with recover", () => {
+        const { tokens } = new Lexer("value = ").tokenize();
 
-        parser.parseDocument();
-        parser.reset(new Lexer("second = 2").tokenize().tokens);
+        expect(() => new Parser(tokens).parseDocument()).toThrow(/Expected a value/);
 
-        expect(parser.parseDocument()).toStrictEqual(parse("second = 2"));
+        const parser = new Parser(tokens, { recover: true, filename: "main.bconf" });
+
+        expect(parser.parseDocument().type).toBe("doc");
+        expect(parser.diagnostics).toHaveLength(1);
+        expect(parser.diagnostics[0]?.code).toBe("syntax.expected-value");
+        expect(parser.diagnostics[0]?.filename).toBe("main.bconf");
     });
 
     test("parses a token stream that does not end with an explicit EOF token", () => {
@@ -5110,8 +5127,24 @@ describe("Error recovery", () => {
 });
 
 describe("Parser diagnostics", () => {
+    test("does not throw on bad source", () => {
+        expect(() => parseRecovering("= 1")).not.toThrow();
+        expect(() => parseRecovering("value = ")).not.toThrow();
+        expect(() => parseRecovering('value = "a\x01b"')).not.toThrow();
+        expect(parseRecovering("= 1").document.type).toBe("doc");
+    });
+
+    test("returns illegal character diagnostics instead of throwing", () => {
+        const commentResult = parseRecovering("// first\x7Fsecond\nkey = 1\n");
+        const stringResult = parseRecovering('value = "a\x01b"');
+
+        expect(commentResult.diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(stringResult.diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(stringResult.document.type).toBe("doc");
+    });
+
     test("throws a BconfError with structured location and found token", () => {
-        const error = getThrown(() => parseSource("value = "));
+        const error = getThrown(() => parseStrict("value = "));
         expect(error).toBeDefined();
         const failure = error as BconfError<"syntax.expected-value">;
         expect(failure).toBeInstanceOf(BconfError);
@@ -5122,7 +5155,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("attaches an explicit filename", () => {
-        const error = getThrown(() => parseSource("value = ", { filename: "main.bconf" }));
+        const error = getThrown(() => parseStrict("value = ", { filename: "main.bconf" }));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.filename).toBe("main.bconf");
@@ -5130,7 +5163,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("returns diagnostics from recovery mode", () => {
-        const result = parseSource("value = ", { recover: true, filename: "main.bconf" });
+        const result = parseRecovering("value = ", { filename: "main.bconf" });
 
         expect(result.diagnostics.length).toBe(1);
 
@@ -5143,7 +5176,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("returns diagnostics in source order", () => {
-        const result = parseSource("= 1\n= 2", { recover: true });
+        const result = parseRecovering("= 1\n= 2");
         const offsets = result.diagnostics.map((diagnostic) => diagnostic.loc?.offset);
 
         const sorted = [...offsets];
@@ -5153,20 +5186,20 @@ describe("Parser diagnostics", () => {
     });
 
     test("prefers the lexer diagnostic for illegal characters", () => {
-        const result = parseSource("// first\x7Fsecond\nkey = 1\n", { recover: true });
+        const result = parseRecovering("// first\x7Fsecond\nkey = 1\n");
 
         expect(result.diagnostics.length).toBe(1);
         expect(result.diagnostics[0]?.code).toBe("syntax.unexpected-character");
     });
 
     test("returns every recovery diagnostic", () => {
-        const result = parseSource("= 1\n= 2\n= 3", { recover: true });
+        const result = parseRecovering("= 1\n= 2\n= 3");
 
         expect(result.diagnostics.length).toBe(3);
     });
 
     test("reports illegal characters with a string context", () => {
-        const result = parseSource('value = "a\x01b"', { recover: true });
+        const result = parseRecovering('value = "a\x01b"');
 
         expect(result.diagnostics.length).toBe(1);
         expect(result.diagnostics[0]?.code).toBe("syntax.unexpected-character");
@@ -5174,7 +5207,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("records related information for unclosed delimiters", () => {
-        const result = parseSource("a = [1", { recover: true });
+        const result = parseRecovering("a = [1");
         const [diagnostic] = result.diagnostics;
 
         expect(diagnostic).toBeDefined();
@@ -5185,7 +5218,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("reports missing whitespace before a directive argument", () => {
-        const error = getThrown(() => parseSource('@allow"x"'));
+        const error = getThrown(() => parseStrict('@allow"x"'));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("syntax.missing-whitespace");
@@ -5193,7 +5226,7 @@ describe("Parser diagnostics", () => {
     });
 
     test("reports an unclosed embedded value", () => {
-        const error = getThrown(() => parseSource('value = "a${1'));
+        const error = getThrown(() => parseStrict('value = "a${1'));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("syntax.unclosed");

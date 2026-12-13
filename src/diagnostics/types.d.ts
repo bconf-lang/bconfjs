@@ -1,5 +1,3 @@
-import type { DocumentNode } from "../ast/index.d.ts";
-
 type NoParams = Record<string, never>;
 
 /** Structured data carried by each error code. This is the single list of codes. */
@@ -76,7 +74,7 @@ export type RelatedInformation = {
     filename?: string | undefined;
 };
 
-export type ErrorOptions = {
+export type BconfErrorOptions = {
     loc?: SourceLocation | undefined;
     filename?: string | undefined;
     related?: RelatedInformation[] | undefined;
@@ -98,8 +96,3 @@ export type Diagnostic<C extends ErrorCode = ErrorCode> = {
         related?: RelatedInformation[] | undefined;
     };
 }[C];
-
-export type ParseResult = {
-    document: DocumentNode;
-    diagnostics: Diagnostic[];
-};

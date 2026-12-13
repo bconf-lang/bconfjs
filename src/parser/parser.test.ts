@@ -285,17 +285,33 @@ describe("Key-value pairs", () => {
             "config { port = 8080 }",
             keyValue(
                 keyPath([identifier("config", 0)], 0),
-                "=",
+                null,
                 block([keyValue(keyPath([identifier("port", 9)], 9), "=", int(8080, 16), 9)], 7),
                 0,
             ),
         );
     });
 
-    test("parses boolean shorthand as an assignment to true", () => {
+    test("parses a standalone key without an operator or value", () => {
+        assertDocument("enabled", keyValue(keyPath([identifier("enabled", 0)], 0), null, null, 0));
+    });
+
+    test("distinguishes standalone keys from explicit assignments", () => {
+        assertDocument("a", keyValue(keyPath([identifier("a", 0)], 0), null, null, 0));
         assertDocument(
-            "enabled",
-            keyValue(keyPath([identifier("enabled", 0)], 0), "=", bool(true, 0), 0),
+            "a = true",
+            keyValue(keyPath([identifier("a", 0)], 0), "=", bool(true, 4), 0),
+        );
+        assertDocument("$a", keyValue(keyPath([varKey("$a", false, 0)], 0), null, null, 0));
+        assertDocument(
+            '"a"',
+            keyValue(keyPath([string([text("a", 1)], false, 0)], 0), null, null, 0),
+        );
+        assertDocument("c { }", keyValue(keyPath([identifier("c", 0)], 0), null, block([], 2), 0));
+        assertDocument("c = { }", keyValue(keyPath([identifier("c", 0)], 0), "=", block([], 4), 0));
+        assertDocument(
+            "a.b",
+            keyValue(keyPath([identifier("a", 0), identifier("b", 2)], 0), null, null, 0),
         );
     });
 
@@ -304,18 +320,18 @@ describe("Key-value pairs", () => {
             "server { http { enabled } }",
             keyValue(
                 keyPath([identifier("server", 0)], 0),
-                "=",
+                null,
                 block(
                     [
                         keyValue(
                             keyPath([identifier("http", 9)], 9),
-                            "=",
+                            null,
                             block(
                                 [
                                     keyValue(
                                         keyPath([identifier("enabled", 16)], 16),
-                                        "=",
-                                        bool(true, 16),
+                                        null,
+                                        null,
                                         16,
                                     ),
                                 ],
@@ -1420,7 +1436,7 @@ describe("Blocks", () => {
                     [
                         keyValue(
                             keyPath([identifier("outer", 11)], 11),
-                            "=",
+                            null,
                             block(
                                 [
                                     keyValue(
@@ -2374,14 +2390,7 @@ describe("Directives", () => {
                     [
                         array([int(1, 9), int(2, 12)], 8),
                         block(
-                            [
-                                keyValue(
-                                    keyPath([varKey("$host", false, 17)], 17),
-                                    "=",
-                                    bool(true, 17),
-                                    17,
-                                ),
-                            ],
+                            [keyValue(keyPath([varKey("$host", false, 17)], 17), null, null, 17)],
                             15,
                         ),
                     ],
@@ -2542,14 +2551,7 @@ describe("Directives", () => {
                     "@export",
                     [
                         block(
-                            [
-                                keyValue(
-                                    keyPath([varKey("$host", false, 10)], 10),
-                                    "=",
-                                    bool(true, 10),
-                                    10,
-                                ),
-                            ],
+                            [keyValue(keyPath([varKey("$host", false, 10)], 10), null, null, 10)],
                             8,
                         ),
                     ],
@@ -2567,14 +2569,7 @@ describe("Directives", () => {
                     "@export",
                     [
                         block(
-                            [
-                                keyValue(
-                                    keyPath([varKey("$host", false, 10)], 10),
-                                    "=",
-                                    bool(true, 10),
-                                    10,
-                                ),
-                            ],
+                            [keyValue(keyPath([varKey("$host", false, 10)], 10), null, null, 10)],
                             8,
                         ),
                     ],
@@ -3981,7 +3976,7 @@ describe("Recovering broken containers", () => {
             source,
             keyValue(
                 keyPath([identifier("s", 0)], 0),
-                "=",
+                null,
                 block(
                     [
                         keyValue(
@@ -4006,7 +4001,7 @@ describe("Recovering broken containers", () => {
             source,
             keyValue(
                 keyPath([identifier("s", 0)], 0),
-                "=",
+                null,
                 block(
                     [
                         keyValue(
@@ -4560,12 +4555,13 @@ describe("End positions", () => {
             path: ["body", 0, "path"],
             expected: "debug",
         },
-        {
-            name: "shorthand implied true",
-            source: "debug",
-            path: ["body", 0, "value"],
-            expected: "debug",
-        },
+        { name: "standalone key", source: "a", path: ["body", 0], expected: "a" },
+        { name: "standalone dotted key", source: "a.b", path: ["body", 0], expected: "a.b" },
+        { name: "standalone variable key", source: "$a", path: ["body", 0], expected: "$a" },
+        { name: "standalone quoted key", source: '"a"', path: ["body", 0], expected: '"a"' },
+        { name: "explicit boolean", source: "a = true", path: ["body", 0], expected: "a = true" },
+        { name: "block shorthand", source: "c { }", path: ["body", 0], expected: "c { }" },
+        { name: "explicit block", source: "c = { }", path: ["body", 0], expected: "c = { }" },
         {
             name: "quoted key",
             source: '"a b" = 1',

@@ -1,6 +1,7 @@
 /**
  * @import {
  *   ArrayLiteralNode,
+ *   AssignmentOperator,
  *   BadExpression,
  *   BadStatement,
  *   BlockLiteralNode,
@@ -907,37 +908,34 @@ export class Parser {
     #parseKeyValue() {
         const start = this.#peek().offset;
         const path = this.#parseKeyPath();
-        const token = this.#peek();
+        /** @type {AssignmentOperator} */
+        let op;
 
-        switch (token.type) {
+        switch (this.#peek().type) {
             case TokenTypes.AssignOp:
-                this.#advance();
-                return createKeyValueNode(path, "=", this.#parseValue(), start, this.#endAt(start));
+                op = "=";
+                break;
             case TokenTypes.ConditionalAssignmentOp:
-                this.#advance();
-                return createKeyValueNode(
-                    path,
-                    "?=",
-                    this.#parseValue(),
-                    start,
-                    this.#endAt(start),
-                );
+                op = "?=";
+                break;
             case TokenTypes.AppendOp:
-                this.#advance();
+                op = "<<";
+                break;
+            case TokenTypes.LeftCurlyBrace:
+                // The block is the value, so there is no operator to consume.
                 return createKeyValueNode(
                     path,
-                    "<<",
+                    null,
                     this.#parseValue(),
                     start,
                     this.#endAt(start),
                 );
-            case TokenTypes.LeftCurlyBrace:
-                return createKeyValueNode(path, "=", this.#parseValue(), start, this.#endAt(start));
-            default: {
-                const value = createBooleanLiteralNode(true, start, this.#endAt(start));
-                return createKeyValueNode(path, "=", value, start, this.#endAt(start));
-            }
+            default:
+                return createKeyValueNode(path, null, null, start, this.#endAt(start));
         }
+
+        this.#advance();
+        return createKeyValueNode(path, op, this.#parseValue(), start, this.#endAt(start));
     }
 
     /** @returns {KeyPathNode} */
@@ -1551,10 +1549,10 @@ export class Parser {
 
         this.#advance();
         this.#openDelimiters.push(TokenTypes.RightParen);
-        /** @type {Expression[]} */
+        /** @type {(Expression | SpreadNode)[]} */
         const args = [];
         const comments = this.#createCommentState();
-        /** @type {Expression | null} */
+        /** @type {Expression | SpreadNode | null} */
         let previous = null;
 
         while (true) {
@@ -1658,7 +1656,7 @@ export class Parser {
 
     /**
      * @param {Token} name
-     * @param {Expression[]} args
+     * @param {(Expression | SpreadNode)[]} args
      * @param {CommentState} comments
      * @returns {ModifierNode}
      */
@@ -1677,7 +1675,7 @@ export class Parser {
 
     /**
      * @param {ReadonlySet<TokenType>} stopAt
-     * @returns {Expression}
+     * @returns {Expression | SpreadNode}
      */
     #parseArgument(stopAt) {
         if (this.#peek().type === TokenTypes.Spread) {
@@ -1883,10 +1881,10 @@ export class Parser {
         const open = this.#peek();
         this.#advance();
         this.#openDelimiters.push(TokenTypes.RightSquareBracket);
-        /** @type {Expression[]} */
+        /** @type {(Expression | SpreadNode)[]} */
         const values = [];
         const comments = this.#createCommentState();
-        /** @type {Expression | null} */
+        /** @type {Expression | SpreadNode | null} */
         let previous = null;
 
         while (true) {
@@ -2012,7 +2010,7 @@ export class Parser {
 
     /**
      * @param {Token} open
-     * @param {Expression[]} values
+     * @param {(Expression | SpreadNode)[]} values
      * @param {CommentState} comments
      * @returns {ArrayLiteralNode}
      */

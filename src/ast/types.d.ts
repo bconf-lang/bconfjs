@@ -35,7 +35,6 @@ export type Expression =
     | VariablePathNode
     | ModifierNode
     | DirectiveNode
-    | SpreadNode
     | ResolverNode
     | BadExpression;
 
@@ -69,8 +68,13 @@ export type AssignmentOperator = "=" | "?=" | "<<";
 export type KeyValueNode = NodeRange & {
     type: "keyValue";
     path: KeyPathNode;
-    op: AssignmentOperator;
-    value: Expression;
+    /**
+     * The written operator, or `null` when there is none: a standalone key (`a`) or block shorthand
+     * (`c { }`).
+     */
+    op: AssignmentOperator | null;
+    /** The assigned value. `null` only for a standalone key (`a`), which means `true`. */
+    value: Expression | null;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
 };
@@ -105,7 +109,7 @@ export type BlockLiteralNode = NodeRange & {
 
 export type ArrayLiteralNode = NodeRange & {
     type: "array";
-    values: Expression[];
+    values: (Expression | SpreadNode)[];
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];
@@ -172,7 +176,7 @@ export type VariablePathNode = NodeRange & {
 export type ModifierNode = NodeRange & {
     type: "modifier";
     name: string;
-    args: Expression[];
+    args: (Expression | SpreadNode)[];
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];
@@ -188,8 +192,8 @@ export type ResolverNode = NodeRange & {
 
 export type ResolverBranchNode = NodeRange & {
     type: "resolverBranch";
-    condition?: ResolverBranchNode | Expression;
-    value: ResolverBranchNode | Expression;
+    condition?: Expression;
+    value: Expression;
     leadingComments?: CommentNode[];
     trailingComments?: CommentNode[];
     innerComments?: CommentNode[];

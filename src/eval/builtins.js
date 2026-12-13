@@ -1,5 +1,6 @@
 /**
  * @import {
+ *   ArrayLiteralNode,
  *   BlockLiteralNode,
  *   Expression,
  *   FloatLiteralNode,
@@ -43,13 +44,7 @@ import {
 import { BconfError } from "../diagnostics/errors.js";
 import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
 import { isFloatNumberSource, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
-import {
-    isResolvedString,
-    isVariableShorthand,
-    keyComponentName,
-    primitiveToString,
-    stringValue,
-} from "./utils.js";
+import { isResolvedString, keyComponentName, primitiveToString, stringValue } from "./utils.js";
 
 /**
  * @template {ErrorCode} C
@@ -563,12 +558,16 @@ export const builtinModifiers = {
     values(args, ctx) {
         expectArgs(args, 1, 1, "values", ctx);
         const block = expectBlock(arg(args, 0), "values", 1, ctx);
-        return createArrayLiteralNode(
-            block.body
-                .filter((statement) => statement.type === "keyValue")
-                .map((statement) => statement.value),
-            ctx.start,
-        );
+        /** @type {Expression[]} */
+        const values = [];
+
+        for (const statement of block.body) {
+            if (statement.type === "keyValue" && statement.value !== null) {
+                values.push(statement.value);
+            }
+        }
+
+        return createArrayLiteralNode(values, ctx.start);
     },
 
     /**
@@ -579,18 +578,25 @@ export const builtinModifiers = {
     entries(args, ctx) {
         expectArgs(args, 1, 1, "entries", ctx);
         const block = expectBlock(arg(args, 0), "entries", 1, ctx);
-        const values = block.body
-            .filter((statement) => statement.type === "keyValue")
-            .map((statement) => {
-                const segment = statement.path.segments[0];
-                return createArrayLiteralNode(
+        /** @type {ArrayLiteralNode[]} */
+        const values = [];
+
+        for (const statement of block.body) {
+            if (statement.type !== "keyValue" || statement.value === null) {
+                continue;
+            }
+
+            const segment = statement.path.segments[0];
+            values.push(
+                createArrayLiteralNode(
                     [
                         makeString(segment === undefined ? "" : keyComponentName(segment), ctx),
                         statement.value,
                     ],
                     ctx.start,
-                );
-            });
+                ),
+            );
+        }
 
         return createArrayLiteralNode(values, ctx.start);
     },
@@ -871,7 +877,7 @@ function readImportSelection(selection, ctx) {
 
         const first = statement.path.segments[0];
         if (first?.type === "variableKey") {
-            if (statement.path.segments.length === 1 && isVariableShorthand(statement)) {
+            if (statement.path.segments.length === 1 && statement.value === null) {
                 variables.push(first.name);
                 continue;
             }
@@ -882,7 +888,7 @@ function readImportSelection(selection, ctx) {
             });
         }
 
-        if (!isVariableShorthand(statement)) {
+        if (statement.value !== null) {
             return fail(ctx, "eval.invalid-argument", {
                 name: "@import",
                 detail: "a value selection must be a key path without a value",

@@ -60,7 +60,7 @@ export function createCommentNode(text, start, end) {
 /**
  * @param {KeyPathNode} path
  * @param {KeyValueNode["op"]} op
- * @param {Expression} value
+ * @param {KeyValueNode["value"]} value
  * @param {number} start
  * @param {number} [end]
  * @returns {KeyValueNode}
@@ -119,7 +119,7 @@ export function createBlockLiteralNode(body, start, end) {
 }
 
 /**
- * @param {Expression[]} values
+ * @param {ArrayLiteralNode["values"]} values
  * @param {number} start
  * @param {number} [end]
  * @returns {ArrayLiteralNode}
@@ -236,7 +236,7 @@ export function createVariablePathNode(segments, start, end) {
 
 /**
  * @param {string} name
- * @param {Expression[]} args
+ * @param {ModifierNode["args"]} args
  * @param {number} start
  * @param {number} [end]
  * @returns {ModifierNode}

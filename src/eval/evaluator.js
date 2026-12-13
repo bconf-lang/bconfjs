@@ -47,6 +47,7 @@ import { Parser } from "../parser/parser.js";
 import {
     createArrayLiteralNode,
     createBlockLiteralNode,
+    createBooleanLiteralNode,
     createIdentifierNode,
     createKeyPathNode,
     createKeyValueNode,
@@ -59,13 +60,7 @@ import { defaultFileLoader } from "#default-loader";
 import { BconfError, attachFilename } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { describeValue, quoteLiteral } from "../diagnostics/utils.js";
-import {
-    isResolvedString,
-    isVariableShorthand,
-    keyComponentName,
-    primitiveToString,
-    stringValue,
-} from "./utils.js";
+import { isResolvedString, keyComponentName, primitiveToString, stringValue } from "./utils.js";
 import { toEvaluatedValue, toResolvedValue, unsupportedNode } from "./values.js";
 
 /**
@@ -571,12 +566,15 @@ export class Evaluator {
             return;
         }
 
-        const value = await this.#evaluateExpression(statement.value, scope);
+        const value =
+            statement.value === null
+                ? createBooleanLiteralNode(true, statement.start)
+                : await this.#evaluateExpression(statement.value, scope);
         /** @type {Assignment} */
         const assignment = {
             segments,
             segmentIndex: 0,
-            op: statement.op,
+            op: statement.op ?? "=",
             value,
             scope,
             start: statement.start,
@@ -772,12 +770,6 @@ export class Evaluator {
                 return this.#evaluateResolver(node, scope);
             case "directive":
                 return this.#evaluateDirectiveValue(node, scope);
-            case "spread":
-                throw new BconfError(
-                    "eval.invalid-node",
-                    { detail: "unexpected spread" },
-                    { loc: this.#at(node) },
-                );
             case "badExpression":
                 throw new BconfError("eval.invalid-syntax", {}, { loc: this.#at(node) });
             default:
@@ -1052,10 +1044,7 @@ export class Evaluator {
     async #evaluateResolver(node, scope) {
         for (const branch of node.branches) {
             if (branch.condition !== undefined) {
-                const condition = await this.#evaluateExpression(
-                    /** @type {Expression} */ (branch.condition),
-                    scope,
-                );
+                const condition = await this.#evaluateExpression(branch.condition, scope);
                 if (condition.type !== "boolean") {
                     throw new BconfError(
                         "eval.type-mismatch",
@@ -1075,7 +1064,7 @@ export class Evaluator {
                 }
             }
 
-            return this.#evaluateExpression(/** @type {Expression} */ (branch.value), scope);
+            return this.#evaluateExpression(branch.value, scope);
         }
 
         throw new BconfError("eval.resolver-no-match", {}, { loc: this.#at(node) });
@@ -1271,7 +1260,7 @@ export class Evaluator {
      */
     async #evaluateVariableDeclarations(block, scope) {
         for (const statement of block.body) {
-            if (statement.type !== "keyValue" || isVariableShorthand(statement)) {
+            if (statement.type !== "keyValue" || statement.value === null) {
                 continue;
             }
 
@@ -1398,7 +1387,7 @@ export class Evaluator {
         const existing = findBlockEntry(block, name);
 
         if (op === "<<") {
-            if (existing?.value.type === "array") {
+            if (existing?.value?.type === "array") {
                 const target = /** @type {ArrayLiteralNode} */ (this.#mutable(existing.value));
                 target.values.push(value);
                 setBlockEntry(block, name, target, start, existing);
@@ -1595,7 +1584,7 @@ export class Evaluator {
         let index = normalizeReadIndex(segment.index, array.values.length);
         if (index < 0) {
             const padding = -index;
-            /** @type {Expression[]} */
+            /** @type {(Expression | SpreadNode)[]} */
             const prefix = [];
             for (let i = 0; i < padding; i++) {
                 prefix.push(createNullLiteralNode(start));
@@ -2014,7 +2003,7 @@ function readArrayItem(array, index) {
 }
 
 /**
- * @param {Expression | undefined} existing
+ * @param {Expression | SpreadNode | null | undefined} existing
  * @param {KeyComponent} nextSegment
  * @param {number} start
  * @returns {BlockLiteralNode | ArrayLiteralNode}
@@ -2057,6 +2046,7 @@ function parseKeyPath(source, start, lines) {
     if (
         document.body.length !== 1 ||
         statement?.type !== "keyValue" ||
+        statement.value === null ||
         statement.value.type !== "null" ||
         statement.value.start !== source.length + 3
     ) {

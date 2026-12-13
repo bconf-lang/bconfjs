@@ -182,41 +182,37 @@ const NESTING_START = new Set([
     TokenTypes.Directive,
 ]);
 
-export class Parser {
+/**
+ * Parses tokens, whichever source they came from. `Parser` and `parseKeyPath` run the lexer and
+ * hand the tokens to this class.
+ */
+class TokenParser {
+    /** @type {readonly Token[]} */ #tokens;
     /** @type {string} */ #source;
     /** @type {LineIndex} */ #lines;
     /** @type {boolean} */ #recover;
     /** @type {boolean} */ #endPositions;
     /** @type {string | undefined} */ #filename;
-    /** @type {Token[]} */ #tokens = [];
-    /** @type {Diagnostic[]} */ #diagnostics = [];
     /** @type {number} */ #pos = 0;
     /** @type {Token | null} */ #lastToken = null;
     /** @type {number} */ #end = 0;
     /** @type {number | null} */ #lastErrorOffset = null;
     /** @type {TokenType[]} */ #openDelimiters = [];
     /** @type {number} */ #directiveDepth = 0;
+    /** @type {Diagnostic[]} */ diagnostics = [];
 
     /**
-     * @param {string} source
+     * @param {readonly Token[]} tokens
+     * @param {string} source Source of the tokens
      * @param {ParserOpts} [opts]
      */
-    constructor(source, opts = {}) {
+    constructor(tokens, source, opts = {}) {
+        this.#tokens = tokens;
         this.#source = source;
         this.#lines = new LineIndex(source);
         this.#recover = opts.recover ?? false;
         this.#endPositions = opts.endPositions ?? false;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
-    }
-
-    /** @returns {Diagnostic[]} */
-    get diagnostics() {
-        return [...this.#diagnostics];
-    }
-
-    /** @returns {readonly Token[]} */
-    get tokens() {
-        return this.#tokens;
     }
 
     /**
@@ -696,7 +692,7 @@ export class Parser {
      * recovery mode.
      *
      * @template {ErrorCode} C
-     * @param {Token} token
+     * @param {{ offset: number }} token
      * @param {C} code
      * @param {ErrorParams[C]} params
      * @param {{
@@ -722,7 +718,7 @@ export class Parser {
 
     /** @param {Diagnostic} diagnostic */
     #report(diagnostic) {
-        this.#diagnostics.push(diagnostic);
+        this.diagnostics.push(diagnostic);
     }
 
     /**
@@ -941,9 +937,17 @@ export class Parser {
     /** @returns {KeyPathNode} */
     #parseKeyPath() {
         const start = this.#peek().offset;
-        /** @type {KeyComponent[]} */
         const segments = [this.#parseKeyComponent()];
+        this.#parsePathTail(segments);
+        return createKeyPathNode(segments, start, this.#endAt(start));
+    }
 
+    /**
+     * Parses the `.key` and `[0]` parts that follow the first segment of a key or variable path.
+     *
+     * @param {KeyComponent[]} segments Path so far. The new segments are added to it.
+     */
+    #parsePathTail(segments) {
         while (true) {
             const token = this.#peek();
             const previous = this.#lastToken;
@@ -991,7 +995,7 @@ export class Parser {
                     break;
                 }
 
-                segments.push(this.#parseKeyComponent(true));
+                segments.push(this.#parseKeyComponent());
                 continue;
             }
 
@@ -1008,21 +1012,16 @@ export class Parser {
                     break;
                 }
 
-                segments.push(this.#parseKeyComponent());
+                segments.push(this.#parseIndexComponent());
                 continue;
             }
 
             break;
         }
-
-        return createKeyPathNode(segments, start, this.#endAt(start));
     }
 
-    /**
-     * @param {boolean} [afterDot]
-     * @returns {KeyComponent}
-     */
-    #parseKeyComponent(afterDot = false) {
+    /** @returns {KeyComponent} */
+    #parseKeyComponent() {
         const token = this.#peek();
 
         switch (token.type) {
@@ -1042,17 +1041,6 @@ export class Parser {
                     token.offset,
                     this.#endAt(token.offset),
                 );
-            case TokenTypes.LeftSquareBracket:
-                if (afterDot) {
-                    return this.#errorAt(
-                        token,
-                        "syntax.expected-key",
-                        { found: describeToken(token) },
-                        createBadExpression,
-                    );
-                }
-
-                return this.#parseIndexComponent();
             case TokenTypes.DoubleQuote: {
                 const key = this.#parseString();
 
@@ -1469,62 +1457,7 @@ export class Parser {
             ),
         ];
 
-        while (true) {
-            const next = this.#peek();
-            const previous = this.#lastToken;
-
-            if (next.type === TokenTypes.Dot) {
-                if (previous !== null && !isAdjacent(previous, next)) {
-                    segments.push(
-                        this.#errorAt(
-                            next,
-                            "syntax.unexpected-whitespace",
-                            { position: "before `.`" },
-                            createBadExpression,
-                        ),
-                    );
-                    break;
-                }
-
-                this.#advance();
-
-                const afterDot = this.#peek();
-                if (!isAdjacent(next, afterDot)) {
-                    segments.push(
-                        this.#errorAt(
-                            afterDot,
-                            "syntax.unexpected-whitespace",
-                            { position: "after `.`" },
-                            createBadExpression,
-                        ),
-                    );
-                    break;
-                }
-
-                segments.push(this.#parseKeyComponent(true));
-                continue;
-            }
-
-            if (next.type === TokenTypes.LeftSquareBracket) {
-                if (previous !== null && !isAdjacent(previous, next)) {
-                    segments.push(
-                        this.#errorAt(
-                            next,
-                            "syntax.unexpected-whitespace",
-                            { position: "before `[`" },
-                            createBadExpression,
-                        ),
-                    );
-                    break;
-                }
-
-                segments.push(this.#parseKeyComponent());
-                continue;
-            }
-
-            break;
-        }
-
+        this.#parsePathTail(segments);
         return createVariablePathNode(segments, token.offset, this.#endAt(token.offset));
     }
 
@@ -2190,20 +2123,6 @@ export class Parser {
 
     /** @returns {DocumentNode} */
     parseDocument() {
-        const lexer = new Lexer(this.#source, {
-            recover: this.#recover,
-            filename: this.#filename,
-        });
-        const { tokens, diagnostics } = lexer.tokenize();
-        this.#tokens = tokens;
-        this.#diagnostics = [...diagnostics];
-        this.#pos = 0;
-        this.#lastToken = null;
-        this.#end = 0;
-        this.#lastErrorOffset = null;
-        this.#openDelimiters = [];
-        this.#directiveDepth = 0;
-
         const { body, innerComments } = this.#parseBlockBody(TokenTypes.EOF);
         const end = this.#endPositions ? this.#peek().offset : undefined;
         const document = createDocumentNode(body, this.#source, 0, end);
@@ -2218,6 +2137,97 @@ export class Parser {
 
         return document;
     }
+
+    /**
+     * Parses tokens that are one key path and nothing else. Quoted keys cannot contain embedded
+     * values, because there is no scope to evaluate them in.
+     *
+     * @returns {KeyPathNode}
+     */
+    parseOnlyKeyPath() {
+        const embedded = this.#tokens.find(({ type }) => type === TokenTypes.DollarLeftCurlyBrace);
+        if (embedded !== undefined) {
+            this.#raise(embedded, "syntax.expected-token", {
+                expected: "a key without embedded values",
+                found: describeToken(embedded),
+            });
+        }
+
+        const path = this.#parseKeyPath();
+        if (path.start > 0) {
+            this.#raise({ offset: 0 }, "syntax.unexpected-whitespace", {
+                position: "before the key path",
+            });
+        }
+
+        const next = this.#peek();
+        if (next.type !== TokenTypes.EOF) {
+            this.#raise(next, "syntax.expected-token", {
+                expected: "the end of the key path",
+                found: describeToken(next),
+            });
+        }
+
+        const { offset, literal } = this.#lastToken ?? next;
+        const end = offset + literal.length;
+        if (next.offset > end) {
+            this.#raise({ offset: end }, "syntax.unexpected-whitespace", {
+                position: "after the key path",
+            });
+        }
+
+        return path;
+    }
+}
+
+export class Parser {
+    /** @type {string} */ #source;
+    /** @type {ParserOpts} */ #opts;
+    /** @type {readonly Token[]} */ #tokens = [];
+    /** @type {Diagnostic[]} */ #diagnostics = [];
+
+    /**
+     * @param {string} source
+     * @param {ParserOpts} [opts]
+     */
+    constructor(source, opts = {}) {
+        this.#source = source;
+        this.#opts = opts;
+    }
+
+    /** @returns {Diagnostic[]} */
+    get diagnostics() {
+        return [...this.#diagnostics];
+    }
+
+    /** @returns {readonly Token[]} */
+    get tokens() {
+        return this.#tokens;
+    }
+
+    /** @returns {DocumentNode} */
+    parseDocument() {
+        const { recover = false, filename } = this.#opts;
+        const { tokens, diagnostics } = new Lexer(this.#source, { recover, filename }).tokenize();
+        this.#tokens = tokens;
+
+        const parser = new TokenParser(tokens, this.#source, this.#opts);
+        const document = parser.parseDocument();
+        this.#diagnostics = [...diagnostics, ...parser.diagnostics];
+        return document;
+    }
+}
+
+/**
+ * Parses a string such as `server.hosts[0]` as one key path. Throws a `BconfError` if the string is
+ * anything else. Offsets and locations are relative to the string.
+ *
+ * @param {string} source
+ * @returns {KeyPathNode}
+ */
+export function parseKeyPath(source) {
+    const { tokens } = new Lexer(source).tokenize();
+    return new TokenParser(tokens, source).parseOnlyKeyPath();
 }
 
 /**

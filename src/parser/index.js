@@ -1,1 +1,1 @@
-export { Parser } from "./parser.js";
+export { Parser, parseKeyPath } from "./parser.js";

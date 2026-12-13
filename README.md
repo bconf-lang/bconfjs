@@ -122,7 +122,8 @@ Each stage of the pipeline is exposed on its own subpath:
   types. Built-ins can be registered under another name, such as
   `modifiers: { strip: builtinModifiers.trim }`, but not called directly.
 - `bconfjs/lexer`: `Lexer`, `TokenTypes` and token types.
-- `bconfjs/parser`: `Parser` and parser options.
+- `bconfjs/parser`: `Parser`, its options, and `parseKeyPath(source)`, which parses a string such as
+  `server.hosts[0]` as a key path or throws a `BconfError`. Positions are relative to that string.
 
 Use these for tooling that decides for itself how to lex, parse and evaluate. The caller chooses
 whether bad input throws or is collected. `recover` controls both stages and defaults to false, so

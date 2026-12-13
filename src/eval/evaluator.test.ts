@@ -2459,7 +2459,7 @@ describe("Error handling", () => {
         const error = await getRejection(evalSource('value = ref("x..y")'));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
-        expect(error.message).toBe("Invalid key path `x..y`: Expected a key but found `.` at 1:9");
+        expect(error.message).toBe("Invalid key path `x..y`: Expected a key but found `.` at 1:16");
     });
 
     test("rejects bad syntax in keys and strings with its own location", async () => {

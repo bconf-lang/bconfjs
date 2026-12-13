@@ -89,7 +89,10 @@ describe("subpath exports", () => {
             "defaultFileLoader",
         ]);
         expect(Object.keys(await import("bconfjs/lexer"))).toStrictEqual(["Lexer", "TokenTypes"]);
-        expect(Object.keys(await import("bconfjs/parser"))).toStrictEqual(["Parser"]);
+        expect(Object.keys(await import("bconfjs/parser"))).toStrictEqual([
+            "Parser",
+            "parseKeyPath",
+        ]);
     });
 
     test("ast exposes supporting types and builder functions", () => {

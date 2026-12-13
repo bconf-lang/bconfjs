@@ -146,6 +146,8 @@ class EvaluationRuntime {
     /** @type {Record<string, unknown>} */ #state;
     /** @type {WeakMap<BlockLiteralNode, Scope>} */ #blockScopes = new WeakMap();
     /** @type {Map<string, DocumentNode>} */ #documentCache = new Map();
+    /** @type {WeakSet<object>} */ #sealed = new WeakSet();
+    /** @type {Map<DocumentNode, FileEvaluation>} */ #fileEvaluations = new Map();
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
@@ -203,6 +205,86 @@ class EvaluationRuntime {
      */
     getBlockScope(block) {
         return this.#blockScopes.get(block);
+    }
+
+    /** @param {BlockLiteralNode} block */
+    clearBlockScope(block) {
+        this.#blockScopes.delete(block);
+    }
+
+    /**
+     * @param {object} value
+     * @returns {boolean}
+     */
+    isSealed(value) {
+        return this.#sealed.has(value);
+    }
+
+    /**
+     * Marks every container reachable from `root` as finished, so importers share it instead of
+     * evaluating it again. Their block scopes go away, which hides private variables.
+     *
+     * @param {BlockLiteralNode} root
+     */
+    seal(root) {
+        /** @type {EvaluatedValue[]} */
+        const pending = [];
+
+        for (const statement of root.body) {
+            if (statement.type === "keyValue") {
+                pending.push(/** @type {EvaluatedValue} */ (statement.value));
+            }
+        }
+
+        while (pending.length > 0) {
+            const value = /** @type {EvaluatedValue} */ (pending.pop());
+            if (value.type !== "block" && value.type !== "array") {
+                continue;
+            }
+
+            if (this.#sealed.has(value)) {
+                continue;
+            }
+
+            this.#sealed.add(value);
+
+            if (value.type === "block") {
+                this.clearBlockScope(value);
+
+                for (const statement of value.body) {
+                    if (statement.type === "keyValue") {
+                        pending.push(/** @type {EvaluatedValue} */ (statement.value));
+                    }
+                }
+
+                continue;
+            }
+
+            for (const item of value.values) {
+                pending.push(/** @type {EvaluatedValue} */ (item));
+            }
+        }
+    }
+
+    /** Drops completed file evaluations so the next top-level call starts fresh. */
+    resetFileEvaluations() {
+        this.#fileEvaluations.clear();
+    }
+
+    /**
+     * @param {DocumentNode} document
+     * @returns {FileEvaluation | undefined}
+     */
+    getFileEvaluation(document) {
+        return this.#fileEvaluations.get(document);
+    }
+
+    /**
+     * @param {DocumentNode} document
+     * @param {FileEvaluation} evaluation
+     */
+    setFileEvaluation(document, evaluation) {
+        this.#fileEvaluations.set(document, evaluation);
     }
 
     /**
@@ -300,6 +382,7 @@ export class Evaluator {
      */
     async evaluate(document) {
         this.#reset();
+        this.#runtime.resetFileEvaluations();
 
         try {
             const root = await this.#evaluateDocument(document);
@@ -317,6 +400,7 @@ export class Evaluator {
      * @returns {Promise<T>}
      */
     async load(specifier) {
+        this.#runtime.resetFileEvaluations();
         const { root, exports } = await this.evaluateFile(specifier);
         this.#exports = new Map(exports);
 
@@ -332,16 +416,6 @@ export class Evaluator {
      * @returns {Promise<BlockLiteralNode>}
      */
     async #evaluateDocument(document) {
-        const id = this.#filename;
-
-        if (id !== undefined && this.#chain.includes(id)) {
-            throw new BconfError(
-                "eval.circular-file",
-                { chain: [...this.#chain, id] },
-                { filename: id },
-            );
-        }
-
         try {
             this.#lines = new LineIndex(document.source);
             await this.#evaluateStatements(document.body, this.#root, this.#scope);
@@ -401,6 +475,7 @@ export class Evaluator {
      * @returns {Promise<FileEvaluation>}
      */
     async evaluateFile(specifier) {
+        this.#runtime.resetFileEvaluations();
         return this.#evaluateFileIn(this.#chain, specifier);
     }
 
@@ -416,9 +491,28 @@ export class Evaluator {
             this.#filename,
             locate,
         );
+
+        if (chain.includes(file.id)) {
+            throw new BconfError(
+                "eval.circular-file",
+                { chain: [...chain, file.id] },
+                { filename: file.id },
+            );
+        }
+
+        const cached = this.#runtime.getFileEvaluation(document);
+        if (cached !== undefined) {
+            return cached;
+        }
+
         const evaluator = new Evaluator({ filename: file.id }, this.#runtime, chain);
         const root = await evaluator.#evaluateDocument(document);
-        return { root, exports: evaluator.exports };
+        this.#runtime.seal(root);
+
+        /** @type {FileEvaluation} */
+        const evaluation = { root, exports: evaluator.exports };
+        this.#runtime.setFileEvaluation(document, evaluation);
+        return evaluation;
     }
 
     /**
@@ -645,6 +739,10 @@ export class Evaluator {
      * @returns {Promise<EvaluatedValue>}
      */
     async #evaluateExpression(node, scope) {
+        if (this.#runtime.isSealed(node)) {
+            return /** @type {EvaluatedValue} */ (node);
+        }
+
         switch (node.type) {
             case "string":
                 return this.#evaluateString(node, scope);
@@ -756,7 +854,10 @@ export class Evaluator {
 
         for (const item of node.values) {
             if (item.type === "spread") {
-                values.push(...(await this.#spreadValues(item.source, scope)));
+                const spread = await this.#spreadValues(item.source, scope);
+                for (const value of spread) {
+                    values.push(value);
+                }
                 continue;
             }
 
@@ -905,7 +1006,10 @@ export class Evaluator {
 
         for (const arg of node.args) {
             if (arg.type === "spread") {
-                args.push(...(await this.#spreadValues(arg.source, scope)));
+                const spread = await this.#spreadValues(arg.source, scope);
+                for (const value of spread) {
+                    args.push(value);
+                }
             } else {
                 args.push(await this.#evaluateExpression(arg, scope));
             }
@@ -1053,7 +1157,9 @@ export class Evaluator {
             return await /** @type {DirectiveFn} */ (directive)(
                 node.args,
                 this.#functionContext(node.start, {
-                    evaluate: (expression) => this.#evaluateExpression(expression, scope),
+                    // Copied because the result can hold containers shared with other importers.
+                    evaluate: async (expression) =>
+                        this.#cloneValue(await this.#evaluateExpression(expression, scope)),
                     resolve: async (expression) =>
                         toResolvedValue(await this.#evaluateExpression(expression, scope)),
                     toNode: (value) => this.#toNode(value, "directive", node.name, node.start),
@@ -1262,6 +1368,41 @@ export class Evaluator {
     }
 
     /**
+     * Sealed containers are shared with other importers, so they are replaced by a copy before
+     * anything writes into them.
+     *
+     * @param {EvaluatedValue} value
+     * @returns {EvaluatedValue}
+     */
+    #mutable(value) {
+        return this.#runtime.isSealed(value) ? unsealContainer(value) : value;
+    }
+
+    /**
+     * @param {BlockLiteralNode} block
+     * @param {string} name
+     * @param {AssignmentOperator} op
+     * @param {EvaluatedValue} value
+     * @param {number} start
+     */
+    #applyBlockAssignment(block, name, op, value, start) {
+        const existing = findBlockEntry(block, name);
+
+        if (op === "<<") {
+            if (existing?.value.type === "array") {
+                const target = /** @type {ArrayLiteralNode} */ (this.#mutable(existing.value));
+                target.values.push(value);
+                setBlockEntry(block, name, target, start, existing);
+            } else {
+                setBlockEntry(block, name, createArrayLiteralNode([value], start), start, existing);
+            }
+            return;
+        }
+
+        setBlockEntry(block, name, value, start, existing);
+    }
+
+    /**
      * @param {BlockLiteralNode} block
      * @param {Assignment} assignment
      * @returns {Promise<void>}
@@ -1286,7 +1427,7 @@ export class Evaluator {
         const last = segmentIndex === segments.length - 1;
 
         if (last) {
-            applyBlockAssignment(block, name, op, value, start);
+            this.#applyBlockAssignment(block, name, op, value, start);
             return;
         }
 
@@ -1300,7 +1441,9 @@ export class Evaluator {
         }
 
         const existing = findBlockEntry(block, name);
-        const child = getOrCreateContainer(existing?.value, childSegment, segment.start);
+        const child = this.#mutable(
+            getOrCreateContainer(existing?.value, childSegment, segment.start),
+        );
         await this.#assignInValue(child, {
             ...assignment,
             segmentIndex: segmentIndex + 1,
@@ -1349,7 +1492,11 @@ export class Evaluator {
             if (op === "<<") {
                 const current = entry.value;
                 if (current.type === "array") {
-                    current.values.push(value);
+                    const target = /** @type {ArrayLiteralNode} */ (this.#mutable(current));
+                    if (target !== current) {
+                        blockScope.set(segment.name, target, false);
+                    }
+                    target.values.push(value);
                 } else {
                     blockScope.set(segment.name, createArrayLiteralNode([value], start), false);
                 }
@@ -1360,8 +1507,12 @@ export class Evaluator {
             return;
         }
 
-        // The entry is in the block's own scope, so its value is not shared with any other scope.
-        await this.#assignInValue(entry.value, {
+        // The entry lives in this block's own scope, so only the value itself may need unsharing.
+        const target = this.#mutable(entry.value);
+        if (target !== entry.value) {
+            blockScope.set(segment.name, target, false);
+        }
+        await this.#assignInValue(target, {
             ...assignment,
             segmentIndex: segmentIndex + 1,
         });
@@ -1435,9 +1586,12 @@ export class Evaluator {
         let index = normalizeReadIndex(segment.index, array.values.length);
         if (index < 0) {
             const padding = -index;
-            array.values.unshift(
-                ...Array.from({ length: padding }, () => createNullLiteralNode(start)),
-            );
+            /** @type {Expression[]} */
+            const prefix = [];
+            for (let i = 0; i < padding; i++) {
+                prefix.push(createNullLiteralNode(start));
+            }
+            array.values = prefix.concat(array.values);
             index = 0;
         }
 
@@ -1452,7 +1606,9 @@ export class Evaluator {
 
             if (op === "<<") {
                 if (existing?.type === "array") {
-                    existing.values.push(value);
+                    const target = /** @type {ArrayLiteralNode} */ (this.#mutable(existing));
+                    target.values.push(value);
+                    array.values[index] = target;
                 } else {
                     array.values[index] = createArrayLiteralNode([value], start);
                 }
@@ -1473,7 +1629,7 @@ export class Evaluator {
         }
 
         const existing = array.values[index];
-        const child = getOrCreateContainer(existing, childSegment, start);
+        const child = this.#mutable(getOrCreateContainer(existing, childSegment, start));
         await this.#assignInValue(child, {
             ...assignment,
             segmentIndex: segmentIndex + 1,
@@ -1510,7 +1666,11 @@ export class Evaluator {
 
             if (op === "<<") {
                 if (own !== undefined && own.value.type === "array") {
-                    own.value.values.push(value);
+                    const target = /** @type {ArrayLiteralNode} */ (this.#mutable(own.value));
+                    if (target !== own.value) {
+                        scope.set(first.name, target, false);
+                    }
+                    target.values.push(value);
                     return;
                 }
 
@@ -1545,7 +1705,11 @@ export class Evaluator {
         // A variable in this scope owns its value, so paths and appends mutate it in place. A
         // variable inherited from a parent scope must be copied to shadow it in this scope.
         if (own !== undefined) {
-            await this.#assignInValue(own.value, { ...assignment, segmentIndex: 1 });
+            const target = this.#mutable(own.value);
+            if (target !== own.value) {
+                scope.set(first.name, target, false);
+            }
+            await this.#assignInValue(target, { ...assignment, segmentIndex: 1 });
             return;
         }
 
@@ -1771,25 +1935,28 @@ function setBlockEntry(block, name, value, start, existing = findBlockEntry(bloc
 }
 
 /**
- * @param {BlockLiteralNode} block
- * @param {string} name
- * @param {AssignmentOperator} op
+ * Shallow copy of a shared container, with new key-value statements because `setBlockEntry` writes
+ * through them. Children stay shared and sealed.
+ *
  * @param {EvaluatedValue} value
- * @param {number} start
+ * @returns {EvaluatedValue}
  */
-function applyBlockAssignment(block, name, op, value, start) {
-    const existing = findBlockEntry(block, name);
-
-    if (op === "<<") {
-        if (existing?.value.type === "array") {
-            existing.value.values.push(value);
-        } else {
-            setBlockEntry(block, name, createArrayLiteralNode([value], start), start, existing);
-        }
-        return;
+function unsealContainer(value) {
+    if (value.type === "array") {
+        return createArrayLiteralNode(
+            [.../** @type {EvaluatedValue[]} */ (value.values)],
+            value.start,
+        );
     }
 
-    setBlockEntry(block, name, value, start, existing);
+    if (value.type !== "block") {
+        return value;
+    }
+
+    return createBlockLiteralNode(
+        value.body.map((statement) => ({ ...statement })),
+        value.start,
+    );
 }
 
 /**

@@ -185,6 +185,68 @@ describe("File evaluation", () => {
         });
     });
 
+    test("evaluates a shared file once per top-level call", async () => {
+        let calls = 0;
+        const files: Record<string, string> = {
+            "/shared": "value = count()",
+            "/a": '@import "/shared"',
+            "/b": '@import "/shared"',
+            "/main": '@import "/a"\n@import "/b"\n@import "/shared"',
+        };
+        const evaluator = new Evaluator({
+            loadFile: makeLoader(files),
+            modifiers: {
+                count: (): number => {
+                    calls += 1;
+                    return calls;
+                },
+            },
+        });
+
+        expect(await evaluator.load("/main")).toStrictEqual({ value: 1 });
+        expect(calls).toBe(1);
+
+        expect(await evaluator.load("/main")).toStrictEqual({ value: 2 });
+        expect(calls).toBe(2);
+    });
+
+    test("evaluates again after the source of an imported file changed", async () => {
+        let source = "value = count()";
+        let calls = 0;
+        const evaluator = new Evaluator({
+            loadFile: (): LoadedFile => ({ id: "file", source }),
+            modifiers: {
+                count: (): number => {
+                    calls += 1;
+                    return calls;
+                },
+            },
+        });
+
+        expect(await evaluator.load("file")).toStrictEqual({ value: 1 });
+
+        source = "value = 7";
+        expect(await evaluator.load("file")).toStrictEqual({ value: 7 });
+        expect(calls).toBe(1);
+    });
+
+    test("imports many top-level keys without overflowing the stack", async () => {
+        const keys = 150_000;
+        const source = Array.from({ length: keys }, (_, index) => `key${index} = ${index}`).join(
+            "\n",
+        );
+        const evaluator = new Evaluator({
+            filename: "/main",
+            loadFile: makeLoader({ "/many": source }),
+        });
+
+        const result = await evaluator.evaluate<Record<string, number>>(parse('@import "/many"'));
+
+        expect(Object.keys(result)).toHaveLength(keys);
+        expect(result.key0).toBe(0);
+        expect(result.key149999).toBe(149_999);
+    });
+
     test("locates evaluation errors in an imported file", async () => {
         const evaluator = new Evaluator({
             filename: "/main",
@@ -273,6 +335,21 @@ describe("File evaluation", () => {
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("eval.circular-file");
         expect(error.message).toBe("Circular file evaluation: /a -> /b -> /a");
+    });
+
+    test("still rejects a cycle when part of it was already loaded", async () => {
+        const files: Record<string, string> = {
+            "/a": '@import "/c"\n@import "/b"',
+            "/b": '@import "/c"\n@import "/a"',
+            "/c": "c = 1",
+        };
+        const evaluator = new Evaluator({ loadFile: makeLoader(files) });
+
+        const error = await getRejection(evaluator.load("/a"));
+
+        expect(error.code).toBe("eval.circular-file");
+        expect(error.message).toBe("Circular file evaluation: /a -> /b -> /a");
+        expect(error.filename).toBe("/a");
     });
 
     test("exposes the variables exported with @export after evaluate", async () => {

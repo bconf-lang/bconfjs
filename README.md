@@ -56,6 +56,9 @@ const config = await bconf.load("config.bconf", {
 });
 ```
 
+Each file is evaluated once per call, however many files import it, so custom functions in a shared
+file also run once.
+
 ### Custom modifiers and directives
 
 Custom modifiers take and return plain JavaScript values:

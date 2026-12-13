@@ -1224,6 +1224,115 @@ describe("Variables", () => {
     });
 });
 
+describe("Evaluation order", () => {
+    test.each([
+        {
+            name: "a block can read the part of it that is done",
+            source: `
+                config { a = 1; b = 2 }
+                config {
+                    b = 3
+                    had_a = defined("config.a")
+                    c = ref("config.b")
+                    copy = ref("config")
+                    d = 4
+                }
+            `,
+            expected: {
+                config: {
+                    b: 3,
+                    had_a: false,
+                    c: 3,
+                    copy: { b: 3, had_a: false, c: 3 },
+                    d: 4,
+                },
+            },
+        },
+        {
+            name: "only the assigned key is emptied",
+            source: `
+                app { name = "demo"; server { port = 80 } }
+                app.server {
+                    title = ref("app.name")
+                    had_port = defined("app.server.port")
+                }
+            `,
+            expected: { app: { name: "demo", server: { title: "demo", had_port: false } } },
+        },
+        {
+            name: "an array item is emptied and filled in",
+            source: `
+                servers[0] = { host = "localhost"; url = "http://\${ref("servers[0].host")}" }
+            `,
+            expected: { servers: [{ host: "localhost", url: "http://localhost" }] },
+        },
+        {
+            name: "array items can read the items before them but not themselves",
+            source: `
+                list = [1, 2, ref("list[0]")]
+                jobs = [{ id = 1 }, { id = 2; needs = ref("jobs[-1].id"); self = defined("jobs[1]") }]
+            `,
+            expected: {
+                list: [1, 2, 1],
+                jobs: [{ id: 1 }, { id: 2, needs: 1, self: false }],
+            },
+        },
+        {
+            name: "an array does not see its previous value",
+            source: 'ports = [80]\nports = [...ref("ports"), 443]',
+            expected: { ports: [443] },
+        },
+        {
+            name: "an appended block is not visible until it is done",
+            source: 'jobs = [1]\njobs << { first = ref("jobs[0]"); seen = defined("jobs[1]") }',
+            expected: { jobs: [1, { first: 1, seen: false }] },
+        },
+        {
+            name: "other values can read the previous value",
+            source: 'config { host = "a" }\nconfig = ref("config.host")',
+            expected: { config: "a" },
+        },
+        {
+            name: "variables change once their value is done",
+            source: `
+                $x = { host = "a" }
+                $x = { old = $x.host; mid = defined("$x.old"); ...$x }
+                $ports = [80]
+                $ports = [...$ports, 443]
+                x = $x
+                ports = $ports
+            `,
+            expected: { x: { old: "a", mid: false, host: "a" }, ports: [80, 443] },
+        },
+        {
+            name: "a path with a variable in it changes once its value is done",
+            source: `
+                a { $x = { b = 1 } }
+                a.$x.b = { seen = ref("a.$x.b") }
+                b = ref("a.$x.b")
+            `,
+            expected: { a: {}, b: { seen: 1 } },
+        },
+    ])("$name", async ({ source, expected }) => {
+        expect(await evalSource(source)).toStrictEqual(expected);
+    });
+
+    test("a copy of a block that is being filled in stays as it was", async () => {
+        expect(
+            await evalSource(`
+                a {
+                    list = [1, ref("a"), 2]
+                    $copy = ref("a")
+                    later = 1
+                    copy = $copy
+                }
+            `),
+        ).toStrictEqual({
+            a: { list: [1, { list: [1] }, 2], later: 1, copy: { list: [1, { list: [1] }, 2] } },
+        });
+    });
+});
+
 describe("Integers", () => {
     test("evaluates integer literals and signed zero", async () => {
         const value = await evalSource(`

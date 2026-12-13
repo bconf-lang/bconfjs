@@ -115,9 +115,37 @@ describe("Built-in modifiers", () => {
             );
         });
 
-        test("ref rejects a path with an embedded value", async () => {
-            const error = await getRejection(evalSource(String.raw`value = ref("\"\${$x}\"")`));
-            expect(error.code).toBe("eval.invalid-key-path");
+        test("evaluates embedded values in a path in the root scope", async () => {
+            expect(
+                await evalSource(String.raw`
+                        $name = "WEB"
+                        web_1.port = 1
+                        inner {
+                            $name = "other"
+                            port = ref("\"\${lower($name)}_1\".port")
+                            found = defined("\"\${$name}\".port")
+                        }
+                    `),
+            ).toStrictEqual({ web_1: { port: 1 }, inner: { port: 1, found: false } });
+        });
+
+        // `^` marks where the error is reported and is not part of the source.
+        test.each([
+            ["eval.undefined-variable", String.raw`a = 1; value = ref("\"\${^$x}\".port")`],
+            ["eval.type-mismatch", String.raw`$x = {}; value = defined("\"^\${$x}\"")`],
+            ["eval.empty-key", String.raw`$x = ""; value = ref("^\"\${$x}\".a")`],
+            [
+                "eval.unknown-modifier",
+                String.raw`value = ref("\"\${ref(\"\\\"\\\${^x()}\\\"\")}\"")`,
+            ],
+            ["eval.undefined-variable", String.raw`$path = "\"\${$x}\""; value = ^ref($path)`],
+        ])("locates a failed embedded value in the document: %s", async (code, marked) => {
+            const error = await getRejection(
+                evalSource(marked.replace("^", ""), { filename: "/main.bconf" }),
+            );
+            expect(error.code).toBe(code);
+            expect(error.filename).toBe("/main.bconf");
+            expect(error.loc?.offset).toBe(marked.indexOf("^"));
         });
 
         // `^` marks where the error is reported and is not part of the source.

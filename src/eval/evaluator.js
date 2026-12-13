@@ -1310,26 +1310,47 @@ export class Evaluator {
      * @returns {Promise<EvaluatedValue | undefined>}
      */
     async #lookupNode(path, start, written) {
+        /**
+         * Finds where an error is in the document. Its own position is relative to the path.
+         *
+         * @param {unknown} error
+         * @returns {SourceLocation}
+         */
+        const locate = (error) => {
+            const offset =
+                written?.type === "string" && isBconfError(error) && error.loc !== undefined
+                    ? sourceOffset(written, error.loc.offset)
+                    : undefined;
+            return this.#lines.locationAt(offset ?? start);
+        };
+
         /** @type {KeyPathNode} */
         let keyPath;
-
         try {
             keyPath = parseKeyPath(path);
         } catch (error) {
-            const reported = error instanceof BconfError ? error : undefined;
-            const offset =
-                written?.type === "string" && reported?.loc !== undefined
-                    ? sourceOffset(written, reported.loc.offset)
-                    : undefined;
-
+            const detail = isBconfError(error) ? error.reason : String(error);
             throw new BconfError(
                 "eval.invalid-key-path",
-                { path, detail: reported?.reason ?? String(error) },
-                { loc: this.#lines.locationAt(offset ?? start), cause: error },
+                { path, detail },
+                { loc: locate(error), cause: error },
             );
         }
 
-        const value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
+        let value;
+        try {
+            value = await this.#findPathValue(this.#root, keyPath.segments, this.#scope);
+        } catch (error) {
+            // Evaluating an embedded value failed. An error from another file is already right.
+            if (!isBconfError(error) || (error.filename ?? this.#filename) !== this.#filename) {
+                throw error;
+            }
+
+            const { code, params, filename, related, cause } = error;
+            const loc = locate(error);
+            throw new BconfError(code, params, { loc, filename, related, cause });
+        }
+
         return value === undefined ? undefined : this.#cloneValue(value);
     }
 

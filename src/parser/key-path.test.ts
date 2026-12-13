@@ -1,12 +1,14 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import {
+    createEmbeddedValueChunk as embedded,
     createIdentifierNode as identifier,
     createIndexKeyComponent as index,
     createKeyPathNode as keyPath,
     createStringLiteralNode as string,
     createTextChunk as text,
     createVariableKeyComponent as varKey,
+    createVariablePathNode as variable,
 } from "../ast/builders.js";
 import { parseKeyPath } from "./parser.js";
 
@@ -58,10 +60,20 @@ describe("Key paths", () => {
         expect(parseKeyPath("$key")).toStrictEqual(keyPath([varKey("$key", false, 0)], 0));
     });
 
-    test("rejects embedded values in quoted keys", () => {
-        const error = getThrown(() => parseKeyPath('"${$x}"'));
-        expect(error.code).toBe("syntax.expected-token");
-        expect(error.params).toMatchObject({ expected: "a key without embedded values" });
+    test("parses embedded values in quoted keys", () => {
+        expect(parseKeyPath('"${$x}_a".b')).toStrictEqual(
+            keyPath(
+                [
+                    string(
+                        [embedded(variable([varKey("$x", false, 3)], 3), 1), text("_a", 6)],
+                        false,
+                        0,
+                    ),
+                    identifier("b", 10),
+                ],
+                0,
+            ),
+        );
     });
 
     test("rejects anything outside the key path", () => {

@@ -2139,20 +2139,11 @@ class TokenParser {
     }
 
     /**
-     * Parses tokens that are one key path and nothing else. Quoted keys cannot contain embedded
-     * values, because there is no scope to evaluate them in.
+     * Parses tokens that are one key path and nothing else.
      *
      * @returns {KeyPathNode}
      */
     parseOnlyKeyPath() {
-        const embedded = this.#tokens.find(({ type }) => type === TokenTypes.DollarLeftCurlyBrace);
-        if (embedded !== undefined) {
-            this.#raise(embedded, "syntax.expected-token", {
-                expected: "a key without embedded values",
-                found: describeToken(embedded),
-            });
-        }
-
         const path = this.#parseKeyPath();
         if (path.start > 0) {
             this.#raise({ offset: 0 }, "syntax.unexpected-whitespace", {

@@ -146,16 +146,15 @@ point at the directive call.
 - Used as a statement, a returned block is merged into the surrounding block. Other nodes are errors.
 - Used as a value, the node is the value, and returning nothing means `null`.
 
-Contexts have these members:
+Both kinds of function get the same context as their second argument:
 
-- Shared: `loc` (the source location of the call), `env`, `state`, `filename`,
+- `loc` (the source location of the call), `env`, `state`, `filename`,
   `fail(message, opts?)`, `lookup(path)`. `loc` is computed only when it is read. `fail` throws a
   `BconfError` with code `"eval.custom"`. `lookup` reads a key path from the document root and
   returns a plain value, or `undefined` when the key does not exist.
-- Modifiers: `args`, the arguments as AST nodes that start at the call. Use it when a modifier needs
-  the int/float distinction. The nodes are only built when it is read.
-- Directives: `evaluate(node)` returns the evaluated node, `resolve(node)` returns the plain value,
-  and `toNode(value)` converts a plain value to a node that starts at the call's location.
+- `evaluate(node)` evaluates an expression or document and returns a node, `resolve(node)` does the
+  same and returns a plain value, and `toNode(value)` converts a plain value to a node that starts
+  at the call's location.
 
 ### Subpath API
 

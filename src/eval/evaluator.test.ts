@@ -26,11 +26,11 @@ import {
     createVariablePathNode,
 } from "../../test/nodes.ts";
 import type {
-    DirectiveContext,
     DirectiveResult,
     EvaluatedValue,
     EvaluatorOpts,
     FileLoader,
+    FunctionContext,
     LoadedFile,
     ModifierFn,
     ResolvedValue,
@@ -255,6 +255,19 @@ describe("File evaluation", () => {
 
         expect((await evaluator.load("/main")).result).toStrictEqual({ value: 6 });
         expect(calls).toBe(6);
+    });
+
+    test("gives nested imports the custom functions of the evaluator", async () => {
+        const opts: EvaluatorOpts = {
+            loadFile: makeLoader({
+                "/a": '@import "/b"',
+                "/b": "value = double(2)\n@mark",
+            }),
+            modifiers: { double: ([value]) => (value as number) * 2 },
+            directives: { mark: (_args, ctx) => ctx.toNode({ marked: true }) },
+        };
+
+        expect(await evalSource('@import "/a"', opts)).toStrictEqual({ value: 4, marked: true });
     });
 
     test("evaluates again after the source of an imported file changed", async () => {
@@ -1909,65 +1922,62 @@ describe("Modifiers", () => {
         });
 
         test("overriding a built-in name uses the plain convention", async () => {
-            const calls: { plain: unknown; kind: string | undefined }[] = [];
+            const calls: unknown[][] = [];
 
             expect(
                 await evalSource("value = trim(1)", {
                     modifiers: {
-                        trim: (args, ctx) => {
-                            calls.push({ plain: args[0], kind: ctx.args[0]?.type });
+                        trim: (args) => {
+                            calls.push(args);
                             return 42;
                         },
                     },
                 }),
             ).toStrictEqual({ value: 42 });
-            expect(calls).toStrictEqual([{ plain: 1, kind: "int" }]);
+            expect(calls).toStrictEqual([[1]]);
         });
 
-        test("passes ctx.args as evaluated nodes", async () => {
-            let plain: unknown;
-            let kinds: string[] = [];
+        test("can evaluate a stored node in the calling scope", async () => {
+            const stored = (parse("a = [$x, 2.0]").body[0] as KeyValueNode).value as Expression;
+            const kinds: string[] = [];
 
             expect(
-                await evalSource("value = inspect(1, 2.5)", {
+                await evalSource("$x = 1\nblock {\n$x = 5\nvalue = read()\n}", {
                     modifiers: {
-                        inspect: (args, ctx) => {
-                            plain = args;
-                            kinds = ctx.args.map((arg) => arg.type);
-                            return (args[0] as number) + (args[1] as number);
+                        read: async (_args, ctx) => {
+                            const node = await ctx.evaluate(stored);
+                            if (node.type === "array") {
+                                kinds.push(...node.values.map(({ type }) => type));
+                            }
+                            return [await ctx.resolve(stored), await ctx.resolve(ctx.toNode("b"))];
                         },
                     },
                 }),
-            ).toStrictEqual({ value: 3.5 });
-            expect(plain).toStrictEqual([1, 2.5]);
+            ).toStrictEqual({ block: { value: [[5, 2], "b"] } });
             expect(kinds).toStrictEqual(["int", "float"]);
         });
 
-        test("builds ctx.args once and keeps the document independent of it", async () => {
-            let nodes: EvaluatedValue[] = [];
-            let again: EvaluatedValue[] = [];
+        test("can evaluate a stored document with the registered functions", async () => {
+            let stored = "$y = 3\na = double($x)\n@mark";
+            const opts: EvaluatorOpts = {
+                modifiers: {
+                    double: ([value]) => (value as number) * 2,
+                    read: (_args, ctx) =>
+                        ctx.resolve(
+                            new Parser(stored, { filename: "/stored.bconf" }).parse().document,
+                        ),
+                },
+                directives: { mark: (_args, ctx) => ctx.toNode({ marked: true }) },
+            };
 
-            expect(
-                await evalSource("$cfg = { a = 1 }\nvalue = inspect($cfg, 2.5)\nafter = $cfg.a", {
-                    modifiers: {
-                        inspect: (_args, ctx) => {
-                            nodes = ctx.args;
-                            again = ctx.args;
+            expect(await evalSource("$x = 2\nvalue = read()", opts)).toStrictEqual({
+                value: { a: 4, marked: true },
+            });
 
-                            const block = nodes[0];
-                            if (block?.type === "block") {
-                                block.body.length = 0;
-                            }
-                            return 1;
-                        },
-                    },
-                }),
-            ).toStrictEqual({ value: 1, after: 1 });
-
-            expect(nodes).toBe(again);
-            expect(nodes[0]?.type).toBe("block");
-            expect(nodes[1]?.type).toBe("float");
-            expect(nodes[1]).toMatchObject({ value: 2.5 });
+            stored = "a = 1\nb = $missing";
+            const error = await getRejection(evalSource("value = read()", opts));
+            expect(error.filename).toBe("/stored.bconf");
+            expect(error.loc).toMatchObject({ row: 2, col: 5 });
         });
 
         test("throws for unknown modifiers", async () => {
@@ -2035,11 +2045,19 @@ describe("Modifiers", () => {
 });
 
 describe("Custom function context", () => {
-    const sharedKeys = ["loc", "env", "state", "filename", "fail", "lookup"];
-    const modifierKeys = [...sharedKeys, "args"];
-    const directiveKeys = [...sharedKeys, "evaluate", "resolve", "toNode"];
+    const contextKeys = [
+        "loc",
+        "env",
+        "state",
+        "filename",
+        "fail",
+        "lookup",
+        "evaluate",
+        "resolve",
+        "toNode",
+    ];
 
-    test("custom modifiers receive only the public modifier members", async () => {
+    test("custom modifiers receive only the public members", async () => {
         let keys: string[] = [];
 
         await evalSource("value = probe()", {
@@ -2051,10 +2069,10 @@ describe("Custom function context", () => {
             },
         });
 
-        expect(keys).toStrictEqual(modifierKeys);
+        expect(keys).toStrictEqual(contextKeys);
     });
 
-    test("custom directives receive only the public directive members", async () => {
+    test("custom directives receive only the public members", async () => {
         let keys: string[] = [];
 
         await evalSource("@probe", {
@@ -2066,7 +2084,7 @@ describe("Custom function context", () => {
             },
         });
 
-        expect(keys).toStrictEqual(directiveKeys);
+        expect(keys).toStrictEqual(contextKeys);
     });
 
     test("ctx.loc is the call location for modifiers and directives", async () => {
@@ -2113,8 +2131,8 @@ describe("Custom function context", () => {
             },
         });
 
-        expect(modifierSeen).toStrictEqual(modifierKeys);
-        expect(directiveSeen).toStrictEqual(directiveKeys);
+        expect(modifierSeen).toStrictEqual(contextKeys);
+        expect(directiveSeen).toStrictEqual(contextKeys);
     });
 });
 
@@ -2783,7 +2801,7 @@ describe("Directives", () => {
 
         test("merges and reads blocks converted with toNode", async () => {
             const directives = {
-                config: (_args: unknown, ctx: DirectiveContext): EvaluatedValue =>
+                config: (_args: unknown, ctx: FunctionContext): EvaluatedValue =>
                     ctx.toNode({ server: { host: "localhost" } }),
             };
 
@@ -3170,7 +3188,7 @@ describe("Error handling", () => {
         const opts: EvaluatorOpts = {
             modifiers: { f: (args) => args[0] ?? null },
             directives: {
-                async use(args, ctx: DirectiveContext): Promise<DirectiveResult> {
+                async use(args, ctx: FunctionContext): Promise<DirectiveResult> {
                     const expressions = args.filter((arg) => arg.type !== "identifier");
                     await Promise.all(expressions.map((arg) => ctx.evaluate(arg)));
 

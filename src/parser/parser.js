@@ -350,7 +350,7 @@ class TokenCursor {
         if (token.type !== TokenTypes.EOF) {
             this.#pos++;
 
-            if (token.type !== TokenTypes.Newline) {
+            if (this.#endPositions && token.type !== TokenTypes.Newline) {
                 this.#end = token.offset + token.literal.length;
             }
         }

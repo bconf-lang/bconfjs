@@ -72,84 +72,83 @@ async function lookupWithModifier(
     return seen;
 }
 
-describe("Modifiers", () => {
-    describe("Custom modifiers", () => {
-        test("supports synchronous and asynchronous modifiers with plain values", async () => {
-            expect(
-                await evalSource(
-                    `
+describe("Custom modifiers", () => {
+    test("supports synchronous and asynchronous modifiers with plain values", async () => {
+        expect(
+            await evalSource(
+                `
                             a = sync("x")
                             b = async(1)
                         `,
-                    {
-                        modifiers: {
-                            sync: ([value]) => {
-                                expect(value).toBe("x");
-                                return `sync:${typeof value}`;
-                            },
-                            async: async ([value]) => {
-                                expect(value).toBe(1);
-                                return `async:${typeof value}`;
-                            },
+                {
+                    modifiers: {
+                        sync: ([value]) => {
+                            expect(value).toBe("x");
+                            return `sync:${typeof value}`;
+                        },
+                        async: async ([value]) => {
+                            expect(value).toBe(1);
+                            return `async:${typeof value}`;
                         },
                     },
-                ),
-            ).toStrictEqual({ a: "sync:string", b: "async:number" });
-        });
+                },
+            ),
+        ).toStrictEqual({ a: "sync:string", b: "async:number" });
+    });
 
-        test("supports structured modifier results", async () => {
-            expect(
-                await evalSource(
-                    `
+    test("supports structured modifier results", async () => {
+        expect(
+            await evalSource(
+                `
                             a = array()
                             b = block()
                         `,
-                    {
-                        modifiers: {
-                            array: () => [1, 2],
-                            block: () => ({ fromModifier: 6 }),
-                        },
+                {
+                    modifiers: {
+                        array: () => [1, 2],
+                        block: () => ({ fromModifier: 6 }),
                     },
-                ),
-            ).toStrictEqual({ a: [1, 2], b: { fromModifier: 6 } });
-        });
+                },
+            ),
+        ).toStrictEqual({ a: [1, 2], b: { fromModifier: 6 } });
+    });
 
-        test("passes every argument type as a plain value", async () => {
-            let seen: unknown;
+    test("passes every argument type as a plain value", async () => {
+        let seen: unknown;
 
-            expect(
-                await evalSource(
-                    `
+        expect(
+            await evalSource(
+                `
                             $var = 7
                             $cfg = { host = "localhost" }
                             result = capture("text", 3, 2.5, true, null, [1, "a"], $cfg, $var)
                         `,
-                    {
-                        modifiers: {
-                            capture: (args) => {
-                                seen = args;
-                                return "ok";
-                            },
+                {
+                    modifiers: {
+                        capture: (args) => {
+                            seen = args;
+                            return "ok";
                         },
                     },
-                ),
-            ).toStrictEqual({ result: "ok" });
-            expect(seen).toStrictEqual([
-                "text",
-                3,
-                2.5,
-                true,
-                null,
-                [1, "a"],
-                { host: "localhost" },
-                7,
-            ]);
-        });
+                },
+            ),
+        ).toStrictEqual({ result: "ok" });
+        expect(seen).toStrictEqual([
+            "text",
+            3,
+            2.5,
+            true,
+            null,
+            [1, "a"],
+            { host: "localhost" },
+            7,
+        ]);
+    });
 
-        test("returns every plain type, including nested values", async () => {
-            expect(
-                await evalSource(
-                    `
+    test("returns every plain type, including nested values", async () => {
+        expect(
+            await evalSource(
+                `
                             s = echo("x")
                             i = echo(3)
                             f = echo(2.5)
@@ -158,23 +157,23 @@ describe("Modifiers", () => {
                             a = echo([1, [2]])
                             o = echo({ nested = { list = [1, 2] } })
                         `,
-                    { modifiers: { echo: ([value]) => value! } },
-                ),
-            ).toStrictEqual({
-                s: "x",
-                i: 3,
-                f: 2.5,
-                b: true,
-                n: null,
-                a: [1, [2]],
-                o: { nested: { list: [1, 2] } },
-            });
+                { modifiers: { echo: ([value]) => value! } },
+            ),
+        ).toStrictEqual({
+            s: "x",
+            i: 3,
+            f: 2.5,
+            b: true,
+            n: null,
+            a: [1, [2]],
+            o: { nested: { list: [1, 2] } },
         });
+    });
 
-        test("chooses int or float for returned numbers and bigints", async () => {
-            expect(
-                await evalSource(
-                    `
+    test("chooses int or float for returned numbers and bigints", async () => {
+        expect(
+            await evalSource(
+                `
                             a = string(echo(2))
                             b = string(echo(2.5))
                             c = string(negzero())
@@ -182,86 +181,82 @@ describe("Modifiers", () => {
                             e = string(small())
                             f = big()
                         `,
-                    {
-                        modifiers: {
-                            echo: ([value]) => value!,
-                            negzero: () => -0,
-                            huge: () => 1e21,
-                            small: () => 5n,
-                            big: () => 2n ** 60n,
-                        },
+                {
+                    modifiers: {
+                        echo: ([value]) => value!,
+                        negzero: () => -0,
+                        huge: () => 1e21,
+                        small: () => 5n,
+                        big: () => 2n ** 60n,
                     },
-                ),
-            ).toStrictEqual({
-                a: "2",
-                b: "2.5",
-                c: "0",
-                d: "1000000000000000000000.0",
-                e: "5",
-                f: 2n ** 60n,
-            });
+                },
+            ),
+        ).toStrictEqual({
+            a: "2",
+            b: "2.5",
+            c: "0",
+            d: "1000000000000000000000.0",
+            e: "5",
+            f: 2n ** 60n,
         });
+    });
 
-        test("rejects values that are not plain at the call location", async () => {
-            const circular: Record<string, unknown> = {};
-            circular.self = circular;
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
 
-            const cases: [string, unknown, string][] = [
-                ["undefined", undefined, "nothing"],
-                ["a function", (): number => 1, "a function"],
-                ["a symbol", Symbol("x"), "a symbol"],
-                ["a huge bigint", 2n ** 63n, "a bigint that does not fit in 64 bits"],
-                ["NaN", Number.NaN, "NaN"],
-                ["Infinity", Number.POSITIVE_INFINITY, "Infinity"],
-                ["-Infinity", Number.NEGATIVE_INFINITY, "-Infinity"],
-                ["a Date", new Date(0), "a Date"],
-                ["a Map", new Map(), "a Map"],
-                ["an empty key", { "": 1 }, "an empty key"],
-                ["a circular reference", circular, "a circular reference at `self`"],
-                [
-                    "a nested function",
-                    { server: { ports: [8080, (): number => 1] } },
-                    "a function at `server.ports[1]`",
-                ],
-                ["a nested undefined", [1, undefined], "nothing at `[1]`"],
-                ["an array hole", Object.assign([], { 1: "b" }), "nothing at `[0]`"],
-            ];
+    const nonPlainCases: [string, unknown, string][] = [
+        ["undefined", undefined, "nothing"],
+        ["a function", (): number => 1, "a function"],
+        ["a symbol", Symbol("x"), "a symbol"],
+        ["a huge bigint", 2n ** 63n, "a bigint that does not fit in 64 bits"],
+        ["NaN", Number.NaN, "NaN"],
+        ["Infinity", Number.POSITIVE_INFINITY, "Infinity"],
+        ["-Infinity", Number.NEGATIVE_INFINITY, "-Infinity"],
+        ["a Date", new Date(0), "a Date"],
+        ["a Map", new Map(), "a Map"],
+        ["an empty key", { "": 1 }, "an empty key"],
+        ["a circular reference", circular, "a circular reference at `self`"],
+        [
+            "a nested function",
+            { server: { ports: [8080, (): number => 1] } },
+            "a function at `server.ports[1]`",
+        ],
+        ["a nested undefined", [1, undefined], "nothing at `[1]`"],
+        ["an array hole", Object.assign([], { 1: "b" }), "nothing at `[0]`"],
+    ];
 
-            await Promise.all(
-                cases.map(async ([label, value, actual]) => {
-                    const error = await getRejection(
-                        evalSource("value = echo()", {
-                            modifiers: { echo: () => value as ResolvedValue },
-                        }),
-                    );
-                    expect(error, label).toBeDefined();
-                    expect(error, label).toBeInstanceOf(BconfError);
-                    expect(error.code, label).toBe("eval.function-failed");
-                    expect(error.reason, label).toBe(
-                        `Modifier \`echo\` must return a plain value but returned ${actual}`,
-                    );
-                    expect(error.message, label).toBe(
-                        `Modifier \`echo\` must return a plain value but returned ${actual} at 1:9`,
-                    );
-                    expect(error.loc, label).toStrictEqual({ offset: 8, row: 1, col: 9 });
-                }),
-            );
-        });
+    test.each(nonPlainCases)("rejects %s at the call location", async (label, value, actual) => {
+        const error = await getRejection(
+            evalSource("value = echo()", {
+                modifiers: { echo: () => value as ResolvedValue },
+            }),
+        );
+        expect(error, label).toBeDefined();
+        expect(error, label).toBeInstanceOf(BconfError);
+        expect(error.code, label).toBe("eval.function-failed");
+        expect(error.reason, label).toBe(
+            `Modifier \`echo\` must return a plain value but returned ${actual}`,
+        );
+        expect(error.message, label).toBe(
+            `Modifier \`echo\` must return a plain value but returned ${actual} at 1:9`,
+        );
+        expect(error.loc, label).toStrictEqual({ offset: 8, row: 1, col: 9 });
+    });
 
-        test("accepts the same object twice without a cycle", async () => {
-            const shared = { id: 1 };
+    test("accepts the same object twice without a cycle", async () => {
+        const shared = { id: 1 };
 
-            expect(
-                await evalSource("value = pair()", {
-                    modifiers: { pair: () => [shared, shared] },
-                }),
-            ).toStrictEqual({ value: [{ id: 1 }, { id: 1 }] });
-        });
+        expect(
+            await evalSource("value = pair()", {
+                modifiers: { pair: () => [shared, shared] },
+            }),
+        ).toStrictEqual({ value: [{ id: 1 }, { id: 1 }] });
+    });
 
-        test("returns blocks that behave like evaluated blocks", async () => {
-            expect(
-                await evalSource(
-                    `
+    test("returns blocks that behave like evaluated blocks", async () => {
+        expect(
+            await evalSource(
+                `
                             $cfg = build()
                             port = $cfg.port
                             host = $cfg.host
@@ -272,468 +267,480 @@ describe("Modifiers", () => {
                             appended = $cfg.list
                             passed = echo($cfg)
                         `,
-                    {
-                        modifiers: {
-                            build: () => ({ host: "localhost", port: 8080, list: [1, 2] }),
-                            echo: ([value]) => value!,
-                        },
+                {
+                    modifiers: {
+                        build: () => ({ host: "localhost", port: 8080, list: [1, 2] }),
+                        echo: ([value]) => value!,
                     },
-                ),
-            ).toStrictEqual({
-                port: 8080,
-                host: "localhost",
-                wrap: { host: "localhost", port: 9000, list: [1, 2] },
-                modified: 8081,
-                appended: [1, 2, 3],
-                passed: { host: "localhost", port: 8081, list: [1, 2, 3] },
-            });
+                },
+            ),
+        ).toStrictEqual({
+            port: 8080,
+            host: "localhost",
+            wrap: { host: "localhost", port: 9000, list: [1, 2] },
+            modified: 8081,
+            appended: [1, 2, 3],
+            passed: { host: "localhost", port: 8081, list: [1, 2, 3] },
         });
+    });
 
-        test("mutating arguments does not affect variables", async () => {
-            expect(
-                await evalSource(
-                    `
+    test("mutating arguments does not affect variables", async () => {
+        expect(
+            await evalSource(
+                `
                             $cfg = { host = "localhost"; list = [1] }
                             $list = [1, 2]
                             result = mutate($cfg, $list)
                             after = $cfg
                             afterList = $list
                         `,
-                    {
-                        modifiers: {
-                            mutate: (args) => {
-                                const config = args[0];
-                                const list = args[1];
-                                if (
-                                    typeof config !== "object" ||
-                                    config === null ||
-                                    Array.isArray(config) ||
-                                    !Array.isArray(list)
-                                ) {
-                                    throw new Error("unexpected argument types");
-                                }
-                                config.host = "changed";
-                                if (!Array.isArray(config.list)) {
-                                    throw new Error("unexpected argument types");
-                                }
-                                config.list.push(2);
-                                list.push(3);
-                                return null;
-                            },
-                        },
-                    },
-                ),
-            ).toStrictEqual({
-                result: null,
-                after: { host: "localhost", list: [1] },
-                afterList: [1, 2],
-            });
-        });
-
-        test("overriding a built-in name uses the plain convention", async () => {
-            const calls: unknown[][] = [];
-
-            expect(
-                await evalSource("value = trim(1)", {
+                {
                     modifiers: {
-                        trim: (args) => {
-                            calls.push(args);
-                            return 42;
-                        },
-                    },
-                }),
-            ).toStrictEqual({ value: 42 });
-            expect(calls).toStrictEqual([[1]]);
-        });
-
-        test("can evaluate a stored node in the calling scope", async () => {
-            const stored = (parse("a = [$x, 2.0]").body[0] as KeyValueNode).value as Expression;
-            const kinds: string[] = [];
-
-            expect(
-                await evalSource("$x = 1\nblock {\n$x = 5\nvalue = read()\n}", {
-                    modifiers: {
-                        read: async (_args, ctx) => {
-                            const node = await ctx.evaluate(stored);
-                            if (node.type === "array") {
-                                kinds.push(...node.values.map(({ type }) => type));
+                        mutate: (args) => {
+                            const config = args[0];
+                            const list = args[1];
+                            if (
+                                typeof config !== "object" ||
+                                config === null ||
+                                Array.isArray(config) ||
+                                !Array.isArray(list)
+                            ) {
+                                throw new Error("unexpected argument types");
                             }
-                            return [await ctx.resolve(stored), await ctx.resolve(ctx.toNode("b"))];
+                            config.host = "changed";
+                            if (!Array.isArray(config.list)) {
+                                throw new Error("unexpected argument types");
+                            }
+                            config.list.push(2);
+                            list.push(3);
+                            return null;
                         },
                     },
-                }),
-            ).toStrictEqual({ block: { value: [[5, 2], "b"] } });
-            expect(kinds).toStrictEqual(["int", "float"]);
-        });
-
-        test("can evaluate a stored document with the registered functions", async () => {
-            let stored = "$y = 3\na = double($x)\n@mark";
-            const opts: EvaluatorOpts = {
-                modifiers: {
-                    double: ([value]) => (value as number) * 2,
-                    read: (_args, ctx) =>
-                        ctx.resolve(
-                            new Parser(stored, { filename: "/stored.bconf" }).parse().document,
-                        ),
                 },
-                directives: { mark: (_args, ctx) => ctx.toNode({ marked: true }) },
-            };
-
-            expect(await evalSource("$x = 2\nvalue = read()", opts)).toStrictEqual({
-                value: { a: 4, marked: true },
-            });
-
-            stored = "a = 1\nb = $missing";
-            const error = await getRejection(evalSource("value = read()", opts));
-            expect(error.filename).toBe("/stored.bconf");
-            expect(error.loc).toMatchObject({ row: 2, col: 5 });
+            ),
+        ).toStrictEqual({
+            result: null,
+            after: { host: "localhost", list: [1] },
+            afterList: [1, 2],
         });
+    });
 
-        test("throws for unknown modifiers", async () => {
-            await expect(evalSource("value = nope()")).rejects.toThrow(/Unknown modifier/);
-        });
+    test("overriding a built-in name uses the plain convention", async () => {
+        const calls: unknown[][] = [];
 
-        test("looks up modifiers as own properties only", async () => {
-            expect(
-                await evalSource("value = toString(1)", {
-                    modifiers: { toString: () => "mine" },
-                }),
-            ).toStrictEqual({ value: "mine" });
-
-            const inherited = [
-                { source: "value = toString(1)", name: "toString" },
-                { source: "value = constructor(1)", name: "constructor" },
-            ];
-
-            await Promise.all(
-                inherited.map(async ({ source, name }) => {
-                    const error = await getRejection(evalSource(source));
-                    expect(error.code).toBe("eval.unknown-modifier");
-                    expect(error.reason).toBe(`Unknown modifier \`${name}\``);
-                }),
-            );
-
-            const notAFunction = await getRejection(
-                evalSource("value = nope(1)", {
-                    modifiers: { nope: 42 as unknown as ModifierFn },
-                }),
-            );
-            expect(notAFunction.code).toBe("eval.function-failed");
-            expect(notAFunction.reason).toMatch(/^Modifier `nope` threw during evaluation: /);
-        });
-
-        test("round-trips an own __proto__ key returned by a modifier", async () => {
-            const value = JSON.parse(String.raw`{"__proto__":{"x":1},"y":2}`) as Record<
-                string,
-                ResolvedValue
-            >;
-            let seen: Record<string, unknown> | undefined;
-
-            const result = (await evalSource("a = echo({ __proto__ { x = 1 } })\nb = echoPlain()", {
+        expect(
+            await evalSource("value = trim(1)", {
                 modifiers: {
-                    echo: (args) => {
-                        seen = args[0] as Record<string, unknown>;
-                        return args[0] ?? null;
+                    trim: (args) => {
+                        calls.push(args);
+                        return 42;
                     },
-                    echoPlain: () => value,
                 },
-            })) as Record<string, Record<string, unknown>>;
+            }),
+        ).toStrictEqual({ value: 42 });
+        expect(calls).toStrictEqual([[1]]);
+    });
 
-            expect(seen).toBeDefined();
-            expect(Object.hasOwn(seen ?? {}, "__proto__")).toBe(true);
-            expect(Object.getPrototypeOf(seen ?? {})).toBe(Object.prototype);
-            expect(result).toStrictEqual(
-                JSON.parse(String.raw`{"a":{"__proto__":{"x":1}},"b":{"__proto__":{"x":1},"y":2}}`),
-            );
-            expect(Object.getPrototypeOf(result["b"])).toBe(Object.prototype);
-            expect(Object.hasOwn(result["b"] ?? {}, "__proto__")).toBe(true);
+    test("can evaluate a stored node in the calling scope", async () => {
+        const stored = (parse("a = [$x, 2.0]").body[0] as KeyValueNode).value as Expression;
+        const kinds: string[] = [];
+
+        expect(
+            await evalSource("$x = 1\nblock {\n$x = 5\nvalue = read()\n}", {
+                modifiers: {
+                    read: async (_args, ctx) => {
+                        const node = await ctx.evaluate(stored);
+                        if (node.type === "array") {
+                            kinds.push(...node.values.map(({ type }) => type));
+                        }
+                        return [await ctx.resolve(stored), await ctx.resolve(ctx.toNode("b"))];
+                    },
+                },
+            }),
+        ).toStrictEqual({ block: { value: [[5, 2], "b"] } });
+        expect(kinds).toStrictEqual(["int", "float"]);
+    });
+
+    test("can evaluate a stored document with the registered functions", async () => {
+        let stored = "$y = 3\na = double($x)\n@mark";
+        const opts: EvaluatorOpts = {
+            modifiers: {
+                double: ([value]) => (value as number) * 2,
+                read: (_args, ctx) =>
+                    ctx.resolve(new Parser(stored, { filename: "/stored.bconf" }).parse().document),
+            },
+            directives: { mark: (_args, ctx) => ctx.toNode({ marked: true }) },
+        };
+
+        expect(await evalSource("$x = 2\nvalue = read()", opts)).toStrictEqual({
+            value: { a: 4, marked: true },
         });
+
+        stored = "a = 1\nb = $missing";
+        const error = await getRejection(evalSource("value = read()", opts));
+        expect(error.filename).toBe("/stored.bconf");
+        expect(error.loc).toMatchObject({ row: 2, col: 5 });
+    });
+
+    test("throws for unknown modifiers", async () => {
+        await expect(evalSource("value = nope()")).rejects.toThrow(/Unknown modifier/);
+    });
+
+    test("looks up modifiers as own properties only", async () => {
+        expect(
+            await evalSource("value = toString(1)", {
+                modifiers: { toString: () => "mine" },
+            }),
+        ).toStrictEqual({ value: "mine" });
+
+        const inherited = [
+            { source: "value = toString(1)", name: "toString" },
+            { source: "value = constructor(1)", name: "constructor" },
+        ];
+
+        await Promise.all(
+            inherited.map(async ({ source, name }) => {
+                const error = await getRejection(evalSource(source));
+                expect(error.code).toBe("eval.unknown-modifier");
+                expect(error.reason).toBe(`Unknown modifier \`${name}\``);
+            }),
+        );
+
+        const notAFunction = await getRejection(
+            evalSource("value = nope(1)", {
+                modifiers: { nope: 42 as unknown as ModifierFn },
+            }),
+        );
+        expect(notAFunction.code).toBe("eval.function-failed");
+        expect(notAFunction.reason).toMatch(/^Modifier `nope` threw during evaluation: /);
+    });
+
+    test("round-trips an own __proto__ key returned by a modifier", async () => {
+        const value = JSON.parse(String.raw`{"__proto__":{"x":1},"y":2}`) as Record<
+            string,
+            ResolvedValue
+        >;
+        let seen: Record<string, unknown> | undefined;
+
+        const result = (await evalSource("a = echo({ __proto__ { x = 1 } })\nb = echoPlain()", {
+            modifiers: {
+                echo: (args) => {
+                    seen = args[0] as Record<string, unknown>;
+                    return args[0] ?? null;
+                },
+                echoPlain: () => value,
+            },
+        })) as Record<string, Record<string, unknown>>;
+
+        expect(seen).toBeDefined();
+        expect(Object.hasOwn(seen ?? {}, "__proto__")).toBe(true);
+        expect(Object.getPrototypeOf(seen ?? {})).toBe(Object.prototype);
+        expect(result).toStrictEqual(
+            JSON.parse(String.raw`{"a":{"__proto__":{"x":1}},"b":{"__proto__":{"x":1},"y":2}}`),
+        );
+        expect(Object.getPrototypeOf(result["b"])).toBe(Object.prototype);
+        expect(Object.hasOwn(result["b"] ?? {}, "__proto__")).toBe(true);
     });
 });
 
-describe("Directives", () => {
-    describe("Custom directives", () => {
-        test("merges blocks returned by statement directives", async () => {
-            expect(
-                await evalSource("@add\nvalue = 1", {
-                    directives: {
-                        add: (_args, ctx) =>
-                            block(
-                                [entry("added", int(42, ctx.loc.offset), ctx.loc.offset)],
-                                ctx.loc.offset,
-                            ),
-                    },
-                }),
-            ).toStrictEqual({ added: 42, value: 1 });
-        });
-
-        test("merges documents returned by statement directives", async () => {
-            expect(
-                await evalSource("@doc\nvalue = 1", {
-                    directives: {
-                        doc: (_args, ctx) =>
-                            documentNode(
-                                [entry("fromDoc", int(7, ctx.loc.offset), ctx.loc.offset)],
-                                "",
-                                ctx.loc.offset,
-                            ),
-                    },
-                }),
-            ).toStrictEqual({ fromDoc: 7, value: 1 });
-        });
-
-        describe("Returned documents", () => {
-            test.each([
-                ["statement", "a = 1\n@part"],
-                ["value", "a = 1\nb = @part"],
-            ])(
-                "reports positions in the document's file when used as a %s",
-                async (_use, source) => {
-                    const part = "// comment\n\nfirst = 1\nkey = $missing";
-                    const error = await getRejection(
-                        evalSource(source, returningDocument(part, "/dir/part.bconf")),
-                    );
-
-                    expect(error.code).toBe("eval.undefined-variable");
-                    expect(error.filename).toBe("/dir/part.bconf");
-                    expect(error.loc).toStrictEqual({
-                        offset: part.indexOf("$missing"),
-                        row: 4,
-                        col: 7,
-                    });
+describe("Custom directives", () => {
+    test("merges blocks returned by statement directives", async () => {
+        expect(
+            await evalSource("@add\nvalue = 1", {
+                directives: {
+                    add: (_args, ctx) =>
+                        block(
+                            [entry("added", int(42, ctx.loc.offset), ctx.loc.offset)],
+                            ctx.loc.offset,
+                        ),
                 },
+            }),
+        ).toStrictEqual({ added: 42, value: 1 });
+    });
+
+    test("merges documents returned by statement directives", async () => {
+        expect(
+            await evalSource("@doc\nvalue = 1", {
+                directives: {
+                    doc: (_args, ctx) =>
+                        documentNode(
+                            [entry("fromDoc", int(7, ctx.loc.offset), ctx.loc.offset)],
+                            "",
+                            ctx.loc.offset,
+                        ),
+                },
+            }),
+        ).toStrictEqual({ fromDoc: 7, value: 1 });
+    });
+
+    describe("Returned documents", () => {
+        test.each([
+            ["statement", "a = 1\n@part"],
+            ["value", "a = 1\nb = @part"],
+        ])("reports positions in the document's file when used as a %s", async (_use, source) => {
+            const part = "// comment\n\nfirst = 1\nkey = $missing";
+            const error = await getRejection(
+                evalSource(source, returningDocument(part, "/dir/part.bconf")),
             );
 
-            test.each([
-                ["statement", "a = 1\n  @part"],
-                ["value", "a = 1\nb=@part"],
-            ])("points at the call without a filename when used as a %s", async (_use, source) => {
-                const error = await getRejection(
-                    evalSource(source, returningDocument("first = 1\n\n\nkey = $missing")),
-                );
-
-                expect(error.code).toBe("eval.undefined-variable");
-                expect(error.filename).toBe("/main.bconf");
-                expect(error.loc).toStrictEqual({
-                    offset: source.indexOf("@part"),
-                    row: 2,
-                    col: 3,
-                });
+            expect(error.code).toBe("eval.undefined-variable");
+            expect(error.filename).toBe("/dir/part.bconf");
+            expect(error.loc).toStrictEqual({
+                offset: part.indexOf("$missing"),
+                row: 4,
+                col: 7,
             });
-
-            test("reports later errors in the calling file", async () => {
-                const source = "@part\nb = $missing";
-                const error = await getRejection(
-                    evalSource(source, returningDocument("a = 1", "/dir/part.bconf")),
-                );
-
-                expect(error.filename).toBe("/main.bconf");
-                expect(error.loc?.row).toBe(2);
-            });
-
-            test("shares the root, variables and exports of the calling document", async () => {
-                const part = '$$shared = $base\n@export { $$shared }\ncopy = ref("a")';
-                const evaluator = new Evaluator(returningDocument(part, "/dir/part.bconf"));
-                const { result, exports } = await evaluator.evaluate(
-                    parse("$base = 2\na = 1\n@part\nb = $$shared"),
-                );
-
-                expect(result).toStrictEqual({ a: 1, copy: 1, b: 2 });
-                expect(exports).toStrictEqual(new Map([["$$shared", 2]]));
-            });
-
-            test.each([
-                ["/dir/part.bconf", "/dir/part.bconf"],
-                [undefined, "/main.bconf"],
-            ])("resolves imports of a document named %s from %s", async (filename, from) => {
-                const calls: unknown[] = [];
-
-                await evalSource("@part", {
-                    ...returningDocument('@import "./other.bconf"', filename),
-                    loadFile: (specifier, importer): LoadedFile => {
-                        calls.push([specifier, importer]);
-                        return { id: "/other.bconf", source: "a = 1" };
-                    },
-                });
-                expect(calls).toStrictEqual([["./other.bconf", from]]);
-            });
-
-            test.each(["/main.bconf", "/dir/part.bconf"])(
-                "rejects a document that imports %s, which is being evaluated",
-                async (path) => {
-                    const error = await getRejection(
-                        evalSource("@part", {
-                            ...returningDocument(`@import "${path}"`, "/dir/part.bconf"),
-                            loadFile: makeLoader({ "/main.bconf": "", "/dir/part.bconf": "" }),
-                        }),
-                    );
-
-                    expect(error.code).toBe("eval.circular-file");
-                },
-            );
         });
 
-        test("accepts each literal node kind as a value", async () => {
-            const start = 0;
+        test.each([
+            ["statement", "a = 1\n  @part"],
+            ["value", "a = 1\nb=@part"],
+        ])("points at the call without a filename when used as a %s", async (_use, source) => {
+            const error = await getRejection(
+                evalSource(source, returningDocument("first = 1\n\n\nkey = $missing")),
+            );
+
+            expect(error.code).toBe("eval.undefined-variable");
+            expect(error.filename).toBe("/main.bconf");
+            expect(error.loc).toStrictEqual({
+                offset: source.indexOf("@part"),
+                row: 2,
+                col: 3,
+            });
+        });
+
+        test("reports later errors in the calling file", async () => {
+            const source = "@part\nb = $missing";
+            const error = await getRejection(
+                evalSource(source, returningDocument("a = 1", "/dir/part.bconf")),
+            );
+
+            expect(error.filename).toBe("/main.bconf");
+            expect(error.loc?.row).toBe(2);
+        });
+
+        test("shares the root, variables and exports of the calling document", async () => {
+            const part = '$$shared = $base\n@export { $$shared }\ncopy = ref("a")';
+            const evaluator = new Evaluator(returningDocument(part, "/dir/part.bconf"));
+            const { result, exports } = await evaluator.evaluate(
+                parse("$base = 2\na = 1\n@part\nb = $$shared"),
+            );
+
+            expect(result).toStrictEqual({ a: 1, copy: 1, b: 2 });
+            expect(exports).toStrictEqual(new Map([["$$shared", 2]]));
+        });
+
+        test.each([
+            ["/dir/part.bconf", "/dir/part.bconf"],
+            [undefined, "/main.bconf"],
+        ])("resolves imports of a document named %s from %s", async (filename, from) => {
+            const calls: unknown[] = [];
+
+            await evalSource("@part", {
+                ...returningDocument('@import "./other.bconf"', filename),
+                loadFile: (specifier, importer): LoadedFile => {
+                    calls.push([specifier, importer]);
+                    return { id: "/other.bconf", source: "a = 1" };
+                },
+            });
+            expect(calls).toStrictEqual([["./other.bconf", from]]);
+        });
+
+        test.each(["/main.bconf", "/dir/part.bconf"])(
+            "rejects a document that imports %s, which is being evaluated",
+            async (path) => {
+                const error = await getRejection(
+                    evalSource("@part", {
+                        ...returningDocument(`@import "${path}"`, "/dir/part.bconf"),
+                        loadFile: makeLoader({ "/main.bconf": "", "/dir/part.bconf": "" }),
+                    }),
+                );
+
+                expect(error.code).toBe("eval.circular-file");
+            },
+        );
+    });
+
+    const literalCases: [string, DirectiveResult, unknown][] = [
+        ["string", string([text("text", 0)], false, 0), "text"],
+        ["int", int(1, 0), 1],
+        ["float", float(1.5, 0), 1.5],
+        ["boolean", bool(true, 0), true],
+        ["null", nullLiteral(0), null],
+        ["array", array([int(2, 0)], 0), [2]],
+        ["block", block([entry("key", int(3, 0), 0)], 0), { key: 3 }],
+        ["doc", documentNode([entry("key", int(4, 0), 0)], "", 0), { key: 4 }],
+    ];
+
+    test.each(literalCases)(
+        "accepts a %s literal node as a value",
+        async (kind, result, expected) => {
             const directives: Record<string, () => DirectiveResult> = {
-                string: () => string([text("text", start)], false, start),
-                int: () => int(1, start),
-                float: () => float(1.5, start),
-                boolean: () => bool(true, start),
-                null: () => nullLiteral(start),
-                array: () => array([int(2, start)], start),
-                block: () => block([entry("key", int(3, start), start)], start),
-                doc: () => documentNode([entry("key", int(4, start), start)], "", start),
+                [kind]: () => result,
             };
 
-            expect(
-                await evalSource(
-                    `
-                            a = @string
-                            b = @int
-                            c = @float
-                            d = @boolean
-                            e = @null
-                            f = @array
-                            g = @block
-                            h = @doc
-                        `,
-                    { directives },
-                ),
-            ).toStrictEqual({
-                a: "text",
-                b: 1,
-                c: 1.5,
-                d: true,
-                e: null,
-                f: [2],
-                g: { key: 3 },
-                h: { key: 4 },
+            expect(await evalSource(`value = @${kind}`, { directives })).toStrictEqual({
+                value: expected,
             });
-        });
+        },
+    );
 
-        test("resolves dynamic content in the calling scope", async () => {
-            expect(
-                await evalSource(
-                    `
-                            $name = "world"
-                            $items = [1, 2]
-                            $extra = { added = 3 }
-                            text = @text
-                            block = @block
-                            array = @array
-                        `,
-                    {
-                        directives: {
-                            text: (_args, ctx) =>
-                                string(
-                                    [
-                                        text("hello ", ctx.loc.offset),
-                                        embedded(
-                                            makeVariable("$name", ctx.loc.offset),
-                                            ctx.loc.offset,
-                                        ),
-                                    ],
-                                    false,
-                                    ctx.loc.offset,
-                                ),
-                            block: (_args, ctx) =>
-                                block(
-                                    [
-                                        keyValue(
-                                            keyPath(
-                                                [varKey("local", ctx.loc.offset)],
-                                                ctx.loc.offset,
-                                            ),
-                                            "=",
-                                            int(10, ctx.loc.offset),
-                                            ctx.loc.offset,
-                                        ),
-                                        entry(
-                                            "copy",
-                                            makeVariable("$name", ctx.loc.offset),
-                                            ctx.loc.offset,
-                                        ),
-                                        spread(
-                                            makeVariable("$extra", ctx.loc.offset),
-                                            ctx.loc.offset,
-                                        ),
-                                    ],
-                                    ctx.loc.offset,
-                                ),
-                            array: (_args, ctx) =>
-                                array(
-                                    [
-                                        spread(
-                                            makeVariable("$items", ctx.loc.offset),
-                                            ctx.loc.offset,
-                                        ),
-                                        modifier(
-                                            "upper",
-                                            [makeString("x", ctx.loc.offset)],
-                                            ctx.loc.offset,
-                                        ),
-                                    ],
-                                    ctx.loc.offset,
-                                ),
-                        },
+    test("resolves dynamic content in a returned string", async () => {
+        expect(
+            await evalSource(
+                `
+                        $name = "world"
+                        text = @text
+                    `,
+                {
+                    directives: {
+                        text: (_args, ctx) =>
+                            string(
+                                [
+                                    text("hello ", ctx.loc.offset),
+                                    embedded(makeVariable("$name", ctx.loc.offset), ctx.loc.offset),
+                                ],
+                                false,
+                                ctx.loc.offset,
+                            ),
                     },
-                ),
-            ).toStrictEqual({
-                text: "hello world",
-                block: { copy: "world", added: 3 },
-                array: [1, 2, "X"],
-            });
-        });
+                },
+            ),
+        ).toStrictEqual({ text: "hello world" });
+    });
 
-        test("treats no directive node as null in value position", async () => {
-            expect(
-                await evalSource("value = @nothing", {
-                    directives: { nothing: () => undefined },
-                }),
-            ).toStrictEqual({ value: null });
-        });
+    test("resolves dynamic content in a returned block", async () => {
+        expect(
+            await evalSource(
+                `
+                        $name = "world"
+                        $extra = { added = 3 }
+                        block = @block
+                    `,
+                {
+                    directives: {
+                        block: (_args, ctx) =>
+                            block(
+                                [
+                                    keyValue(
+                                        keyPath([varKey("local", ctx.loc.offset)], ctx.loc.offset),
+                                        "=",
+                                        int(10, ctx.loc.offset),
+                                        ctx.loc.offset,
+                                    ),
+                                    entry(
+                                        "copy",
+                                        makeVariable("$name", ctx.loc.offset),
+                                        ctx.loc.offset,
+                                    ),
+                                    spread(makeVariable("$extra", ctx.loc.offset), ctx.loc.offset),
+                                ],
+                                ctx.loc.offset,
+                            ),
+                    },
+                },
+            ),
+        ).toStrictEqual({ block: { copy: "world", added: 3 } });
+    });
 
-        test("throws for unknown directives", async () => {
-            await expect(evalSource("@nope")).rejects.toThrow(/Unknown directive/);
-        });
+    test("resolves dynamic content in a returned array", async () => {
+        expect(
+            await evalSource(
+                `
+                        $items = [1, 2]
+                        array = @array
+                    `,
+                {
+                    directives: {
+                        array: (_args, ctx) =>
+                            array(
+                                [
+                                    spread(makeVariable("$items", ctx.loc.offset), ctx.loc.offset),
+                                    modifier(
+                                        "upper",
+                                        [makeString("x", ctx.loc.offset)],
+                                        ctx.loc.offset,
+                                    ),
+                                ],
+                                ctx.loc.offset,
+                            ),
+                    },
+                },
+            ),
+        ).toStrictEqual({ array: [1, 2, "X"] });
+    });
 
-        test("looks up directives as own properties only", async () => {
-            expect(
-                await evalSource("@toString", {
-                    directives: { toString: () => undefined },
-                }),
-            ).toStrictEqual({});
+    test("a directive that returns nothing is null as a value", async () => {
+        expect(
+            await evalSource("value = @nothing", {
+                directives: { nothing: () => undefined },
+            }),
+        ).toStrictEqual({ value: null });
+    });
 
-            await Promise.all(
-                ["toString", "constructor"].map(async (name) => {
-                    const error = await getRejection(evalSource(`@${name}`));
-                    expect(error.code).toBe("eval.unknown-directive");
-                    expect(error.reason).toBe(`Unknown directive \`@${name}\``);
+    test("looks up directives as own properties only", async () => {
+        expect(
+            await evalSource("@toString", {
+                directives: { toString: () => undefined },
+            }),
+        ).toStrictEqual({});
+
+        await Promise.all(
+            ["toString", "constructor"].map(async (name) => {
+                const error = await getRejection(evalSource(`@${name}`));
+                expect(error.code).toBe("eval.unknown-directive");
+                expect(error.reason).toBe(`Unknown directive \`@${name}\``);
+            }),
+        );
+    });
+
+    describe("Invalid results", () => {
+        const start = 0;
+        const unknownNode = { type: "unknown", start } as unknown as Expression;
+
+        test("rejects an unknown node returned by a directive", async () => {
+            const error = await getRejection(
+                evalSource("value = @custom", {
+                    directives: { custom: () => unknownNode as unknown as DirectiveResult },
                 }),
             );
+            expect(error.code).toBe("eval.function-failed");
+            expect(error.reason).toBe(
+                "Directive `@custom` must return a primitive, block, array, document, or nothing but returned unknown",
+            );
+            expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
         });
 
-        test("rejects results that are not literal nodes in either position", async () => {
-            const start = 0;
-            const cases: [string, unknown, string][] = [
-                ["a variable", makeVariable("$x", start), "variable"],
-                ["a modifier", modifier("upper", [], start), "modifier"],
-                ["a resolver", resolver([], start), "resolver"],
-                ["a directive", directive("@nested", [], start), "directive"],
-                ["a key-value", entry("key", int(1, start), start), "keyValue"],
-                ["a spread", spread(int(1, start), start), "spread"],
-                ["an identifier", identifier("key", start), "identifier"],
-                ["a bad expression", badExpression(start), "badExpression"],
-                ["a bad statement", badStatement(start), "badStatement"],
-                ["a number", 42, "a value of type `number`"],
-                ["a string", "text", "a value of type `string`"],
-                ["null", null, "null"],
-                ["a plain object", {}, "a value of type `object`"],
-            ];
+        test("rejects an unknown node inside a returned array", async () => {
+            const error = await getRejection(
+                evalSource("value = @custom", {
+                    directives: { custom: () => array([unknownNode], start) },
+                }),
+            );
+            expect(error.code).toBe("eval.invalid-node");
+            expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
+        });
 
-            await Promise.all(
-                cases.flatMap(([label, result, actual]) =>
+        const invalidResults: [string, unknown, string][] = [
+            ["a variable", makeVariable("$x", start), "variable"],
+            ["a modifier", modifier("upper", [], start), "modifier"],
+            ["a resolver", resolver([], start), "resolver"],
+            ["a directive", directive("@nested", [], start), "directive"],
+            ["a key-value", entry("key", int(1, start), start), "keyValue"],
+            ["a spread", spread(int(1, start), start), "spread"],
+            ["an identifier", identifier("key", start), "identifier"],
+            ["a bad expression", badExpression(start), "badExpression"],
+            ["a bad statement", badStatement(start), "badStatement"],
+            ["a number", 42, "a value of type `number`"],
+            ["a string", "text", "a value of type `string`"],
+            ["null", null, "null"],
+            ["a plain object", {}, "a value of type `object`"],
+        ];
+
+        test.each(invalidResults)(
+            "rejects %s in either position",
+            async (label, result, actual) => {
+                await Promise.all(
                     ["@probe", "value = @probe"].map(async (source) => {
                         const error = await getRejection(
                             evalSource(source, {
@@ -745,12 +752,11 @@ describe("Directives", () => {
                             `Directive \`@probe\` must return a primitive, block, array, document, or nothing but returned ${actual}`,
                         );
                     }),
-                ),
-            );
-        });
+                );
+            },
+        );
 
         test("rejects literal nodes other than a block as statements", async () => {
-            const start = 0;
             const cases: [string, DirectiveResult, string][] = [
                 ["a string", string([text("text", start)], false, start), "string"],
                 ["an int", int(1, start), "int"],
@@ -772,87 +778,27 @@ describe("Directives", () => {
                 }),
             );
         });
+    });
 
-        test("does not evaluate unused directive arguments", async () => {
-            expect(
-                await evalSource(
-                    `
+    test("does not evaluate unused directive arguments", async () => {
+        expect(
+            await evalSource(
+                `
                             @none $missing
                             value = 1
                         `,
-                    { directives: { none: () => undefined } },
-                ),
-            ).toStrictEqual({ value: 1 });
-        });
+                { directives: { none: () => undefined } },
+            ),
+        ).toStrictEqual({ value: 1 });
+    });
 
-        test("merges variables from directive blocks into the current scope", async () => {
-            expect(
-                await evalSource(
-                    `
+    test("merges variables from directive blocks into the current scope", async () => {
+        expect(
+            await evalSource(
+                `
                             @variable
                             value = $fromDirective
                         `,
-                    {
-                        directives: {
-                            variable: (_args, ctx) =>
-                                block(
-                                    [
-                                        keyValue(
-                                            keyPath(
-                                                [varKey("$fromDirective", ctx.loc.offset)],
-                                                ctx.loc.offset,
-                                            ),
-                                            "=",
-                                            makeString("merged", ctx.loc.offset),
-                                            ctx.loc.offset,
-                                        ),
-                                    ],
-                                    ctx.loc.offset,
-                                ),
-                        },
-                    },
-                ),
-            ).toStrictEqual({ value: "merged" });
-
-            expect(
-                await evalSource(
-                    `
-                            wrap {
-                                @variable
-                                inner = $fromDirective
-                            }
-                        `,
-                    {
-                        directives: {
-                            variable: (_args, ctx) =>
-                                block(
-                                    [
-                                        keyValue(
-                                            keyPath(
-                                                [varKey("$fromDirective", ctx.loc.offset)],
-                                                ctx.loc.offset,
-                                            ),
-                                            "=",
-                                            makeString("merged", ctx.loc.offset),
-                                            ctx.loc.offset,
-                                        ),
-                                    ],
-                                    ctx.loc.offset,
-                                ),
-                        },
-                    },
-                ),
-            ).toStrictEqual({ wrap: { inner: "merged" } });
-
-            await rejectSource(
-                `
-                        wrap {
-                            @variable
-                            inner = $fromDirective
-                        }
-                        leak = $fromDirective
-                    `,
-                /Undefined variable/,
                 {
                     directives: {
                         variable: (_args, ctx) =>
@@ -872,190 +818,219 @@ describe("Directives", () => {
                             ),
                     },
                 },
-            );
-        });
+            ),
+        ).toStrictEqual({ value: "merged" });
     });
 
-    describe("Plain values in directive context", () => {
-        test("resolve returns a plain value and toNode converts it back", async () => {
-            expect(
-                await evalSource(
-                    `
-                            $value = "hello"
-                            result = @wrap $value
+    test("merges variables from directive blocks into the enclosing block", async () => {
+        expect(
+            await evalSource(
+                `
+                            wrap {
+                                @variable
+                                inner = $fromDirective
+                            }
                         `,
-                    {
-                        directives: {
-                            wrap: async (args, ctx) => {
-                                const node = args[0];
-                                if (node === undefined || node.type === "identifier") {
-                                    return undefined;
-                                }
-                                const plain = await ctx.resolve(node);
-                                return ctx.toNode({
-                                    value: plain,
-                                    upper: typeof plain === "string" ? plain.toUpperCase() : "",
-                                });
-                            },
-                        },
-                    },
-                ),
-            ).toStrictEqual({ result: { value: "hello", upper: "HELLO" } });
-        });
-
-        test("evaluate returns the evaluated node", async () => {
-            let kind: string | undefined;
-
-            expect(
-                await evalSource("value = @probe 1.5", {
+                {
                     directives: {
-                        probe: async (args, ctx) => {
-                            const node = args[0];
-                            if (node === undefined || node.type === "identifier") {
-                                return undefined;
-                            }
-                            const evaluated = await ctx.evaluate(node);
-                            kind = evaluated.type;
-                            return evaluated;
-                        },
+                        variable: (_args, ctx) =>
+                            block(
+                                [
+                                    keyValue(
+                                        keyPath(
+                                            [varKey("$fromDirective", ctx.loc.offset)],
+                                            ctx.loc.offset,
+                                        ),
+                                        "=",
+                                        makeString("merged", ctx.loc.offset),
+                                        ctx.loc.offset,
+                                    ),
+                                ],
+                                ctx.loc.offset,
+                            ),
                     },
-                }),
-            ).toStrictEqual({ value: 1.5 });
-            expect(kind).toBe("float");
-        });
-
-        test("merges and reads blocks converted with toNode", async () => {
-            const directives = {
-                config: (_args: unknown, ctx: FunctionContext): EvaluatedValue =>
-                    ctx.toNode({ server: { host: "localhost" } }),
-            };
-
-            expect(await evalSource("@config", { directives })).toStrictEqual({
-                server: { host: "localhost" },
-            });
-            expect(
-                await evalSource("$cfg = @config\nhost = $cfg.server.host", { directives }),
-            ).toStrictEqual({ host: "localhost" });
-        });
-
-        test("follows the number rules for returned nodes", async () => {
-            const { value } = (await evalSource("value = @number", {
-                directives: { number: () => float(-0, 0) },
-            })) as { value: number };
-            expect(value).toBe(0);
-
-            expect(
-                await evalSource("value = @number", {
-                    directives: { number: () => int(2 ** 60, 0) },
-                }),
-            ).toStrictEqual({ value: 2n ** 60n });
-
-            const invalid: ["int" | "float", unknown][] = [
-                ["int", 1.5],
-                ["int", Number.NaN],
-                ["int", 2n ** 63n],
-                ["int", "1"],
-                ["float", Number.POSITIVE_INFINITY],
-                ["float", Number.NaN],
-                ["float", 1n],
-            ];
-
-            await Promise.all(
-                invalid.map(async ([type, number]) => {
-                    const error = await getRejection(
-                        evalSource("value = @number", {
-                            directives: {
-                                number: () =>
-                                    array([{ type, value: number, start: 0 } as EvaluatedValue], 0),
-                            },
-                        }),
-                    );
-                    expect(error.code).toBe("eval.invalid-node");
-                    expect(error.reason).toBe(
-                        `Invalid node: \`${String(number)}\` is not a valid ${type}`,
-                    );
-                }),
-            );
-        });
-
-        test("rejects non-plain values passed to toNode", async () => {
-            const error = await getRejection(
-                evalSource("@bad", {
-                    directives: {
-                        bad: (_args, ctx) => ctx.toNode((() => 1) as unknown as ResolvedValue),
-                    },
-                }),
-            );
-            expect(error.code).toBe("eval.function-failed");
-            expect(error.reason).toBe(
-                "Directive `@bad` must return a plain value but returned a function",
-            );
-            expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
-        });
+                },
+            ),
+        ).toStrictEqual({ wrap: { inner: "merged" } });
     });
 
-    describe("Evaluation context", () => {
-        test("shares decorated state with nested evaluation", async () => {
-            const state: Record<string, unknown> = {};
-
-            expect(
-                await evalSource("value = @withState readState()", {
-                    state,
-                    modifiers: {
-                        readState: (_args, ctx) => {
-                            const marker = ctx.state.marker;
-                            return typeof marker === "string" ? marker : "missing";
-                        },
-                    },
-                    directives: {
-                        withState: async (args, ctx) => {
-                            ctx.state.marker = "shared";
-                            const arg = args[0];
-
-                            if (arg === undefined || arg.type === "identifier") {
-                                return undefined;
-                            }
-
-                            return ctx.evaluate(arg);
-                        },
-                    },
-                }),
-            ).toStrictEqual({ value: "shared" });
-
-            expect(state).toStrictEqual({ marker: "shared" });
-        });
-    });
-});
-
-describe("Malformed nodes from custom functions", () => {
-    const start = 0;
-    const unknownNode = { type: "unknown", start } as unknown as Expression;
-
-    test("rejects an unknown node returned by a directive", async () => {
-        const error = await getRejection(
-            evalSource("value = @custom", {
-                directives: { custom: () => unknownNode as unknown as DirectiveResult },
-            }),
+    test("does not leak variables from directive blocks out of a block", async () => {
+        await rejectSource(
+            `
+                        wrap {
+                            @variable
+                            inner = $fromDirective
+                        }
+                        leak = $fromDirective
+                    `,
+            /Undefined variable/,
+            {
+                directives: {
+                    variable: (_args, ctx) =>
+                        block(
+                            [
+                                keyValue(
+                                    keyPath(
+                                        [varKey("$fromDirective", ctx.loc.offset)],
+                                        ctx.loc.offset,
+                                    ),
+                                    "=",
+                                    makeString("merged", ctx.loc.offset),
+                                    ctx.loc.offset,
+                                ),
+                            ],
+                            ctx.loc.offset,
+                        ),
+                },
+            },
         );
-        expect(error.code).toBe("eval.function-failed");
-        expect(error.reason).toBe(
-            "Directive `@custom` must return a primitive, block, array, document, or nothing but returned unknown",
-        );
-        expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
-    });
-
-    test("rejects an unknown node inside a returned array", async () => {
-        const error = await getRejection(
-            evalSource("value = @custom", {
-                directives: { custom: () => array([unknownNode], start) },
-            }),
-        );
-        expect(error.code).toBe("eval.invalid-node");
-        expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
     });
 });
 
 describe("Custom function context", () => {
+    test("resolve returns a plain value and toNode converts it back", async () => {
+        expect(
+            await evalSource(
+                `
+                            $value = "hello"
+                            result = @wrap $value
+                        `,
+                {
+                    directives: {
+                        wrap: async (args, ctx) => {
+                            const node = args[0];
+                            if (node === undefined || node.type === "identifier") {
+                                return undefined;
+                            }
+                            const plain = await ctx.resolve(node);
+                            return ctx.toNode({
+                                value: plain,
+                                upper: typeof plain === "string" ? plain.toUpperCase() : "",
+                            });
+                        },
+                    },
+                },
+            ),
+        ).toStrictEqual({ result: { value: "hello", upper: "HELLO" } });
+    });
+
+    test("evaluate returns the evaluated node", async () => {
+        let kind: string | undefined;
+
+        expect(
+            await evalSource("value = @probe 1.5", {
+                directives: {
+                    probe: async (args, ctx) => {
+                        const node = args[0];
+                        if (node === undefined || node.type === "identifier") {
+                            return undefined;
+                        }
+                        const evaluated = await ctx.evaluate(node);
+                        kind = evaluated.type;
+                        return evaluated;
+                    },
+                },
+            }),
+        ).toStrictEqual({ value: 1.5 });
+        expect(kind).toBe("float");
+    });
+
+    test("merges and reads blocks converted with toNode", async () => {
+        const directives = {
+            config: (_args: unknown, ctx: FunctionContext): EvaluatedValue =>
+                ctx.toNode({ server: { host: "localhost" } }),
+        };
+
+        expect(await evalSource("@config", { directives })).toStrictEqual({
+            server: { host: "localhost" },
+        });
+        expect(
+            await evalSource("$cfg = @config\nhost = $cfg.server.host", { directives }),
+        ).toStrictEqual({ host: "localhost" });
+    });
+
+    test("normalizes negative zero in a returned float node", async () => {
+        const { value } = (await evalSource("value = @number", {
+            directives: { number: () => float(-0, 0) },
+        })) as { value: number };
+        expect(value).toBe(0);
+    });
+
+    test("converts a large returned int node to a bigint", async () => {
+        expect(
+            await evalSource("value = @number", {
+                directives: { number: () => int(2 ** 60, 0) },
+            }),
+        ).toStrictEqual({ value: 2n ** 60n });
+    });
+
+    const invalid: [string, "int" | "float", unknown][] = [
+        ["a fractional int", "int", 1.5],
+        ["a NaN int", "int", Number.NaN],
+        ["an out-of-range int", "int", 2n ** 63n],
+        ["a string int", "int", "1"],
+        ["an infinite float", "float", Number.POSITIVE_INFINITY],
+        ["a NaN float", "float", Number.NaN],
+        ["a bigint float", "float", 1n],
+    ];
+
+    test.each(invalid)("rejects %s", async (_label, type, number) => {
+        const error = await getRejection(
+            evalSource("value = @number", {
+                directives: {
+                    number: () => array([{ type, value: number, start: 0 } as EvaluatedValue], 0),
+                },
+            }),
+        );
+        expect(error.code).toBe("eval.invalid-node");
+        expect(error.reason).toBe(`Invalid node: \`${String(number)}\` is not a valid ${type}`);
+    });
+
+    test("rejects non-plain values passed to toNode", async () => {
+        const error = await getRejection(
+            evalSource("@bad", {
+                directives: {
+                    bad: (_args, ctx) => ctx.toNode((() => 1) as unknown as ResolvedValue),
+                },
+            }),
+        );
+        expect(error.code).toBe("eval.function-failed");
+        expect(error.reason).toBe(
+            "Directive `@bad` must return a plain value but returned a function",
+        );
+        expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
+    });
+
+    test("shares decorated state with nested evaluation", async () => {
+        const state: Record<string, unknown> = {};
+
+        expect(
+            await evalSource("value = @withState readState()", {
+                state,
+                modifiers: {
+                    readState: (_args, ctx) => {
+                        const marker = ctx.state.marker;
+                        return typeof marker === "string" ? marker : "missing";
+                    },
+                },
+                directives: {
+                    withState: async (args, ctx) => {
+                        ctx.state.marker = "shared";
+                        const arg = args[0];
+
+                        if (arg === undefined || arg.type === "identifier") {
+                            return undefined;
+                        }
+
+                        return ctx.evaluate(arg);
+                    },
+                },
+            }),
+        ).toStrictEqual({ value: "shared" });
+
+        expect(state).toStrictEqual({ marker: "shared" });
+    });
+
     const contextKeys = [
         "loc",
         "env",
@@ -1233,20 +1208,6 @@ describe("Errors from custom functions", () => {
     });
 
     test("does not wrap errors raised through ctx.fail", async () => {
-        const error = await getRejection(
-            evalSource("value = fail()", {
-                modifiers: {
-                    fail(_args, ctx) {
-                        return ctx.fail("custom failure");
-                    },
-                },
-            }),
-        );
-        expect(error.code).toBe("eval.custom");
-        expect(error.message).toMatch(/custom failure/);
-    });
-
-    test("ctx.fail accepts a plain message", async () => {
         const error = await getRejection(
             evalSource("value = fail()", {
                 modifiers: {

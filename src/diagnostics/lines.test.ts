@@ -69,7 +69,7 @@ describe("LineIndex", () => {
         expect(index.locationAt(0)).toStrictEqual({ offset: 0, row: 1, col: 1 });
     });
 
-    test("supports forward lookups on one long line", () => {
+    test("supports lookups in any order on one long line", () => {
         const index = new LineIndex("x".repeat(1000));
 
         expect(index.locationAt(0)).toStrictEqual({ offset: 0, row: 1, col: 1 });

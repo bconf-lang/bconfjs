@@ -322,70 +322,64 @@ describe("End positions", () => {
         );
     });
 
-    test("every child range is inside its parent and siblings do not overlap", () => {
-        const sources = [
-            'a = 1\nb = "two"\n',
-            'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
-            'value = [1, "two", true, null, [3]]',
-            'value = trim(lower(" X "), 2)',
-            'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
-            "value = { ...$base, ...{ a = 1 } }",
-            "@import [1, 2] { $host }\nnext = 1\n",
-            'value = "Hello, ${$name} ${trim(" x ")} ${(true => "a" | "b")}"',
-            'value = """line one\r\nline two ${$x}"""',
-            'foo[0].bar["key"] = $config.hosts[1].name',
-            String.raw`value = "\n\u0041"`,
-            "// lead\nvalue = 1 // tail\n// footer\n",
-            "value = ",
-            "= 1\n",
-            "value = [1, =, 2]",
-            "value = { a = 1",
-            "value = trim(1 2)",
-            "value = (true => 1",
-            'value = "unterminated',
-            "value[abc] = 1",
-            'value = "${$x"',
-            "a = 1 b = 2",
-            "// first\x7Fsecond\nkey = 1\n",
-            "value = [1,,2]",
-            "value = { = 1 }",
-            'value = (1 => "a" | "b")',
-            "value[0 // comment",
-            "a = [1, 2",
-            "a = [1, 2\nb = 3\nc = 4",
-            "a = [1,\nb = 2",
-            "a = [1 2, 3]",
-            "a = f(1, 2\nb = 3",
-            "a = (true => 1 | $x\nb = 3",
-            "a = f([1, 2)\nb = 3",
-            "s {\n a = [1, 2\n}\nb = 3",
-            's {\n host = "x"\n port = 1',
-            "a = [{ b = 1 ]\nc = 2",
-            "foo[0 = 1\nb = 2",
-            "@use [1, 2\nb = 3",
-            'a = "${f(1}"',
-            "a = [1, // one\n// two\n2",
-            "a = [1, 2 = // note\nb = 3",
-        ];
-
-        for (const source of sources) {
-            assertEndPositionRanges(source, parseWithEnds(source));
-        }
+    test.each([
+        'a = 1\nb = "two"\n',
+        'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
+        'value = [1, "two", true, null, [3]]',
+        'value = trim(lower(" X "), 2)',
+        'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
+        "value = { ...$base, ...{ a = 1 } }",
+        "@import [1, 2] { $host }\nnext = 1\n",
+        'value = "Hello, ${$name} ${trim(" x ")} ${(true => "a" | "b")}"',
+        'value = """line one\r\nline two ${$x}"""',
+        'foo[0].bar["key"] = $config.hosts[1].name',
+        String.raw`value = "\n\u0041"`,
+        "// lead\nvalue = 1 // tail\n// footer\n",
+        "value = ",
+        "= 1\n",
+        "value = [1, =, 2]",
+        "value = { a = 1",
+        "value = trim(1 2)",
+        "value = (true => 1",
+        'value = "unterminated',
+        "value[abc] = 1",
+        'value = "${$x"',
+        "a = 1 b = 2",
+        "// first\x7Fsecond\nkey = 1\n",
+        "value = [1,,2]",
+        "value = { = 1 }",
+        'value = (1 => "a" | "b")',
+        "value[0 // comment",
+        "a = [1, 2",
+        "a = [1, 2\nb = 3\nc = 4",
+        "a = [1,\nb = 2",
+        "a = [1 2, 3]",
+        "a = f(1, 2\nb = 3",
+        "a = (true => 1 | $x\nb = 3",
+        "a = f([1, 2)\nb = 3",
+        "s {\n a = [1, 2\n}\nb = 3",
+        's {\n host = "x"\n port = 1',
+        "a = [{ b = 1 ]\nc = 2",
+        "foo[0 = 1\nb = 2",
+        "@use [1, 2\nb = 3",
+        'a = "${f(1}"',
+        "a = [1, // one\n// two\n2",
+        "a = [1, 2 = // note\nb = 3",
+    ])("every child range is inside its parent and siblings do not overlap for %j", (source) => {
+        assertEndPositionRanges(source, parseWithEnds(source));
     });
 
-    test("leaves every node without an end property when the option is off", () => {
-        const sources = [
-            'a = 1\nb = "two"\n',
-            'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
-            'value = [1, "two", true, null, [3]]',
-            'value = trim(lower(" X "), 2)',
-            'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
-            "value = { ...$base\n ...{ a = 1 }\n }",
-            "@import [1, 2] { $host }\nnext = 1\n",
-            'value = "Hello, ${$name}"',
-            "a[0] = 1",
-        ];
-
+    test.each([
+        'a = 1\nb = "two"\n',
+        'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
+        'value = [1, "two", true, null, [3]]',
+        'value = trim(lower(" X "), 2)',
+        'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
+        "value = { ...$base\n ...{ a = 1 }\n }",
+        "@import [1, 2] { $host }\nnext = 1\n",
+        'value = "Hello, ${$name}"',
+        "a[0] = 1",
+    ])("leaves every node without an end property when the option is off for %j", (source) => {
         const visit = (value: unknown): void => {
             if (Array.isArray(value)) {
                 for (const item of value) {
@@ -404,8 +398,6 @@ describe("End positions", () => {
             }
         };
 
-        for (const source of sources) {
-            visit(parse(source));
-        }
+        visit(parse(source));
     });
 });

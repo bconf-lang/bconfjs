@@ -49,13 +49,15 @@ describe("describeToken", () => {
     });
 });
 
-test("describeNode describes nodes by their type", () => {
-    expect(describeNode({ type: "string" })).toBe("a string");
-    expect(describeNode({ type: "int", value: 1 })).toBe("int (1)");
-    expect(describeNode({ type: "float", value: 1.5 })).toBe("float (1.5)");
-    expect(describeNode({ type: "boolean", value: true })).toBe("boolean (true)");
-    expect(describeNode({ type: "null" })).toBe("null");
-    expect(describeNode({ type: "array" })).toBe("an array");
-    expect(describeNode({ type: "block" })).toBe("a block");
-    expect(describeNode({ type: "variable" })).toBe("a value of type `variable`");
+describe("describeNode", () => {
+    test("describes nodes by their type", () => {
+        expect(describeNode({ type: "string" })).toBe("a string");
+        expect(describeNode({ type: "int", value: 1 })).toBe("int (1)");
+        expect(describeNode({ type: "float", value: 1.5 })).toBe("float (1.5)");
+        expect(describeNode({ type: "boolean", value: true })).toBe("boolean (true)");
+        expect(describeNode({ type: "null" })).toBe("null");
+        expect(describeNode({ type: "array" })).toBe("an array");
+        expect(describeNode({ type: "block" })).toBe("a block");
+        expect(describeNode({ type: "variable" })).toBe("a value of type `variable`");
+    });
 });

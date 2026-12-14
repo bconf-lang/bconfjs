@@ -11,12 +11,6 @@ import type {
     ResolvedValue,
 } from "./types.d.ts";
 
-function delay(milliseconds: number): Promise<void> {
-    return new Promise((resolve) => {
-        setTimeout(resolve, milliseconds);
-    });
-}
-
 // `/1` imports `/2`, and so on up to `/last`.
 function makeImportChain(last: number): FileLoader {
     const files = Array.from({ length: last }, (_, index) => [
@@ -45,6 +39,28 @@ function makeDeepValue(): ResolvedValue {
     }
 
     return value;
+}
+
+// Returns a function that resolves once it has been called twice, so that both callers are running
+// at the same time. It resolves with the order of the calls.
+function makeBarrier(): () => Promise<number> {
+    let calls = 0;
+    let open: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+        open = resolve;
+    });
+
+    return async () => {
+        calls += 1;
+        const order = calls;
+
+        if (order === 2) {
+            open?.();
+        }
+
+        await gate;
+        return order;
+    };
 }
 
 describe("Loading files", () => {
@@ -323,6 +339,7 @@ describe("Exports", () => {
 
 describe("Concurrent evaluation", () => {
     test("evaluates a shared file concurrently without a false circular error", async () => {
+        const both = makeBarrier();
         const files: Record<string, string> = {
             a: '@import "shared"\na = 1',
             b: '@import "shared"\nb = 1',
@@ -332,7 +349,7 @@ describe("Concurrent evaluation", () => {
             loadFile: makeLoader(files),
             directives: {
                 wait: async (): Promise<undefined> => {
-                    await delay(10);
+                    await both();
                     return undefined;
                 },
             },
@@ -345,13 +362,14 @@ describe("Concurrent evaluation", () => {
     });
 
     test("evaluates the same file concurrently from a directive", async () => {
+        const both = makeBarrier();
         const files: Record<string, string> = { "/shared": "@wait\nshared = true" };
         const opts: EvaluatorOpts = {
             filename: "/main",
             loadFile: makeLoader(files),
             directives: {
                 wait: async (): Promise<undefined> => {
-                    await delay(5);
+                    await both();
                     return undefined;
                 },
                 twice: async (_args, ctx): Promise<DirectiveResult> => {
@@ -372,27 +390,9 @@ describe("Concurrent evaluation", () => {
     });
 
     test("evaluates two documents at once without sharing variables or exports", async () => {
-        let open: (() => void) | undefined;
-        const gate = new Promise<void>((resolve) => {
-            open = (): void => resolve(undefined);
-        });
-        let waiting = 0;
-
+        const both = makeBarrier();
         const evaluator = new Evaluator({
-            modifiers: {
-                hold: async (): Promise<number> => {
-                    waiting += 1;
-                    const order = waiting;
-
-                    if (waiting === 2) {
-                        open?.();
-                    }
-
-                    // Both evaluations have to reach this call before either can finish.
-                    await gate;
-                    return order;
-                },
-            },
+            modifiers: { hold: both },
         });
 
         const source = '$name = "NAME"\n@export { $name }\nname = $name\nheld = hold()';
@@ -412,7 +412,7 @@ describe("Concurrent evaluation", () => {
 });
 
 describe("Circular files", () => {
-    test("still rejects real circular file evaluation", async () => {
+    test("rejects real circular file evaluation", async () => {
         const files: Record<string, string> = {
             "/a": '@import "/b"',
             "/b": '@import "/a"',
@@ -424,7 +424,7 @@ describe("Circular files", () => {
         expect(error.message).toBe("Circular file evaluation: /a -> /b -> /a");
     });
 
-    test("still rejects a cycle when part of it was already loaded", async () => {
+    test("rejects a cycle when part of it was already loaded", async () => {
         const files: Record<string, string> = {
             "/a": '@import "/c"\n@import "/b"',
             "/b": '@import "/c"\n@import "/a"',
@@ -499,7 +499,7 @@ describe("Import depth", () => {
         expect((await getRejection(three.load("/1"))).code).toBe("eval.too-deep");
     });
 
-    test("does not limit how many files one document imports", async () => {
+    test("does not limit how many imports one document has", async () => {
         const source = Array.from({ length: 50 }, (_, i) => `x${i} = (@import "/1")`).join("\n");
         const result = await evalSource(source, {
             maxImportDepth: 1,
@@ -538,28 +538,28 @@ describe("Engine errors", () => {
         expect(error.code).toBe("eval.too-deep");
     });
 
-    test("recognizes stack overflows from other engines", async () => {
-        const overflows = [
+    test.each([
+        [
+            "RangeError",
             Object.assign(new RangeError("Maximum call stack size exceeded"), {
                 name: "RangeError",
             }),
+        ],
+        [
+            "InternalError",
             Object.assign(new Error("too much recursion"), { name: "InternalError" }),
-        ];
+        ],
+    ])("recognizes stack overflows from a %s", async (_engine, overflow) => {
+        const value = {
+            get key(): never {
+                throw overflow;
+            },
+        };
 
-        await Promise.all(
-            overflows.map(async (overflow) => {
-                const value = {
-                    get key(): never {
-                        throw overflow;
-                    },
-                };
-
-                const error = await getRejection(
-                    evalSource("value = boom()", { modifiers: { boom: () => value } }),
-                );
-                expect(error.code).toBe("eval.too-deep");
-            }),
+        const error = await getRejection(
+            evalSource("value = boom()", { modifiers: { boom: () => value } }),
         );
+        expect(error.code).toBe("eval.too-deep");
     });
 
     test("keeps RangeErrors that are not stack overflows", async () => {

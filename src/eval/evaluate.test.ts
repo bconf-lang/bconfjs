@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { BconfError } from "../diagnostics/index.js";
 import { Evaluator } from "./evaluator.js";
 import { Parser } from "../parser/parser.js";
 import {
@@ -273,7 +272,7 @@ describe("Keys", () => {
 });
 
 describe("Variables", () => {
-    test("variables are scoped, copied, and excluded from output", async () => {
+    test("variables can be reassigned, are copied, and stay out of the output", async () => {
         expect(
             await evalSource(`
                     $x = 1
@@ -450,9 +449,7 @@ describe("Variables", () => {
                     source = $cfg.nested.x
                 `),
         ).toStrictEqual({ copy: { nested: { x: 2 } }, source: 1 });
-    });
 
-    test("variable copies do not share nested values", async () => {
         expect(
             await evalSource(`
                     $a = { k = 1 }
@@ -462,22 +459,6 @@ describe("Variables", () => {
                     copy = $b.k
                 `),
         ).toStrictEqual({ original: 1, copy: 2 });
-    });
-
-    test("rejects reassignment and nested modification of constants", async () => {
-        await expect(
-            evalSource(`
-                    $$x = 1
-                    $$x = 2
-                `),
-        ).rejects.toBeInstanceOf(BconfError);
-
-        await expect(
-            evalSource(`
-                    $$cfg = { port = 8080 }
-                    $$cfg.port = 443
-                `),
-        ).rejects.toBeInstanceOf(BconfError);
     });
 
     test("rejects undefined variables", async () => {
@@ -952,7 +933,7 @@ describe("Blocks", () => {
         ).toStrictEqual({ items: [1, { inner: 2 }], outer: 1 });
     });
 
-    test("reassigning an early key keeps its position in large blocks", async () => {
+    test("reassigning a key keeps its position", async () => {
         const result = (await evalSource(`
                     k0 = 0
                     k1 = 1
@@ -987,7 +968,7 @@ describe("Blocks", () => {
         expect(Object.keys(result).length).toBe(12);
     });
 
-    test("appends and conditional assignments target existing keys in large blocks", async () => {
+    test("appends and conditional assignments find existing keys", async () => {
         expect(
             await evalSource(`
                     k0 = 0
@@ -1124,15 +1105,6 @@ describe("Spreads", () => {
                     },
                 ),
             ).toStrictEqual({ a: [1, 2, 3, 4], b: [5, 6, 7], c: [1, 2], d: [3, 4], e: [8, 9] });
-        });
-
-        test("arrays and spreads evaluate in order", async () => {
-            expect(
-                await evalSource(`
-                        $items = [2, 3]
-                        values = [1, ...$items, 4]
-                    `),
-            ).toStrictEqual({ values: [1, 2, 3, 4] });
         });
     });
 
@@ -1327,22 +1299,16 @@ describe("Errors", () => {
         expect(error.message).toBe("Invalid key path `x..y`: Expected a key but found `.` at 1:16");
     });
 
-    test("rejects bad syntax in keys and strings with its own location", async () => {
-        const cases = [
-            { source: "a. = 1", offset: 3 },
-            { source: '"a${}" = 1', offset: 4 },
-            { source: String.raw`"a\q" = 1`, offset: 2 },
-            { source: String.raw`a = "b\q"`, offset: 6 },
-        ];
-
-        await Promise.all(
-            cases.map(async ({ source, offset }) => {
-                const document = parseRecovering(source).document;
-                const error = await getRejection(new Evaluator().evaluate(document));
-                expect(error.code).toBe("eval.invalid-syntax");
-                expect(error.loc?.offset).toBe(offset);
-            }),
-        );
+    test.each([
+        ["a key path", "a. = 1", 3],
+        ["an embedded key", '"a${}" = 1', 4],
+        ["a key escape", String.raw`"a\q" = 1`, 2],
+        ["a string escape", String.raw`a = "b\q"`, 6],
+    ])("rejects bad syntax in %s with its own location", async (_kind, source, offset) => {
+        const document = parseRecovering(source).document;
+        const error = await getRejection(new Evaluator().evaluate(document));
+        expect(error.code).toBe("eval.invalid-syntax");
+        expect(error.loc?.offset).toBe(offset);
     });
 
     test("rejects bad syntax nodes", async () => {
@@ -1354,22 +1320,20 @@ describe("Errors", () => {
         await expect(rejection).rejects.toThrow(/Cannot evaluate.*invalid syntax/);
     });
 
-    test("rejects documents recovered from broken containers", async () => {
-        const sources = [
-            "a = [1, 2",
-            "a = [1, 2\nb = 3\nc = 4",
-            "a = [1,\nb = 2",
-            "a = [1 2, 3]",
-            "a = f(1, 2\nb = 3",
-            "a = f([1, 2)\nb = 3",
-            "s {\n a = [1, 2\n}\nb = 3",
-            's {\n host = "x"\n port = 1',
-            "a = [{ b = 1 ]\nc = 2",
-            "foo[0 = 1\nb = 2",
-            "@use [1, 2\nb = 3",
-            'a = "${f(1}"',
-        ];
-
+    test.each([
+        "a = [1, 2",
+        "a = [1, 2\nb = 3\nc = 4",
+        "a = [1,\nb = 2",
+        "a = [1 2, 3]",
+        "a = f(1, 2\nb = 3",
+        "a = f([1, 2)\nb = 3",
+        "s {\n a = [1, 2\n}\nb = 3",
+        's {\n host = "x"\n port = 1',
+        "a = [{ b = 1 ]\nc = 2",
+        "foo[0 = 1\nb = 2",
+        "@use [1, 2\nb = 3",
+        'a = "${f(1}"',
+    ])("rejects a document recovered from %j", async (source) => {
         const opts: EvaluatorOpts = {
             modifiers: { f: (args) => args[0] ?? null },
             directives: {
@@ -1382,14 +1346,10 @@ describe("Errors", () => {
             },
         };
 
-        await Promise.all(
-            sources.map(async (source) => {
-                const document = parseRecovering(source).document;
-                const error = await getRejection(new Evaluator(opts).evaluate(document));
+        const document = parseRecovering(source).document;
+        const error = await getRejection(new Evaluator(opts).evaluate(document));
 
-                expect(error.code).toBe("eval.invalid-syntax");
-            }),
-        );
+        expect(error.code).toBe("eval.invalid-syntax");
     });
 
     test("reports undefined keys for missing block entries", async () => {

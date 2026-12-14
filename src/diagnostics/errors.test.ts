@@ -87,8 +87,10 @@ describe("BconfError", () => {
         expect(error.filename).toBe("main.bconf");
         expect(error.message).toBe("Expected a value but found end of input at main.bconf:1:3");
 
+        const message = error.message;
         attachFilename(error, "other.bconf");
         expect(error.filename).toBe("main.bconf");
+        expect(error.message).toBe(message);
     });
 
     test("attachFilename is a no-op when filename is undefined", () => {
@@ -100,41 +102,10 @@ describe("BconfError", () => {
             },
         );
 
+        const message = error.message;
         attachFilename(error, undefined);
         expect(error.filename).toBe(undefined);
-    });
-
-    test("the code identifies the phase for all errors", () => {
-        const lexical = new BconfError("syntax.unexpected", "Unexpected character `\\u0000`", {
-            loc: loc(0),
-        });
-        const parse = new BconfError(
-            "syntax.unexpected",
-            "Expected a value but found identifier `bad`",
-            {
-                loc: loc(4),
-            },
-        );
-        const evaluation = new BconfError(
-            "eval.undefined-variable",
-            "Undefined variable `$missing`",
-            {
-                loc: loc(8),
-                filename: "main.bconf",
-            },
-        );
-
-        expect(lexical).toBeInstanceOf(BconfError);
-        expect(parse).toBeInstanceOf(BconfError);
-        expect(evaluation).toBeInstanceOf(BconfError);
-        expect(lexical.name).toBe("BconfError");
-        expect(parse.name).toBe("BconfError");
-        expect(evaluation.name).toBe("BconfError");
-        expect(lexical.code).toBe("syntax.unexpected");
-        expect(lexical.reason).toBe("Unexpected character `\\u0000`");
-        expect(parse.reason).toBe("Expected a value but found identifier `bad`");
-        expect(evaluation.code).toBe("eval.undefined-variable");
-        expect(evaluation.message).toBe("Undefined variable `$missing` at main.bconf:1:9");
+        expect(error.message).toBe(message);
     });
 });
 

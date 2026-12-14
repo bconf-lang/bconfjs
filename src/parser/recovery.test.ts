@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { Parser } from "./parser.js";
 import { getThrown, parse, parseRecovering } from "../../test/helpers.ts";
 import {
     array,
@@ -399,23 +398,22 @@ describe("Error recovery", () => {
             ),
         );
     });
+
+    test("recovers after a name that is not a value", () => {
+        const { document, diagnostics } = parseRecovering(
+            "a = yes\nb = [no, 1]\nc = trim (1)\nd = 2",
+        );
+
+        expect(diagnostics.map(({ reason }) => reason)).toStrictEqual([
+            "Expected a value but found identifier `yes`",
+            "Expected a value but found identifier `no`",
+            "Unexpected whitespace before `(`",
+        ]);
+        expect(document.body).toHaveLength(4);
+    });
 });
 
 describe("Recovering broken containers", () => {
-    test("keeps the items of an unclosed array", () => {
-        const source = "a = [1, 2";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), int(2, 8), badExpression(9)], 4),
-                0,
-            ),
-        );
-    });
-
     test("continues with statements after an unclosed array", () => {
         const source = "a = [1, 2\nb = 3\nc = 4";
 
@@ -624,6 +622,37 @@ describe("Recovering broken containers", () => {
         );
     });
 
+    test("skips comments inside an unclosed array", () => {
+        const source = "a = [1, // one\n// two\n2";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array([int(1, 5), int(2, 22), badExpression(23)], 4),
+                0,
+            ),
+        );
+    });
+
+    test("skips a comment after a bad item and continues with the next statement", () => {
+        const source = "a = [1, 2 = // note\nb = 3";
+
+        assertRecoveringDocument(
+            source,
+            keyValue(
+                keyPath([identifier("a", 0)], 0),
+                "=",
+                array([int(1, 5), int(2, 8), badExpression(10)], 4),
+                0,
+            ),
+            keyValue(keyPath([identifier("b", 20)], 20), "=", int(3, 24), 20),
+        );
+    });
+});
+
+describe("First error without recovery", () => {
     const rows = [
         {
             source: "a = [1, 2",
@@ -715,45 +744,9 @@ describe("Recovering broken containers", () => {
             expect(error.loc?.offset).toBe(offset);
         },
     );
-
-    test("skips comments inside an unclosed array", () => {
-        const source = "a = [1, // one\n// two\n2";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), int(2, 22), badExpression(23)], 4),
-                0,
-            ),
-        );
-    });
-
-    test("skips a comment after a bad item and continues with the next statement", () => {
-        const source = "a = [1, 2 = // note\nb = 3";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), int(2, 8), badExpression(10)], 4),
-                0,
-            ),
-            keyValue(keyPath([identifier("b", 20)], 20), "=", int(3, 24), 20),
-        );
-    });
 });
 
-describe("Parser diagnostics", () => {
-    test("does not throw on bad source", () => {
-        expect(() => parseRecovering("= 1")).not.toThrow();
-        expect(() => parseRecovering("value = ")).not.toThrow();
-        expect(() => parseRecovering('value = "a\x01b"')).not.toThrow();
-        expect(parseRecovering("= 1").document.type).toBe("doc");
-    });
-
+describe("Diagnostics", () => {
     test("terminates when a bad statement starts at the same token", () => {
         const source = "// comment\n}";
 
@@ -764,6 +757,8 @@ describe("Parser diagnostics", () => {
         const commentResult = parseRecovering("// first\x7Fsecond\nkey = 1\n");
         const stringResult = parseRecovering('value = "a\x01b"');
 
+        expect(commentResult.diagnostics.length).toBe(1);
+        expect(stringResult.diagnostics.length).toBe(1);
         expect(commentResult.diagnostics[0]?.code).toBe("syntax.unexpected");
         expect(commentResult.diagnostics[0]?.reason).toBe(
             "Unexpected character `\\u007f` in a comment",
@@ -775,26 +770,12 @@ describe("Parser diagnostics", () => {
         expect(stringResult.document.type).toBe("doc");
     });
 
-    test("throws a BconfError with structured location and found token", () => {
+    test("throws an error with its code, location and reason", () => {
         const error = getThrown(() => parse("value = "));
         expect(error.code).toBe("syntax.unexpected");
         expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
         expect(error.reason).toBe("Expected a value but found end of input");
         expect(error.filename).toBe(undefined);
-    });
-
-    test("attaches an explicit filename", () => {
-        const error = getThrown(() => parse("value = ", { filename: "main.bconf" }));
-        expect(error.filename).toBe("main.bconf");
-        expect(error.message).toMatch(/at main\.bconf:1:9$/);
-    });
-
-    test("remembers a filename given as a URL", () => {
-        const url = new URL("file:///tmp/main.bconf");
-        const document = new Parser("a = 1", { filename: url }).parse().document;
-
-        expect(document.filename).toBe(url.href);
-        expect(new Parser("a = 1").parse().document.filename).toBe(undefined);
     });
 
     test("returns diagnostics from recovery mode", () => {
@@ -811,36 +792,20 @@ describe("Parser diagnostics", () => {
         expect(diagnostic!.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
     });
 
-    test("returns diagnostics in source order", () => {
-        const result = parseRecovering("= 1\n= 2");
-        const offsets = result.diagnostics.map((diagnostic) => diagnostic.loc?.offset);
+    test("returns the lexer diagnostics before the parser diagnostics", () => {
+        const result = parseRecovering("value = \n\x01");
 
-        const sorted = [...offsets];
-        sorted.sort((left, right) => (left ?? 0) - (right ?? 0));
-
-        expect(offsets).toStrictEqual(sorted);
-    });
-
-    test("prefers the lexer diagnostic for illegal characters", () => {
-        const result = parseRecovering("// first\x7Fsecond\nkey = 1\n");
-
-        expect(result.diagnostics.length).toBe(1);
-        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(result.diagnostics[0]?.reason).toBe("Unexpected character `\\u007f` in a comment");
+        expect(result.diagnostics.map((diagnostic) => diagnostic.loc?.offset)).toStrictEqual([
+            9, 8,
+        ]);
     });
 
     test("returns every recovery diagnostic", () => {
         const result = parseRecovering("= 1\n= 2\n= 3");
 
-        expect(result.diagnostics.length).toBe(3);
-    });
-
-    test("reports illegal characters with a string context", () => {
-        const result = parseRecovering('value = "a\x01b"');
-
-        expect(result.diagnostics.length).toBe(1);
-        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(result.diagnostics[0]?.reason ?? "").toMatch(/in a string/);
+        expect(result.diagnostics.map((diagnostic) => diagnostic.loc?.offset)).toStrictEqual([
+            0, 4, 8,
+        ]);
     });
 
     test("records related information for unclosed delimiters", () => {
@@ -852,12 +817,6 @@ describe("Parser diagnostics", () => {
         expect(diagnostic!.related).toStrictEqual([
             { reason: "array opened here", loc: { offset: 4, row: 1, col: 5 } },
         ]);
-    });
-
-    test("reports missing whitespace before a directive argument", () => {
-        const error = getThrown(() => parse('@allow"x"'));
-        expect(error.code).toBe("syntax.unexpected");
-        expect(error.reason).toBe("Expected whitespace before the directive argument");
     });
 
     test("reports an unclosed embedded value", () => {

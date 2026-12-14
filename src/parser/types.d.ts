@@ -30,11 +30,20 @@ export type ParserOpts = {
      * @default 256
      */
     maxDepth?: number;
+
+    /**
+     * Whether or not nodes and the document should have the comments around them, and the tokens
+     * should include them. This uses more memory, so only turn it on for tools that show or keep
+     * comments. Errors are the same either way.
+     *
+     * @default false
+     */
+    comments?: boolean;
 };
 
 export type ParseResult = {
     document: DocumentNode;
-    /** Every token in the source, in order. */
+    /** The tokens of the source, in order. Those of comments need the `comments` option. */
     tokens: Token[];
     /** Lexer diagnostics followed by parser diagnostics. Empty unless `recover` is set. */
     diagnostics: Diagnostic[];

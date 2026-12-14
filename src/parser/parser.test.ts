@@ -58,14 +58,14 @@ type DocumentCommented = {
 };
 
 function parse(source: string, opts?: ParserOpts): DocumentNode {
-    return new Parser(source, opts).parse().document;
+    return new Parser(source, { comments: true, ...opts }).parse().document;
 }
 
 function parseRecovering(
     input: string,
     opts?: { filename?: string | undefined; maxDepth?: number },
 ): { document: DocumentNode; diagnostics: Diagnostic[] } {
-    const parser = new Parser(input, { ...opts, recover: true });
+    const parser = new Parser(input, { ...opts, recover: true, comments: true });
     const { document, diagnostics } = parser.parse();
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
     return { document, diagnostics };
@@ -187,6 +187,53 @@ describe("Parsing", () => {
 
         expect(parser.parse().tokens).toStrictEqual(
             new Lexer(source, { recover: true }).tokenize().tokens,
+        );
+    });
+
+    test("leaves out comments by default", () => {
+        const source = "// one\na = [1, // two\n2] // three";
+        const { document, tokens } = new Parser(source).parse();
+
+        expect(document).toStrictEqual(
+            createDocumentNode(
+                [
+                    keyValue(
+                        keyPath([identifier("a", 7)], 7),
+                        "=",
+                        array([int(1, 12), int(2, 22)], 11),
+                        7,
+                    ),
+                ],
+                source,
+                0,
+            ),
+        );
+        expect(tokens.map((token) => token.type)).not.toContain("Comment");
+    });
+
+    test.each([
+        "port = // todo",
+        "port = // todo\nhost = 1",
+        "port = [1, // todo",
+        "port = [1 // todo\n2]",
+        "port = trim// todo\n",
+        "port = (true => // todo",
+        "a.// todo",
+        "...// todo",
+        "a b // todo",
+        "a[1 // todo\n= 2",
+        'a = "${ // todo\n"',
+    ])("reports the same errors in %j with and without comments", (source) => {
+        const plain = new Parser(source, { recover: true }).parse();
+        const commented = new Parser(source, { recover: true, comments: true }).parse();
+
+        expect(plain.diagnostics).not.toStrictEqual([]);
+        expect(plain.diagnostics).toStrictEqual(commented.diagnostics);
+    });
+
+    test("names a comment that is found instead of a value", () => {
+        expect(() => new Parser("port = // todo\n").parse()).toThrow(
+            "Expected a value but found a comment at 1:8",
         );
     });
 
@@ -4426,7 +4473,8 @@ const endPositionCommentKeys = new Set([
 type EndPositionNode = { type: string; start: number; end?: number };
 
 function parseWithEnds(source: string): DocumentNode {
-    return new Parser(source, { recover: true, endPositions: true }).parse().document;
+    return new Parser(source, { recover: true, endPositions: true, comments: true }).parse()
+        .document;
 }
 
 function nodeAt(root: unknown, path: (string | number)[]): EndPositionNode {

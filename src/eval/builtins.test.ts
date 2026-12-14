@@ -7,8 +7,8 @@ import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     const document = new Parser(source).parse().document;
-    const { result: value } = await new Evaluator(opts).evaluate(document);
-    return value;
+    const { result } = await new Evaluator(opts).evaluate(document);
+    return result;
 }
 
 /**

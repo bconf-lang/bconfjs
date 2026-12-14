@@ -55,8 +55,8 @@ function parse(source: string): DocumentNode {
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     const document = parse(source);
-    const { result: value } = await new Evaluator(opts).evaluate(document);
-    return value;
+    const { result } = await new Evaluator(opts).evaluate(document);
+    return result;
 }
 
 // Parses source text with both stages recovering, the way the old recovering `parse` did.
@@ -283,13 +283,13 @@ describe("File evaluation", () => {
             loadFile: makeLoader({ "/many": source }),
         });
 
-        const { result: value } = await evaluator.evaluate<Record<string, number>>(
+        const { result } = await evaluator.evaluate<Record<string, number>>(
             parse('@import "/many"'),
         );
 
-        expect(Object.keys(value)).toHaveLength(keys);
-        expect(value.key0).toBe(0);
-        expect(value.key149999).toBe(149_999);
+        expect(Object.keys(result)).toHaveLength(keys);
+        expect(result.key0).toBe(0);
+        expect(result.key149999).toBe(149_999);
     });
 
     test("locates evaluation errors in an imported file", async () => {
@@ -2258,11 +2258,11 @@ describe("Directives", () => {
             test("shares the root, variables and exports of the calling document", async () => {
                 const part = '$$shared = $base\n@export { $$shared }\ncopy = ref("a")';
                 const evaluator = new Evaluator(returningDocument(part, "/dir/part.bconf"));
-                const { result: value, exports } = await evaluator.evaluate(
+                const { result, exports } = await evaluator.evaluate(
                     parse("$base = 2\na = 1\n@part\nb = $$shared"),
                 );
 
-                expect(value).toStrictEqual({ a: 1, copy: 1, b: 2 });
+                expect(result).toStrictEqual({ a: 1, copy: 1, b: 2 });
                 expect(exports).toStrictEqual(new Map([["$$shared", 2]]));
             });
 

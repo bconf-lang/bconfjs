@@ -166,6 +166,8 @@ describe("quoteLiteral", () => {
     test("escapes control characters", () => {
         expect(quoteLiteral("\x00")).toBe("`\\u0000`");
         expect(quoteLiteral("\x7f")).toBe("`\\u007f`");
+        expect(quoteLiteral("\x80\x9f")).toBe("`\\u0080\\u009f`");
+        expect(quoteLiteral("\xa0")).toBe("`\xa0`");
     });
 
     test("escapes newlines, carriage returns, and tabs", () => {

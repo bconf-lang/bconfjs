@@ -180,10 +180,7 @@ const ESCAPES = new Map([
     ["t", "\t"],
 ]);
 
-/**
- * Parses the source of one document. The arrays in its nodes are copied once they are complete,
- * because an array that was pushed to keeps room for about 17 more items.
- */
+/** Parses the source of one document. */
 export class Parser {
     /** @type {string} */ #source;
     /** @type {ParserOpts} */ #opts;
@@ -702,6 +699,7 @@ function readStatements(cursor, { close }) {
         }
     }
 
+    // Copying it frees the room that `push` reserved for more items.
     return body.slice();
 }
 
@@ -757,7 +755,7 @@ function readKeyValue(cursor) {
  */
 function readKeyPath(cursor) {
     const start = cursor.peek().offset;
-    return cursor.finish({ type: "keyPath", segments: readSegments(cursor).slice(), start });
+    return cursor.finish({ type: "keyPath", segments: readSegments(cursor), start });
 }
 
 /**
@@ -774,20 +772,20 @@ function readSegments(cursor) {
         const isDot = type === "Dot";
 
         if (!isDot && type !== "LeftSquareBracket") {
-            return segments;
+            break;
         }
 
         if (segments.length >= cursor.maxDepth) {
             segments.push(
                 cursor.fail("syntax.too-deep", `Nesting is deeper than ${cursor.maxDepth} levels`),
             );
-            return segments;
+            break;
         }
 
         if (cursor.isAfterGap()) {
             const position = isDot ? "before `.`" : "before `[`";
             segments.push(cursor.fail("syntax.unexpected", `Unexpected whitespace ${position}`));
-            return segments;
+            break;
         }
 
         if (!isDot) {
@@ -799,11 +797,14 @@ function readSegments(cursor) {
 
         if (cursor.isAfterGap()) {
             segments.push(cursor.fail("syntax.unexpected", "Unexpected whitespace after `.`"));
-            return segments;
+            break;
         }
 
         segments.push(readKey(cursor));
     }
+
+    // Copying it frees the room that `push` reserved for more items.
+    return segments.slice();
 }
 
 /**
@@ -913,7 +914,7 @@ function readValueOfType(cursor, token) {
         case "Variable":
             return cursor.finish({
                 type: "variable",
-                segments: readSegments(cursor).slice(),
+                segments: readSegments(cursor),
                 start: token.offset,
             });
         case "Identifier":
@@ -1106,6 +1107,7 @@ function readDirective(cursor) {
     return cursor.finish({
         type: "directive",
         name: name.literal,
+        // Copying it frees the room that `push` reserved for more items.
         args: args.slice(),
         start: name.offset,
     });
@@ -1177,6 +1179,7 @@ function readList(cursor, list, readItem, badItem) {
     }
 
     cursor.leave();
+    // Copying it frees the room that `push` reserved for more items.
     return items.slice();
 }
 
@@ -1228,6 +1231,7 @@ function readString(cursor) {
                 cursor.advance();
                 return cursor.finish({
                     type: "string",
+                    // Copying it frees the room that `push` reserved for more items.
                     chunks: chunks.slice(),
                     isMulti: open.type === "TripleQuote",
                     start: open.offset,

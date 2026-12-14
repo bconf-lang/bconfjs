@@ -22,7 +22,7 @@
 
 import { BconfError } from "../diagnostics/errors.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { evaluate, invalidResult, lookup } from "./evaluate.js";
+import { evaluateCustomNode, invalidResult, lookup } from "./evaluate.js";
 import { fromPlain, toNode, toPlain } from "./values.js";
 
 /**
@@ -133,8 +133,8 @@ function functionContext(node, scope) {
             const value = await lookup(path, { node, scope });
             return value === undefined ? undefined : toPlain(value);
         },
-        evaluate: async (expression) => toNode(await evaluate(expression, scope), node.start),
-        resolve: async (expression) => toPlain(await evaluate(expression, scope)),
+        evaluate: async (value) => toNode(await evaluateCustomNode(value, node, scope), node.start),
+        resolve: async (value) => toPlain(await evaluateCustomNode(value, node, scope)),
         toNode: (value) =>
             toNode(
                 fromPlain(value, (actual) => invalidResult(node, "a plain value", actual, scope)),

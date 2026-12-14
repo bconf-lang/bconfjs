@@ -341,13 +341,7 @@ async function evaluateDirective(node, scope) {
         return result;
     }
 
-    if (result.type === "doc") {
-        const block = new BlockValue();
-        await evaluateReturnedDocument(result, node, new Scope(block, scope, scope.source));
-        return block;
-    }
-
-    return evaluate(result, scope);
+    return evaluateCustomNode(result, node, scope);
 }
 
 /**
@@ -377,7 +371,7 @@ async function evaluateDirectiveStatement(node, scope) {
     }
 
     if (result.type === "doc") {
-        return evaluateReturnedDocument(result, node, scope);
+        return evaluateCustomDocument(result, node, scope);
     }
 
     if (result.type === "block") {
@@ -388,20 +382,34 @@ async function evaluateDirectiveStatement(node, scope) {
 }
 
 /**
- * Evaluates a document that a custom directive returned. One with a filename reports errors and
+ * Evaluates a node that comes from a custom function. A document becomes a block.
+ *
+ * @param {Expression | DocumentNode} node
+ * @param {ModifierNode | DirectiveNode} call
+ * @param {Scope} scope
+ * @returns {Promise<Value>}
+ */
+export async function evaluateCustomNode(node, call, scope) {
+    if (node.type !== "doc") {
+        return evaluate(node, scope);
+    }
+
+    const block = new BlockValue();
+    await evaluateCustomDocument(node, call, new Scope(block, scope, scope.source));
+    return block;
+}
+
+/**
+ * Evaluates a document that comes from a custom function. One with a filename reports errors and
  * resolves imports as that file. The offsets of one without a filename mean nothing to the reader,
  * so its errors point at the call.
  *
  * @param {DocumentNode} document
- * @param {DirectiveNode} call
+ * @param {ModifierNode | DirectiveNode} call
  * @param {Scope} scope
  * @returns {Promise<void>}
  */
-function evaluateReturnedDocument(
-    { body, source: text, filename },
-    call,
-    { block, parent, source },
-) {
+function evaluateCustomDocument({ body, source: text, filename }, call, { block, parent, source }) {
     const { evaluator, chain, locate } = source;
     const lines = new LineIndex(text);
     const returned =

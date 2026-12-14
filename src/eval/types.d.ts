@@ -67,10 +67,10 @@ export type FunctionContext = {
     fail(message: string, opts?: { related?: RelatedInformation[]; cause?: unknown }): never;
     /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
     lookup(path: string): Promise<ResolvedValue | undefined>;
-    /** Evaluates an expression and returns the evaluated node. */
-    evaluate(node: Expression): Promise<EvaluatedValue>;
-    /** Evaluates an expression and returns the plain value. */
-    resolve(node: Expression): Promise<ResolvedValue>;
+    /** Evaluates an expression or document and returns the evaluated node. */
+    evaluate(node: Expression | DocumentNode): Promise<EvaluatedValue>;
+    /** Evaluates an expression or document and returns the plain value. */
+    resolve(node: Expression | DocumentNode): Promise<ResolvedValue>;
     /** Converts a plain value to an evaluated node that starts at the call location. */
     toNode(value: ResolvedValue): EvaluatedValue;
 };

@@ -152,8 +152,9 @@ Both kinds of function get the same context as their second argument:
   `fail(message, opts?)`, `lookup(path)`. `loc` is computed only when it is read. `fail` throws a
   `BconfError` with code `"eval.custom"`. `lookup` reads a key path from the document root and
   returns a plain value, or `undefined` when the key does not exist.
-- `evaluate(node)` returns the evaluated node, `resolve(node)` returns the plain value,
-  and `toNode(value)` converts a plain value to a node that starts at the call's location.
+- `evaluate(node)` evaluates an expression or document and returns a node, `resolve(node)` does the
+  same and returns a plain value, and `toNode(value)` converts a plain value to a node that starts
+  at the call's location.
 
 ### Subpath API
 

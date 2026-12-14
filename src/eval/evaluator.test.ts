@@ -257,6 +257,19 @@ describe("File evaluation", () => {
         expect(calls).toBe(6);
     });
 
+    test("gives nested imports the custom functions of the evaluator", async () => {
+        const opts: EvaluatorOpts = {
+            loadFile: makeLoader({
+                "/a": '@import "/b"',
+                "/b": "value = double(2)\n@mark",
+            }),
+            modifiers: { double: ([value]) => (value as number) * 2 },
+            directives: { mark: (_args, ctx) => ctx.toNode({ marked: true }) },
+        };
+
+        expect(await evalSource('@import "/a"', opts)).toStrictEqual({ value: 4, marked: true });
+    });
+
     test("evaluates again after the source of an imported file changed", async () => {
         let source = "value = count()";
         let calls = 0;
@@ -1942,6 +1955,29 @@ describe("Modifiers", () => {
                 }),
             ).toStrictEqual({ block: { value: [[5, 2], "b"] } });
             expect(kinds).toStrictEqual(["int", "float"]);
+        });
+
+        test("can evaluate a stored document with the registered functions", async () => {
+            let stored = "$y = 3\na = double($x)\n@mark";
+            const opts: EvaluatorOpts = {
+                modifiers: {
+                    double: ([value]) => (value as number) * 2,
+                    read: (_args, ctx) =>
+                        ctx.resolve(
+                            new Parser(stored, { filename: "/stored.bconf" }).parse().document,
+                        ),
+                },
+                directives: { mark: (_args, ctx) => ctx.toNode({ marked: true }) },
+            };
+
+            expect(await evalSource("$x = 2\nvalue = read()", opts)).toStrictEqual({
+                value: { a: 4, marked: true },
+            });
+
+            stored = "a = 1\nb = $missing";
+            const error = await getRejection(evalSource("value = read()", opts));
+            expect(error.filename).toBe("/stored.bconf");
+            expect(error.loc).toMatchObject({ row: 2, col: 5 });
         });
 
         test("throws for unknown modifiers", async () => {

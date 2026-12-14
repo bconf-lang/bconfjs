@@ -725,8 +725,6 @@ describe("Built-in modifiers", () => {
                         h = upper("héllo")
                         i = lower("Hello World")
                         j = upper("hello world")
-                        k = lower("İSTANBUL")
-                        l = upper("straße")
                     `),
             ).toStrictEqual({
                 a: "hello",
@@ -735,18 +733,40 @@ describe("Built-in modifiers", () => {
                 d: "abc",
                 e: "ABC",
                 f: "hello",
-                g: "hÉllo",
-                h: "HéLLO",
+                g: "héllo",
+                h: "HÉLLO",
                 i: "hello world",
                 j: "HELLO WORLD",
-                k: "İstanbul",
-                l: "STRAßE",
             });
 
             await rejectSource('value = trim("x", "all")', /side must be/);
             await rejectSource("value = trim(42)", /must be a string/);
             await rejectSource("value = lower(42)", /must be a string/);
             await rejectSource("value = upper(42)", /must be a string/);
+        });
+
+        test("lower and upper use the full Unicode mappings", async () => {
+            expect(
+                await evalSource(`
+                        a = lower("ÉCOLE")
+                        b = upper("école")
+                        c = upper("straße")
+                        d = lower("ΟΔΟΣ ΣΑΣ")
+                        e = lower("ISTANBUL")
+                        f = lower("İ")
+                        g = upper("istanbul ı")
+                        h = lower("日本 1")
+                    `),
+            ).toStrictEqual({
+                a: "école",
+                b: "ÉCOLE",
+                c: "STRASSE",
+                d: "οδος σας",
+                e: "istanbul",
+                f: "i\u0307",
+                g: "ISTANBUL I",
+                h: "日本 1",
+            });
         });
 
         test("trim uses Unicode White_Space and keeps U+FEFF", async () => {

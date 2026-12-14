@@ -457,12 +457,12 @@ export const builtinModifiers = {
 
     lower(args, ctx) {
         expectArgs(ctx, args, 1);
-        return stringArg(ctx, args, 0).replace(/[A-Z]/g, (char) => char.toLowerCase());
+        return stringArg(ctx, args, 0).toLowerCase();
     },
 
     upper(args, ctx) {
         expectArgs(ctx, args, 1);
-        return stringArg(ctx, args, 0).replace(/[a-z]/g, (char) => char.toUpperCase());
+        return stringArg(ctx, args, 0).toUpperCase();
     },
 
     min: (args, ctx) => pickNumber(ctx, args, (candidate, best) => candidate < best),

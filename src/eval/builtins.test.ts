@@ -1307,7 +1307,7 @@ describe("Built-in directives", () => {
                 "/config.bconf": `host = "localhost"`,
             };
 
-            await rejectSource('@import "./config.bconf" { ...host }', /modifier name/, {
+            await rejectSource('@import "./config.bconf" { ...host }', /identifier `host`/, {
                 filename: "/main.bconf",
                 loadFile: makeLoader(files),
             });

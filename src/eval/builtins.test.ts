@@ -650,6 +650,7 @@ describe("Built-in modifiers", () => {
                         q = contains([null], null)
                         r = contains(["a"], "a")
                         s = len("")
+                        t = len("a😀b👍🏽")
                     `),
             ).toStrictEqual({
                 a: ["host", "port", "tls"],
@@ -677,6 +678,7 @@ describe("Built-in modifiers", () => {
                 q: true,
                 r: true,
                 s: 0,
+                t: 5,
             });
 
             await rejectSource('value = contains("hello", 1)', /must be a string/);
@@ -754,12 +756,18 @@ describe("Built-in modifiers", () => {
                         b = trim("\u0085hello", "start")
                         c = trim("hello\u0085", "end")
                         d = trim("\uFEFFhello\uFEFF", "both")
+                        e = trim(" \u0085\t ", "end")
+                        f = trim(" \n ")
+                        g = trim(" a  b ", "end")
                     `),
             ).toStrictEqual({
                 a: "hello",
                 b: "hello",
                 c: "hello",
                 d: "\uFEFFhello\uFEFF",
+                e: "",
+                f: "",
+                g: " a  b",
             });
         });
     });

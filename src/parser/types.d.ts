@@ -7,7 +7,7 @@ import type {
     StringChunk,
 } from "./ast.d.ts";
 import type { Diagnostic } from "../diagnostics/index.d.ts";
-import type { Token, TokenType } from "../lexer/index.d.ts";
+import type { TokenType } from "../lexer/index.d.ts";
 
 export type ParserOpts = {
     /**
@@ -41,9 +41,10 @@ export type ParserOpts = {
 
 export type ParseResult = {
     document: DocumentNode;
-    /** The tokens of the source, in order. */
-    tokens: Token[];
-    /** Lexer diagnostics followed by parser diagnostics. Empty unless `recover` is set. */
+    /**
+     * Lexer diagnostics followed by parser diagnostics. Empty unless `recover` is set.
+     * `parseTokens` only returns the parser's.
+     */
     diagnostics: Diagnostic[];
 };
 

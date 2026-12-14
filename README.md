@@ -135,7 +135,8 @@ Each stage of the pipeline is exposed on its own subpath:
 - `bconfjs/diagnostics`: `BconfError`, `LineIndex`, error codes and diagnostic types.
 - `bconfjs/eval`: `Evaluator`, `defaultFileLoader` and types.
 - `bconfjs/lexer`: `Lexer` and token types.
-- `bconfjs/parser`: `Parser`, its options and the AST node types. Nodes are plain objects.
+- `bconfjs/parser`: `Parser`, `parseTokens`, their options and the AST node types. Nodes are plain
+  objects.
 
 Use these for tooling that decides for itself how to lex, parse and evaluate. The caller chooses
 whether bad input throws or is collected. `recover` controls both stages and defaults to false, so
@@ -144,9 +145,6 @@ both throw by default.
 Set `endPositions: true` on the parser to add an `end` offset to every node, so
 `source.slice(node.start, node.end)` is the node's full source text. Without it nodes carry only
 `start`. A token ends at `token.offset + token.literal.length`.
-
-Nodes don't include comments. `parse()` also returns the tokens, which have one `Comment` token for
-each comment, so tools such as formatters can place them by their offsets.
 
 A `keyValue` node keeps the written form: `op` is `null` when no operator was written, as in `a`
 and `c { }`, and `value` is `null` only for a standalone key such as `a`, which means `true`.
@@ -157,11 +155,25 @@ Parse with recovery and collect every diagnostic:
 import { Parser } from "bconfjs/parser";
 
 const parser = new Parser(source, { recover: true, endPositions: true });
-const { document, tokens, diagnostics } = parser.parse();
+const { document, diagnostics } = parser.parse();
 ```
 
 `diagnostics` holds the lexer's diagnostics followed by the parser's own. An error's `loc` is always
-the start of a token. `tokens` holds every token, for tools such as syntax highlighters.
+the start of a token.
+
+The parser does not keep the tokens it reads, and nodes don't include comments. A tool that needs
+them, such as a formatter, can read the tokens itself and parse those. There is one `Comment` token
+for each comment, with its offset:
+
+```js
+import { Lexer } from "bconfjs/lexer";
+import { parseTokens } from "bconfjs/parser";
+
+const { tokens, diagnostics: lexerDiagnostics } = new Lexer(source, { recover: true }).tokenize();
+const { document, diagnostics } = parseTokens(tokens, source, { recover: true });
+```
+
+`parseTokens` takes the same options as `Parser`. Its `diagnostics` are only the parser's own.
 
 bconf only reports errors, but the `Diagnostic` type also allows the severities `"warning"`,
 `"info"` and `"hint"`, and other codes. A linter can use it for its own problems:

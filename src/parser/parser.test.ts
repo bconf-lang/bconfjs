@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { Lexer } from "../lexer/index.js";
-import { Parser } from "./parser.js";
+import { Parser, parseTokens } from "./parser.js";
 import type { ParserOpts } from "./types.d.ts";
 import {
     createArrayLiteralNode as array,
@@ -138,18 +138,14 @@ describe("Parsing", () => {
         expect(result.diagnostics[0]?.filename).toBe("main.bconf");
     });
 
-    test("returns the tokens it parsed", () => {
-        const source = "a = [1, // one\n2] ?";
-        const parser = new Parser(source, { recover: true });
-
-        expect(parser.parse().tokens).toStrictEqual(
-            new Lexer(source, { recover: true }).tokenize().tokens,
-        );
+    test("throws the first error in the source, whether the lexer or the parser finds it", () => {
+        expect(() => new Parser("a = ]\nb = ?").parse()).toThrow(/found `]` at 1:5/);
+        expect(() => new Parser("a = ?\nb = ]").parse()).toThrow(/character `\?` at 1:5/);
     });
 
-    test("keeps comments in the tokens but not in the document", () => {
+    test("leaves comments out of the document", () => {
         const source = "// one\na = [1, // two\n2] // three";
-        const { document, tokens } = new Parser(source).parse();
+        const { document } = new Parser(source).parse();
 
         expect(document).toStrictEqual(
             createDocumentNode(
@@ -165,7 +161,37 @@ describe("Parsing", () => {
                 0,
             ),
         );
-        expect(tokens.filter((token) => token.type === "Comment")).toHaveLength(3);
+    });
+
+    describe("parseTokens", () => {
+        // Long enough for the parser to free tokens while it reads them.
+        const long = Array.from({ length: 500 }, (_, i) => `k${i}.a = [1, "${i}"] // c`).join("\n");
+
+        test.each([
+            { name: "a valid document", source: long },
+            { name: "an empty document", source: "" },
+            { name: "syntax errors", source: `${long}\na = [1, // one\nb = ?\nc = {\n${long}` },
+        ])("parses $name like the parser does", ({ source }) => {
+            const opts = { recover: true, endPositions: true, filename: "main.bconf" };
+            const { tokens, diagnostics: lexed } = new Lexer(source, opts).tokenize();
+            const before = structuredClone(tokens);
+            const { document, diagnostics } = parseTokens(tokens, source, opts);
+
+            expect({ document, diagnostics: [...lexed, ...diagnostics] }).toStrictEqual(
+                new Parser(source, opts).parse(),
+            );
+            expect(tokens).toStrictEqual(before);
+        });
+
+        test("throws on an illegal token unless it recovers", () => {
+            const source = "a = ?";
+            const { tokens } = new Lexer(source, { recover: true }).tokenize();
+
+            expect(() => parseTokens(tokens, source)).toThrow(
+                "Unexpected illegal character `?` at 1:5",
+            );
+            expect(parseTokens(tokens, source, { recover: true }).diagnostics).toStrictEqual([]);
+        });
     });
 
     test("names a comment that is found instead of a value", () => {

@@ -164,7 +164,10 @@ export async function evaluateStatements(statements, scope) {
 export function evaluate(node, scope) {
     switch (node.type) {
         case "string":
-            return evaluateString(node, scope);
+            // Most strings are only text. Returning it directly avoids a promise for each one.
+            return node.chunks.length === 1 && node.chunks[0]?.type === "textChunk"
+                ? node.chunks[0].text
+                : evaluateString(node, scope);
         case "float":
             return new FloatValue(node.value);
         case "int":
@@ -250,32 +253,9 @@ async function evaluateList(nodes, scope, values = []) {
 /**
  * @param {StringLiteralNode} node
  * @param {Scope} scope
- * @returns {MaybePromise<string>}
- */
-function evaluateString(node, scope) {
-    let text = "";
-
-    for (const chunk of node.chunks) {
-        if (chunk.type === "textChunk") {
-            text += chunk.text;
-        } else if (chunk.type === "escapeSequenceChunk") {
-            text += chunk.value;
-        } else {
-            return evaluateTemplate(node, scope);
-        }
-    }
-
-    return text;
-}
-
-/**
- * Evaluates a string with embedded values.
- *
- * @param {StringLiteralNode} node
- * @param {Scope} scope
  * @returns {Promise<string>}
  */
-async function evaluateTemplate(node, scope) {
+async function evaluateString(node, scope) {
     let text = "";
 
     for (const chunk of node.chunks) {

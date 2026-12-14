@@ -6,7 +6,7 @@ import {
     type ErrorParams,
 } from "../diagnostics/index.js";
 import { Parser } from "../parser/parser.js";
-import { Evaluator, builtinDirectives, builtinModifiers } from "./index.js";
+import { Evaluator } from "./index.js";
 import {
     createArrayLiteralNode,
     createBadExpression,
@@ -2009,23 +2009,6 @@ describe("Custom function context", () => {
 
         expect(modifierSeen).toStrictEqual(modifierKeys);
         expect(directiveSeen).toStrictEqual(directiveKeys);
-    });
-
-    test("runs a built-in modifier registered under another name", async () => {
-        const evaluator = new Evaluator({ modifiers: { alias: builtinModifiers.ref! } });
-        const value = await evaluator.evaluate(parse('source = 1\nvalue = alias("source")'));
-
-        expect(value).toStrictEqual({ source: 1, value: 1 });
-    });
-
-    test("runs @import registered under another name", async () => {
-        const evaluator = new Evaluator({
-            directives: { include: builtinDirectives.import! },
-            loadFile: makeLoader({ "/v": "v = 1" }),
-        });
-        const value = await evaluator.evaluate(parse('@include "/v"\nvalue = 1'));
-
-        expect(value).toStrictEqual({ v: 1, value: 1 });
     });
 });
 

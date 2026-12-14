@@ -129,9 +129,7 @@ Each stage of the pipeline is exposed on its own subpath:
 - `bconfjs`: the default export with `parse`, `evaluate` and `load`, plus `BconfError`.
 - `bconfjs/ast`: AST node types and builder functions.
 - `bconfjs/diagnostics`: `BconfError`, `LineIndex`, error codes and diagnostic types.
-- `bconfjs/eval`: `Evaluator`, `builtinModifiers`, `builtinDirectives`, `defaultFileLoader` and
-  types. Built-ins can be registered under another name, such as
-  `modifiers: { strip: builtinModifiers.trim }`, but not called directly.
+- `bconfjs/eval`: `Evaluator`, `defaultFileLoader` and types.
 - `bconfjs/lexer`: `Lexer`, `TokenTypes` and token types.
 - `bconfjs/parser`: `Parser` and parser options.
 

@@ -21,11 +21,7 @@ import {
 } from "bconfjs/diagnostics";
 import {
     Evaluator,
-    builtinDirectives,
-    builtinModifiers,
     defaultFileLoader,
-    type BuiltinDirective,
-    type BuiltinModifier,
     type DirectiveContext,
     type EvaluatorOpts,
     type FileEvaluation,
@@ -84,8 +80,6 @@ describe("subpath exports", () => {
         ]);
         expect(Object.keys(await import("bconfjs/eval"))).toStrictEqual([
             "Evaluator",
-            "builtinDirectives",
-            "builtinModifiers",
             "defaultFileLoader",
         ]);
         expect(Object.keys(await import("bconfjs/lexer"))).toStrictEqual(["Lexer", "TokenTypes"]);
@@ -172,13 +166,9 @@ describe("subpath exports", () => {
         expect(value).toStrictEqual({ a: 1 });
         expect(evaluator.exports.size).toBe(0);
 
-        const modifiers: Readonly<Record<string, BuiltinModifier>> = builtinModifiers;
-        const directives: Readonly<Record<string, BuiltinDirective>> = builtinDirectives;
         const loader: FileLoader = defaultFileLoader;
         const loaded: LoadedFile = { id: "test.bconf", source: "" };
 
-        expect(Object.keys(modifiers)).toContain("trim");
-        expect(Object.keys(directives)).toContain("import");
         expect(typeof loader).toBe("function");
         expect(loaded.id).toBe("test.bconf");
     });

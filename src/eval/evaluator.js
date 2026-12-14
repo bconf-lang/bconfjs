@@ -31,35 +31,15 @@ import { toNode, toPlain } from "./values.js";
 // `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-/** @type {ReadonlySet<unknown>} */
-const builtins = new Set([...Object.values(builtinModifiers), ...Object.values(builtinDirectives)]);
-
-/**
- * Merges custom functions into the built-in ones. A built-in one can be registered under another
- * name, so it is recognised by the function itself.
- *
- * @template {Function} T
- * @template C
- * @param {Record<string, T>} builtin
- * @param {Record<string, C | object> | undefined} custom
- * @param {(fn: C) => T} adapt
- * @returns {Map<string, T>}
- */
-function functions(builtin, custom = {}, adapt) {
-    const all = new Map(Object.entries(builtin));
-    for (const [name, fn] of Object.entries(custom)) {
-        all.set(name, builtins.has(fn) ? /** @type {T} */ (fn) : adapt(/** @type {C} */ (fn)));
-    }
-    return all;
-}
-
 /**
  * What every document it evaluates shares: the options, and the parsed files. The state of one
  * document is in its `Source`.
  */
 export class Evaluator {
-    /** @type {ReadonlyMap<string, InternalModifierFn>} */ modifiers;
-    /** @type {ReadonlyMap<string, InternalDirectiveFn>} */ directives;
+    /** @type {Map<string, InternalModifierFn>} */
+    modifiers = new Map(Object.entries(builtinModifiers));
+    /** @type {Map<string, InternalDirectiveFn>} */
+    directives = new Map(Object.entries(builtinDirectives));
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
     /** @type {string | undefined} */ #filename;
@@ -69,8 +49,13 @@ export class Evaluator {
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
-        this.modifiers = functions(builtinModifiers, opts.modifiers, adaptModifier);
-        this.directives = functions(builtinDirectives, opts.directives, adaptDirective);
+        for (const [name, modifier] of Object.entries(opts.modifiers ?? {})) {
+            this.modifiers.set(name, adaptModifier(modifier));
+        }
+        for (const [name, directive] of Object.entries(opts.directives ?? {})) {
+            this.directives.set(name, adaptDirective(directive));
+        }
+
         this.env = opts.env ?? {};
         this.state = opts.state ?? {};
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);

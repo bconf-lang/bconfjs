@@ -107,20 +107,6 @@ export type DirectiveFn = (
     ctx: DirectiveContext,
 ) => MaybePromise<DirectiveResult>;
 
-declare const builtin: unique symbol;
-
-/**
- * A built-in modifier. It can be registered under another name, but not called directly, because it
- * depends on evaluator internals.
- */
-export type BuiltinModifier = { readonly [builtin]: "modifier" };
-
-/**
- * A built-in directive. It can be registered under another name, but not called directly, because
- * it depends on evaluator internals.
- */
-export type BuiltinDirective = { readonly [builtin]: "directive" };
-
 export type EvaluatorOpts = {
     filename?: string | URL;
     env?: Record<string, string | undefined>;
@@ -130,6 +116,6 @@ export type EvaluatorOpts = {
      * current environment, or pass `null` to disallow file access entirely.
      */
     loadFile?: FileLoader | null;
-    modifiers?: Record<string, ModifierFn | BuiltinModifier>;
-    directives?: Record<string, DirectiveFn | BuiltinDirective>;
+    modifiers?: Record<string, ModifierFn>;
+    directives?: Record<string, DirectiveFn>;
 };

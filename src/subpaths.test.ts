@@ -58,6 +58,21 @@ describe("subpath exports", () => {
         expect(error).toBeInstanceOf(BconfError);
     });
 
+    test("other tools can use the diagnostic type with their own codes and severities", () => {
+        const { diagnostics } = new Parser("a = ]", { recover: true }).parse();
+        const unused: Diagnostic<"lint.unused-variable"> = {
+            severity: "warning",
+            code: "lint.unused-variable",
+            reason: "`$a` is never used",
+        };
+        const all: Diagnostic<string>[] = [...diagnostics, unused];
+        // @ts-expect-error -- without a type argument only bconf's own codes are allowed
+        const unknown: Diagnostic = unused;
+
+        expect(all.map(({ severity }) => severity)).toStrictEqual(["error", "warning"]);
+        expect(unknown).toBe(unused);
+    });
+
     test("lexer exposes the class, token types, and diagnostics", () => {
         const opts: LexerOpts = { recover: true, filename: "test.bconf" };
         const lexer = new Lexer("a = 1", opts);

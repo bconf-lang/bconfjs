@@ -6,6 +6,7 @@ export type {
     Diagnostic,
     ErrorCode,
     RelatedInformation,
+    Severity,
     SourceLocation,
 } from "./diagnostics/index.js";
 export type {

@@ -163,6 +163,19 @@ const { document, tokens, diagnostics } = parser.parse();
 `diagnostics` holds the lexer's diagnostics followed by the parser's own. An error's `loc` is always
 the start of a token. `tokens` holds every token, for tools such as syntax highlighters.
 
+bconf only reports errors, but the `Diagnostic` type also allows the severities `"warning"`,
+`"info"` and `"hint"`, and other codes. A linter can use it for its own problems:
+
+```ts
+import type { Diagnostic } from "bconfjs/diagnostics";
+
+const unused: Diagnostic<"lint.unused-variable"> = {
+    severity: "warning",
+    code: "lint.unused-variable",
+    reason: "`$port` is never used",
+};
+```
+
 Evaluate a document and get the variables it exports:
 
 ```js

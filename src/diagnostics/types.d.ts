@@ -58,9 +58,16 @@ export type BconfErrorOptions = {
     cause?: unknown;
 };
 
-export type Diagnostic = {
-    severity: "error";
-    code: ErrorCode;
+/** The same levels as in the Language Server Protocol. */
+export type Severity = "error" | "warning" | "info" | "hint";
+
+/**
+ * A problem in a document. bconf only reports errors, with its own codes. Other tools can use the
+ * type for their own problems, such as `Diagnostic<"lint.unused-variable">`.
+ */
+export type Diagnostic<Code extends string = ErrorCode> = {
+    severity: Severity;
+    code: Code;
     /** Location-free description of the problem. */
     reason: string;
     loc?: SourceLocation | undefined;

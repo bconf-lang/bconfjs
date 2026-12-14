@@ -44,7 +44,7 @@ import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { describeToken } from "../diagnostics/utils.js";
 import { Lexer } from "../lexer/lexer.js";
-import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
+import { parseIntegerLiteral, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
 
 /**
  * How many segments a key path can have, and how deep values can nest. Parsing and evaluation
@@ -951,19 +951,20 @@ function readNumber(cursor) {
         }
     }
 
-    const value = parseNumericLiteral(source);
-
-    if (!Number.isFinite(value)) {
-        cursor.raise({ offset }, "syntax.number-out-of-range", { literal: source });
-        return cursor.finish({ type: "badExpression", start: offset });
+    if (type === "Integer" && source === literal) {
+        const value = parseIntegerLiteral(source);
+        if (value !== undefined) {
+            return cursor.finish({ type: "int", value, start: offset });
+        }
+    } else {
+        const value = parseNumericLiteral(source);
+        if (Number.isFinite(value)) {
+            return cursor.finish({ type: "float", value, start: offset });
+        }
     }
 
-    return cursor.finish(
-        type === "Float" || source !== literal
-            ? { type: "float", value, start: offset }
-            : // Integers have no negative zero.
-              { type: "int", value: value === 0 ? 0 : value, start: offset },
-    );
+    cursor.raise({ offset }, "syntax.number-out-of-range", { literal: source });
+    return cursor.finish({ type: "badExpression", start: offset });
 }
 
 /**

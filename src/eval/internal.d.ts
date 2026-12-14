@@ -12,10 +12,18 @@ import type { EvaluatedValue, MaybePromise } from "./types.d.ts";
 import type { ArrayValue, BlockValue, FloatValue } from "./values.js";
 
 /**
- * An evaluated value. Integers are plain numbers, kept apart from floats, and variables live on
- * blocks only.
+ * An evaluated value. Integers are numbers, or bigints if a number cannot hold them exactly. Floats
+ * are kept apart from them, and variables live on blocks only.
  */
-export type Value = string | number | boolean | null | FloatValue | ArrayValue | BlockValue;
+export type Value =
+    | string
+    | number
+    | bigint
+    | boolean
+    | null
+    | FloatValue
+    | ArrayValue
+    | BlockValue;
 
 /** A key path segment whose name is known. Quoted keys are evaluated to an identifier. */
 export type PathSegment = IdentifierNode | VariableKeyComponent | IndexKeyComponent;

@@ -489,7 +489,7 @@ describe("Keys", () => {
         assertDocument(
             "foo[+1_000][-0] = true",
             keyValue(
-                keyPath([identifier("foo", 0), index(1000, 3), index(-0, 11)], 0),
+                keyPath([identifier("foo", 0), index(1000, 3), index(0, 11)], 0),
                 "=",
                 bool(true, 18),
                 0,
@@ -779,6 +779,33 @@ describe("Integers", () => {
     });
 });
 
+describe("Integer range", () => {
+    test.each([
+        ["9007199254740991", Number.MAX_SAFE_INTEGER],
+        ["-9007199254740991", Number.MIN_SAFE_INTEGER],
+        ["9007199254740992", 9007199254740992n],
+        ["+9_007_199_254_740_993", 9007199254740993n],
+        ["9223372036854775807", 9223372036854775807n],
+        ["-9223372036854775808", -9223372036854775808n],
+    ])("keeps %s exact", (literal, expected) => {
+        assertDocument(
+            `value = ${literal}`,
+            keyValue(keyPath([identifier("value", 0)], 0), "=", int(expected, 8), 0),
+        );
+    });
+
+    test.each(["9223372036854775808", "-9223372036854775809", `1${"0".repeat(400)}`])(
+        "rejects %s",
+        (literal) => {
+            const error = getThrown(() => parse(`value = ${literal}`));
+
+            expect(error.code).toBe("syntax.number-out-of-range");
+            expect(error.params).toStrictEqual({ literal });
+            expect(error.loc?.offset).toBe(8);
+        },
+    );
+});
+
 describe("Floats", () => {
     test("parses decimal floats", () => {
         const source = "value = 123.4";
@@ -858,6 +885,19 @@ describe("Floats", () => {
                 keyValue(keyPath([identifier("value", 0)], 0), "=", float(expected, 8), 0),
             );
         }
+    });
+
+    test.each([
+        ["1e-07", 1e-7],
+        ["1.05e+007", 1.05e7],
+        ["-0.0", 0],
+        ["-1e-400", 0],
+        ["8e3", 8000],
+    ])("parses %s as the float %d", (literal, expected) => {
+        assertDocument(
+            `value = ${literal}`,
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(expected, 8), 0),
+        );
     });
 
     test("rejects numeric literals that overflow", () => {

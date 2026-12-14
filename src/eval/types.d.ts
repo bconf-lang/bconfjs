@@ -25,7 +25,15 @@ export type EvaluatedValue =
 
 export type ResolvedObject = { [key: string]: ResolvedValue };
 
-export type ResolvedValue = string | number | boolean | null | ResolvedValue[] | ResolvedObject;
+/** Integers are `bigint` values if a `number` cannot hold them exactly. */
+export type ResolvedValue =
+    | string
+    | number
+    | bigint
+    | boolean
+    | null
+    | ResolvedValue[]
+    | ResolvedObject;
 
 export type LoadedFile = {
     id: string;

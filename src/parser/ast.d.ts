@@ -93,7 +93,8 @@ export type ArrayLiteralNode = NodeRange & {
 
 export type IntLiteralNode = NodeRange & {
     type: "int";
-    value: number;
+    /** A `bigint` if a `number` cannot hold it exactly. */
+    value: number | bigint;
 };
 
 export type FloatLiteralNode = NodeRange & {

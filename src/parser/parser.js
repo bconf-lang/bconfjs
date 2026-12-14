@@ -758,7 +758,8 @@ function readStatements(cursor, { close }) {
         }
     }
 
-    return body;
+    // Copying it frees the room that `push` reserved for more items.
+    return body.slice();
 }
 
 /**
@@ -830,20 +831,20 @@ function readSegments(cursor) {
         const isDot = type === "Dot";
 
         if (!isDot && type !== "LeftSquareBracket") {
-            return segments;
+            break;
         }
 
         if (segments.length >= cursor.maxDepth) {
             segments.push(
                 cursor.fail("syntax.too-deep", `Nesting is deeper than ${cursor.maxDepth} levels`),
             );
-            return segments;
+            break;
         }
 
         if (cursor.isAfterGap()) {
             const position = isDot ? "before `.`" : "before `[`";
             segments.push(cursor.fail("syntax.unexpected", `Unexpected whitespace ${position}`));
-            return segments;
+            break;
         }
 
         if (!isDot) {
@@ -855,11 +856,14 @@ function readSegments(cursor) {
 
         if (cursor.isAfterGap()) {
             segments.push(cursor.fail("syntax.unexpected", "Unexpected whitespace after `.`"));
-            return segments;
+            break;
         }
 
         segments.push(readKey(cursor));
     }
+
+    // Copying it frees the room that `push` reserved for more items.
+    return segments.slice();
 }
 
 /**
@@ -1159,7 +1163,13 @@ function readDirective(cursor) {
         }
     }
 
-    return cursor.finish({ type: "directive", name: name.literal, args, start: name.offset });
+    return cursor.finish({
+        type: "directive",
+        name: name.literal,
+        // Copying it frees the room that `push` reserved for more items.
+        args: args.slice(),
+        start: name.offset,
+    });
 }
 
 /**
@@ -1228,7 +1238,8 @@ function readList(cursor, list, readItem, badItem) {
     }
 
     cursor.leave();
-    return items;
+    // Copying it frees the room that `push` reserved for more items.
+    return items.slice();
 }
 
 /**
@@ -1279,7 +1290,8 @@ function readString(cursor) {
                 cursor.advance();
                 return cursor.finish({
                     type: "string",
-                    chunks,
+                    // Copying it frees the room that `push` reserved for more items.
+                    chunks: chunks.slice(),
                     isMulti: open.type === "TripleQuote",
                     start: open.offset,
                 });

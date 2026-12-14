@@ -28,6 +28,9 @@ Ints can be as large as 64 bits. One that a JavaScript number cannot hold exactl
 `Number.MAX_SAFE_INTEGER` or below `Number.MIN_SAFE_INTEGER`, is a `bigint` in the result.
 `JSON.stringify` throws on those unless you convert them first.
 
+Assigning to an index outside an array fills the gap with `null`. One index can add up to 1,000,000
+items, and more is an error.
+
 Named exports:
 
 - `BconfError`: the error class. Compare `error.code` against string codes such as
@@ -42,6 +45,8 @@ Named exports:
 - `filename`: the path or `file:` URL of the document being evaluated, used to resolve relative
   imports. It may be a `URL` object. `evaluate` uses the document's filename when this is omitted.
 - `loadFile`: the loader for bconf files (see below).
+- `maxImportDepth`: how deep imports can nest, 20 by default. It does not limit how many files one
+  document imports.
 - `modifiers` and `directives`: custom functions that extend or override the built-ins.
 
 ### File loading

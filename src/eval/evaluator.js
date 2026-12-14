@@ -35,6 +35,8 @@ const NOWHERE = () => ({ offset: 0, row: 1, col: 1 });
 // `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+const DEFAULT_MAX_IMPORT_DEPTH = 20;
+
 /**
  * What every document it evaluates shares: the options, and the parsed files. The state of one
  * document is in its `Source`.
@@ -48,6 +50,7 @@ export class Evaluator {
     /** @type {Record<string, unknown>} */ state;
     /** @type {string | undefined} */ #filename;
     /** @type {FileLoader | null} */ #loadFile;
+    /** @type {number} */ #maxImportDepth;
     /** @type {Map<string, DocumentNode>} */ #documents = new Map();
 
     /** @param {EvaluatorOpts} [opts] */
@@ -63,6 +66,7 @@ export class Evaluator {
         this.state = opts.state ?? {};
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
         this.#loadFile = opts.loadFile === undefined ? defaultFileLoader : opts.loadFile;
+        this.#maxImportDepth = opts.maxImportDepth ?? DEFAULT_MAX_IMPORT_DEPTH;
     }
 
     /**
@@ -74,7 +78,8 @@ export class Evaluator {
      */
     async evaluate(document) {
         const filename = this.#filename ?? document.filename;
-        const source = this.#source(document, filename, filename === undefined ? [] : [filename]);
+        // The chain always starts with the document, so that its length is the import depth.
+        const source = this.#source(document, filename, [filename ?? "<document>"]);
         return source.attribute(async () => plain(await evaluateDocument(document, source)));
     }
 
@@ -103,6 +108,14 @@ export class Evaluator {
             throw new BconfError(
                 "eval.no-file-loader",
                 `No file loader is configured${specifier ? ` for ${quoteLiteral(specifier)}` : ""}`,
+                { loc: locate?.(), filename },
+            );
+        }
+
+        if (outer.length > this.#maxImportDepth) {
+            throw new BconfError(
+                "eval.too-deep",
+                `Imports are nested deeper than ${this.#maxImportDepth} files`,
                 { loc: locate?.(), filename },
             );
         }

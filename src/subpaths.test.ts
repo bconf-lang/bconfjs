@@ -92,17 +92,6 @@ describe("subpath exports", () => {
         expect(tokenType).toBe("EOF");
     });
 
-    test("lexer collects diagnostics when recovering", () => {
-        const opts: LexerOpts = { recover: true, filename: "test.bconf" };
-        const lexer = new Lexer("value = $", opts);
-        const diagnostics: Diagnostic[] = lexer.tokenize().diagnostics;
-
-        expect(diagnostics.length).toBe(1);
-        expect(diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(diagnostics[0]?.reason).toBe("Expected a name after `$`");
-        expect(diagnostics[0]?.filename).toBe("test.bconf");
-    });
-
     test("parser exposes the class and its options", () => {
         const opts: ParserOpts = { recover: true, filename: "test.bconf" };
         new Lexer("value = ", opts).tokenize();

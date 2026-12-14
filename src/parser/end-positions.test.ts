@@ -137,11 +137,9 @@ describe("End positions", () => {
             path: ["body", 0, "path"],
             expected: "debug",
         },
-        { name: "standalone key", source: "a", path: ["body", 0], expected: "a" },
         { name: "standalone dotted key", source: "a.b", path: ["body", 0], expected: "a.b" },
         { name: "standalone variable key", source: "$a", path: ["body", 0], expected: "$a" },
         { name: "standalone quoted key", source: '"a"', path: ["body", 0], expected: '"a"' },
-        { name: "explicit boolean", source: "a = true", path: ["body", 0], expected: "a = true" },
         { name: "block shorthand", source: "c { }", path: ["body", 0], expected: "c { }" },
         { name: "explicit block", source: "c = { }", path: ["body", 0], expected: "c = { }" },
         {

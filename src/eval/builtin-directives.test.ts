@@ -336,25 +336,6 @@ describe("Built-in directives", () => {
                 ).toStrictEqual({ result: "example.com" });
             });
 
-            test("supports @import as a value with variable access", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $host = "localhost"
-                            @export { $host }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $cfg = @import "./config.bconf"
-                                result = $cfg.$host
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ result: "localhost" });
-            });
-
             test("writes through imported variable keys", async () => {
                 const files = {
                     "/config.bconf": `

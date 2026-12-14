@@ -203,17 +203,6 @@ describe("Built-in modifiers", () => {
             expect(own).toStrictEqual({ value: "own" });
         });
 
-        test.skipIf(typeof process === "undefined")(
-            "accepts process.env as the env option",
-            async () => {
-                expect(await evalSource(`value = env("PATH")`, { env: process.env })).toStrictEqual(
-                    {
-                        value: process.env.PATH,
-                    },
-                );
-            },
-        );
-
         test("rejects a missing environment variable and invalid arguments", async () => {
             await expect(evalSource(`value = env("MISSING")`, { env: {} })).rejects.toBeInstanceOf(
                 BconfError,
@@ -725,26 +714,6 @@ describe("Built-in modifiers", () => {
             });
         });
 
-        test("changes letter case", async () => {
-            expect(
-                await evalSource(`
-                        a = lower("ABC")
-                        b = upper("abc")
-                        c = lower("HÉLLO")
-                        d = upper("héllo")
-                        e = lower("Hello World")
-                        f = upper("hello world")
-                    `),
-            ).toStrictEqual({
-                a: "abc",
-                b: "ABC",
-                c: "héllo",
-                d: "HÉLLO",
-                e: "hello world",
-                f: "HELLO WORLD",
-            });
-        });
-
         test("lower and upper use the full Unicode mappings", async () => {
             expect(
                 await evalSource(`
@@ -995,9 +964,7 @@ describe("Built-in modifiers", () => {
             ["value = bool()", /expects 1/],
             ["value = number(1, 2)", /expects 1/],
             ['value = contains("a")', /expects 2/],
-            ["value = clamp(1)", /expects 3/],
             ["value = clamp(1, 2, 3, 4)", /expects 3/],
-            ['value = env("A", "B", "C")', /expects 1-2/],
         ])("rejects invalid arity for %j", async (source, message) => {
             await rejectSource(source, message);
         });

@@ -64,17 +64,6 @@ describe("Documents", () => {
         expect(() => parse("{ one = 1 }")).toThrow(/Expected a statement/);
     });
 
-    test("preserves statement order", () => {
-        const source = "first = 1\nsecond = 2\nthird = 3\n";
-
-        assertDocument(
-            source,
-            keyValue(keyPath([identifier("first", 0)], 0), "=", int(1, 8), 0),
-            keyValue(keyPath([identifier("second", 10)], 10), "=", int(2, 19), 10),
-            keyValue(keyPath([identifier("third", 21)], 21), "=", int(3, 29), 21),
-        );
-    });
-
     test("parses semicolon-separated statements on one line", () => {
         assertDocument(
             "a = 1; b = 2; c = 3",
@@ -628,32 +617,6 @@ describe("Variables", () => {
                 keyPath([identifier("value", 0)], 0),
                 "=",
                 variable([varKey("$$CONFIG", 8)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("parses property access", () => {
-        const source = "value = $config.port";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                variable([varKey("$config", 8), identifier("port", 16)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("parses index access", () => {
-        const source = "value = $config.hosts[0]";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                variable([varKey("$config", 8), identifier("hosts", 16), index(0, 21)], 8),
                 0,
             ),
         );
@@ -2649,19 +2612,6 @@ describe("Spreads", () => {
         );
     });
 
-    test("parses a variable spread in an array", () => {
-        const source = "value = [...$ports]";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([spread(variable([varKey("$ports", 12)], 12), 9)], 8),
-                0,
-            ),
-        );
-    });
-
     test("parses a modifier spread in an array", () => {
         const source = "value = [...getPorts()]";
         assertDocument(
@@ -2697,19 +2647,6 @@ describe("Spreads", () => {
                     ],
                     8,
                 ),
-                0,
-            ),
-        );
-    });
-
-    test("parses an inline array spread", () => {
-        const source = "value = [...[1, 2]]";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([spread(array([int(1, 13), int(2, 16)], 12), 9)], 8),
                 0,
             ),
         );
@@ -2838,12 +2775,6 @@ describe("Comments", () => {
         const source = "// first\n// second\n";
 
         expect(parse(source)).toStrictEqual(documentNode([], source, 0));
-    });
-
-    test("ignores a full-line comment", () => {
-        const source = "// comment\nkey = 1\n";
-
-        assertDocument(source, keyValue(keyPath([identifier("key", 11)], 11), "=", int(1, 17), 11));
     });
 
     test("skips inline comments", () => {

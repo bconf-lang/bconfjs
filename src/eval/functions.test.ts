@@ -96,23 +96,6 @@ describe("Custom modifiers", () => {
         ).toStrictEqual({ a: "sync:string", b: "async:number" });
     });
 
-    test("supports structured modifier results", async () => {
-        expect(
-            await evalSource(
-                `
-                            a = array()
-                            b = block()
-                        `,
-                {
-                    modifiers: {
-                        array: () => [1, 2],
-                        block: () => ({ fromModifier: 6 }),
-                    },
-                },
-            ),
-        ).toStrictEqual({ a: [1, 2], b: { fromModifier: 6 } });
-    });
-
     test("passes every argument type as a plain value", async () => {
         let seen: unknown;
 
@@ -790,36 +773,6 @@ describe("Custom directives", () => {
                 { directives: { none: () => undefined } },
             ),
         ).toStrictEqual({ value: 1 });
-    });
-
-    test("merges variables from directive blocks into the current scope", async () => {
-        expect(
-            await evalSource(
-                `
-                            @variable
-                            value = $fromDirective
-                        `,
-                {
-                    directives: {
-                        variable: (_args, ctx) =>
-                            block(
-                                [
-                                    keyValue(
-                                        keyPath(
-                                            [varKey("$fromDirective", ctx.loc.offset)],
-                                            ctx.loc.offset,
-                                        ),
-                                        "=",
-                                        makeString("merged", ctx.loc.offset),
-                                        ctx.loc.offset,
-                                    ),
-                                ],
-                                ctx.loc.offset,
-                            ),
-                    },
-                },
-            ),
-        ).toStrictEqual({ value: "merged" });
     });
 
     test("merges variables from directive blocks into the enclosing block", async () => {

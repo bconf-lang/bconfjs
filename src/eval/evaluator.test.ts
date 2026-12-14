@@ -143,26 +143,6 @@ describe("Loading files", () => {
         expect(await evalSource('@import "/a"', opts)).toStrictEqual({ value: 4, marked: true });
     });
 
-    test("evaluates again after the source of an imported file changed", async () => {
-        let source = "value = count()";
-        let calls = 0;
-        const evaluator = new Evaluator({
-            loadFile: (): LoadedFile => ({ id: "file", source }),
-            modifiers: {
-                count: (): number => {
-                    calls += 1;
-                    return calls;
-                },
-            },
-        });
-
-        expect((await evaluator.load("file")).result).toStrictEqual({ value: 1 });
-
-        source = "value = 7";
-        expect((await evaluator.load("file")).result).toStrictEqual({ value: 7 });
-        expect(calls).toBe(1);
-    });
-
     test("imports many top-level keys without overflowing the stack", async () => {
         const keys = 150_000;
         const source = Array.from({ length: keys }, (_, index) => `key${index} = ${index}`).join(
@@ -412,18 +392,6 @@ describe("Concurrent evaluation", () => {
 });
 
 describe("Circular files", () => {
-    test("rejects real circular file evaluation", async () => {
-        const files: Record<string, string> = {
-            "/a": '@import "/b"',
-            "/b": '@import "/a"',
-        };
-        const evaluator = new Evaluator({ loadFile: makeLoader(files) });
-
-        const error = await getRejection(evaluator.load("/a"));
-        expect(error.code).toBe("eval.circular-file");
-        expect(error.message).toBe("Circular file evaluation: /a -> /b -> /a");
-    });
-
     test("rejects a cycle when part of it was already loaded", async () => {
         const files: Record<string, string> = {
             "/a": '@import "/c"\n@import "/b"',

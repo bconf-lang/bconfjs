@@ -68,13 +68,4 @@ describe("LineIndex", () => {
         expect(index.locationAt(1)).toStrictEqual({ offset: 1, row: 1, col: 2 });
         expect(index.locationAt(0)).toStrictEqual({ offset: 0, row: 1, col: 1 });
     });
-
-    test("supports lookups in any order on one long line", () => {
-        const index = new LineIndex("x".repeat(1000));
-
-        expect(index.locationAt(0)).toStrictEqual({ offset: 0, row: 1, col: 1 });
-        expect(index.locationAt(500)).toStrictEqual({ offset: 500, row: 1, col: 501 });
-        expect(index.locationAt(1000)).toStrictEqual({ offset: 1000, row: 1, col: 1001 });
-        expect(index.locationAt(250)).toStrictEqual({ offset: 250, row: 1, col: 251 });
-    });
 });

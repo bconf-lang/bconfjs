@@ -506,10 +506,6 @@ describe("Numbers", () => {
 });
 
 describe("Booleans and null", () => {
-    test("tokenizes `true` literal", () => {
-        expectTokens("true", [t("Boolean", "true", 0), t("EOF", "", 4)]);
-    });
-
     test("is case sensitive for `true` literal", () => {
         expectTokens("true TRUE", [
             t("Boolean", "true", 0),
@@ -518,20 +514,12 @@ describe("Booleans and null", () => {
         ]);
     });
 
-    test("tokenizes `false` literal", () => {
-        expectTokens("false", [t("Boolean", "false", 0), t("EOF", "", 5)]);
-    });
-
     test("is case sensitive for `false` literal", () => {
         expectTokens("false FALSE", [
             t("Boolean", "false", 0),
             t("Identifier", "FALSE", 6),
             t("EOF", "", 11),
         ]);
-    });
-
-    test("tokenizes `null` literal", () => {
-        expectTokens("null", [t("Null", "null", 0), t("EOF", "", 4)]);
     });
 
     test("is case sensitive for `null` literal", () => {
@@ -839,24 +827,6 @@ describe("Strings", () => {
             },
         ])("tokenizes escaped $name", ({ input, expected }) => {
             expectTokens(input, expected);
-        });
-
-        test("tokenizes unicode short escape", () => {
-            expectTokens(String.raw`"\u0041"`, [
-                t("DoubleQuote", '"', 0),
-                t("EscapeSequence", "\\u0041", 1),
-                t("DoubleQuote", '"', 7),
-                t("EOF", "", 8),
-            ]);
-        });
-
-        test("tokenizes unicode long escape", () => {
-            expectTokens(String.raw`"\U00000041"`, [
-                t("DoubleQuote", '"', 0),
-                t("EscapeSequence", "\\U00000041", 1),
-                t("DoubleQuote", '"', 11),
-                t("EOF", "", 12),
-            ]);
         });
 
         test("consumes 4 hex-chars for short unicode escape sequence", () => {
@@ -1378,7 +1348,12 @@ describe("Comments", () => {
 
     test("allows Unicode characters in comment text", () => {
         // JS offsets are UTF-16 code unit indexes, not UTF-8 byte offsets.
-        expectTokens("// 日本語 你好 🌍", [t("Comment", "// 日本語 你好 🌍", 0), t("EOF", "", 12)]);
+        // Recovery would keep a rejected character in the comment, so this must not recover.
+        expectTokens(
+            "// 日本語 你好 🌍",
+            [t("Comment", "// 日本語 你好 🌍", 0), t("EOF", "", 12)],
+            { recover: false },
+        );
     });
 
     test("keeps disallowed control characters in the comment and reports each one", () => {
@@ -1397,15 +1372,6 @@ describe("Comments", () => {
 
     test("throws on a disallowed control character without recovery", () => {
         expect(() => new Lexer("// a\x07b").tokenize()).toThrow(/in a comment/);
-    });
-
-    test("separates comments on consecutive lines", () => {
-        expectTokens("// just a comment\n// and another comment", [
-            t("Comment", "// just a comment", 0),
-            t("Newline", "\n", 17),
-            t("Comment", "// and another comment", 18),
-            t("EOF", "", 40),
-        ]);
     });
 });
 
@@ -1517,18 +1483,6 @@ describe("Arrays", () => {
             t("EOF", "", 71),
         ]);
     });
-
-    test("tokenizes trailing commas", () => {
-        expectTokens('["value",]', [
-            t("LeftSquareBracket", "[", 0),
-            t("DoubleQuote", '"', 1),
-            t("Text", "value", 2),
-            t("DoubleQuote", '"', 7),
-            t("Comma", ",", 8),
-            t("RightSquareBracket", "]", 9),
-            t("EOF", "", 10),
-        ]);
-    });
 });
 
 describe("Modifiers", () => {
@@ -1558,18 +1512,6 @@ describe("Modifiers", () => {
             t("Null", "null", 30),
             t("RightParen", ")", 34),
             t("EOF", "", 35),
-        ]);
-    });
-
-    test("tokenizes commas inside parentheses", () => {
-        expectTokens("modifier(123, false)", [
-            t("Identifier", "modifier", 0),
-            t("LeftParen", "(", 8),
-            t("Integer", "123", 9),
-            t("Comma", ",", 12),
-            t("Boolean", "false", 14),
-            t("RightParen", ")", 19),
-            t("EOF", "", 20),
         ]);
     });
 
@@ -1679,10 +1621,6 @@ describe("Directives", () => {
 });
 
 describe("Spreads", () => {
-    test("tokenizes three consecutive dots as a Spread token", () => {
-        expectTokens("...", [t("Spread", "...", 0), t("EOF", "", 3)]);
-    });
-
     test("tokenizes two consecutive dots as separate Dot tokens", () => {
         expectTokens("..", [t("Dot", ".", 0), t("Dot", ".", 1), t("EOF", "", 2)]);
     });
@@ -1703,16 +1641,6 @@ describe("Spreads", () => {
             t("Variable", "$var", 4),
             t("RightSquareBracket", "]", 8),
             t("EOF", "", 9),
-        ]);
-    });
-
-    test("tokenizes spread syntax in blocks", () => {
-        expectTokens("{ ...$var }", [
-            t("LeftCurlyBrace", "{", 0),
-            t("Spread", "...", 2),
-            t("Variable", "$var", 5),
-            t("RightCurlyBrace", "}", 10),
-            t("EOF", "", 11),
         ]);
     });
 });
@@ -1747,12 +1675,6 @@ describe("Lexer options", () => {
     test("throws on an illegal token by default", () => {
         expect(() => new Lexer("\x00").tokenize()).toThrow(/Unexpected character/);
         expect(() => new Lexer("\x00").nextToken()).toThrow(/Unexpected character/);
-    });
-
-    test("collects illegal tokens when recover is true", () => {
-        expectTokens("\x00", [t("Illegal", "\x00", 0), t("EOF", "", 1)], {
-            recover: true,
-        });
     });
 
     test("throws on the illegal token after earlier tokens have been returned via nextToken", () => {

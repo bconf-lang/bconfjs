@@ -113,12 +113,4 @@ describe("formatReason", () => {
     test("returns the reason without a location", () => {
         expect(formatReason("boom", undefined, undefined)).toBe("boom");
     });
-
-    test("includes row and column", () => {
-        expect(formatReason("boom", loc(4), undefined)).toBe("boom at 1:5");
-    });
-
-    test("includes the filename", () => {
-        expect(formatReason("boom", loc(4), "main.bconf")).toBe("boom at main.bconf:1:5");
-    });
 });

@@ -125,6 +125,13 @@ export type EvaluatorOpts = {
      * current environment, or pass `null` to disallow file access entirely.
      */
     loadFile?: FileLoader | null;
+    /**
+     * How deep imports can nest: 1 allows imports, but not in the imported files. It does not limit
+     * how many files one document imports.
+     *
+     * @default 20
+     */
+    maxImportDepth?: number;
     modifiers?: Record<string, ModifierFn>;
     directives?: Record<string, DirectiveFn>;
 };

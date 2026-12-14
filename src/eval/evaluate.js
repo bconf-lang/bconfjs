@@ -45,6 +45,9 @@ import {
     primitiveToString,
 } from "./values.js";
 
+/** How many items one array index can add. It stops a mistyped index from using all memory. */
+const MAX_ADDED_ITEMS = 1_000_000;
+
 /**
  * @param {Statement[]} statements
  * @param {Scope} scope
@@ -506,6 +509,16 @@ function assign(scope, path, op, value) {
         const stored = storedValue(existing, path[position + 1], op, value);
 
         if (segment.type === "indexKey" && container instanceof ArrayValue) {
+            const { length } = container.items;
+            const added = segment.index < 0 ? -segment.index - length : segment.index + 1 - length;
+            if (added > MAX_ADDED_ITEMS) {
+                throw new BconfError(
+                    "eval.invalid-key",
+                    `Array index ${segment.index} adds more than ${MAX_ADDED_ITEMS} items to an array of length ${length}`,
+                    { loc: scope.at(segment) },
+                );
+            }
+
             container.set(segment.index, stored);
         } else if (segment.type === "variableKey" && container instanceof BlockValue) {
             (container.variables ??= new Map()).set(segment.name, stored);

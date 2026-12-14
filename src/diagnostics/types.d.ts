@@ -10,7 +10,10 @@ export type ErrorCode =
     | "syntax.too-deep"
     | "eval.invalid-syntax"
     | "eval.invalid-node"
-    /** A key path that is malformed, or a quoted key that is empty once evaluated. */
+    /**
+     * A key path that is malformed, a quoted key that is empty once evaluated, or an index too far
+     * outside its array.
+     */
     | "eval.invalid-key"
     | "eval.undefined-variable"
     /** A key or array index that does not exist. */
@@ -33,6 +36,7 @@ export type ErrorCode =
     | "eval.file-load-failed"
     /** A custom function called `fail`. */
     | "eval.custom"
+    /** Values or imports that nest too deep. */
     | "eval.too-deep"
     | "eval.internal";
 

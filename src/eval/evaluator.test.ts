@@ -78,6 +78,15 @@ function makeLoader(files: Record<string, string>): FileLoader {
     };
 }
 
+// `/1` imports `/2`, and so on up to `/last`.
+function makeImportChain(last: number): FileLoader {
+    const files = Array.from({ length: last }, (_, index) => [
+        `/${index + 1}`,
+        index + 1 === last ? "a = 1" : `\n@import "/${index + 2}"`,
+    ]);
+    return makeLoader(Object.fromEntries(files) as Record<string, string>);
+}
+
 // Options with an `@part` directive that returns `source` parsed as a document.
 function returningDocument(source: string, filename?: string): EvaluatorOpts {
     const document = new Parser(source, filename === undefined ? {} : { filename }).parse()
@@ -470,6 +479,64 @@ describe("File evaluation", () => {
         expect(error.filename).toBe("/a");
     });
 
+    describe("Import depth", () => {
+        const main = '@import "/1"';
+
+        test("allows 20 nested imports by default", async () => {
+            expect(await evalSource(main, { loadFile: makeImportChain(20) })).toStrictEqual({
+                a: 1,
+            });
+
+            const error = await getRejection(evalSource(main, { loadFile: makeImportChain(21) }));
+            expect(error.code).toBe("eval.too-deep");
+            expect(error.reason).toBe("Imports are nested deeper than 20 files");
+            expect(error.loc).toMatchObject({ row: 2, col: 1 });
+            expect(error.filename).toBe("/20");
+        });
+
+        test.each([0, 1, 2, 30])("can be set to %i", async (maxImportDepth) => {
+            const filename = "/main";
+            const loads: [string, EvaluatorOpts][] = [
+                ["without a filename", {}],
+                ["with a filename", { filename }],
+            ];
+
+            for (const [name, opts] of loads) {
+                const run = (last: number): Promise<unknown> =>
+                    evalSource(main, { ...opts, maxImportDepth, loadFile: makeImportChain(last) });
+
+                if (maxImportDepth > 0) {
+                    // oxlint-disable-next-line no-await-in-loop -- each case on its own
+                    expect(await run(maxImportDepth), name).toStrictEqual({ a: 1 });
+                }
+                // oxlint-disable-next-line no-await-in-loop -- each case on its own
+                expect((await getRejection(run(maxImportDepth + 1))).code, name).toBe(
+                    "eval.too-deep",
+                );
+            }
+        });
+
+        test("does not count the file that is loaded directly", async () => {
+            const two = new Evaluator({ maxImportDepth: 1, loadFile: makeImportChain(2) });
+            const three = new Evaluator({ maxImportDepth: 1, loadFile: makeImportChain(3) });
+
+            expect((await two.load("/1")).result).toStrictEqual({ a: 1 });
+            expect((await getRejection(three.load("/1"))).code).toBe("eval.too-deep");
+        });
+
+        test("does not limit how many files one document imports", async () => {
+            const source = Array.from({ length: 50 }, (_, i) => `x${i} = (@import "/1")`).join(
+                "\n",
+            );
+            const result = await evalSource(source, {
+                maxImportDepth: 1,
+                loadFile: makeImportChain(1),
+            });
+
+            expect(Object.keys(result as object)).toHaveLength(50);
+        });
+    });
+
     test("returns the variables exported with @export from evaluate", async () => {
         const document = parse('$$host = "localhost"\n@export { $$host }');
 
@@ -772,6 +839,34 @@ describe("Keys", () => {
             foo: ["fifth", null, "first", "second", null, "fourth", "third"],
             multi: [null, [null, "nested"]],
         });
+    });
+
+    test("limits how many items an index can add", async () => {
+        const { a, b } = (await evalSource("a[999999] = 1\nb[-1000000] = 1")) as {
+            a: unknown[];
+            b: unknown[];
+        };
+        expect([a.length, a.at(-1)]).toStrictEqual([1_000_000, 1]);
+        expect([b.length, b[0]]).toStrictEqual([1_000_000, 1]);
+
+        // The limit is on what is added, not on the length of the array.
+        const grown = (await evalSource("a[999999] = 1\na[1999999] = 1")) as { a: unknown[] };
+        expect(grown.a).toHaveLength(2_000_000);
+
+        const cases = [
+            ["1000000", "1000000"],
+            ["-1000001", "-1000001"],
+            ["300000000", "300000000"],
+            ["9".repeat(400), "Infinity"],
+        ];
+        for (const [index, shown] of cases) {
+            // oxlint-disable-next-line no-await-in-loop -- one large array at a time
+            const error = await getRejection(evalSource(`x[${index}] = 1`));
+            expect(error.code).toBe("eval.invalid-key");
+            expect(error.message).toBe(
+                `Array index ${shown} adds more than 1000000 items to an array of length 0 at 1:2`,
+            );
+        }
     });
 
     test("treats __proto__ as an ordinary key", async () => {

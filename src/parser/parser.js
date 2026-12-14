@@ -48,6 +48,8 @@ import { parseIntegerLiteral, parseNumericLiteral, VALID_NUMBER_REGEX } from "..
  * recurse once per level, so without a limit deep input would overflow the stack.
  */
 const DEFAULT_MAX_DEPTH = 256;
+/** How many tokens that were already read are kept before they are freed. */
+const MAX_READ_TOKENS = 1024;
 
 /** @type {Token} */
 const END = { type: "EOF", literal: "", offset: 0 };
@@ -196,23 +198,52 @@ export class Parser {
 
     /** @returns {ParseResult} */
     parse() {
-        const { filename, endPositions } = this.#opts;
-        const { tokens, diagnostics } = new Lexer(this.#source, this.#opts).tokenize();
-        const cursor = new TokenCursor(tokens, this.#source, this.#opts);
-        const body = readStatements(cursor, DOCUMENT);
-        /** @type {DocumentNode} */
-        const document = { type: "doc", body, source: this.#source, start: 0 };
+        const lexer = new Lexer(this.#source, this.#opts);
+        const { document, diagnostics } = readDocument(
+            () => lexer.nextToken(),
+            this.#source,
+            this.#opts,
+        );
 
-        if (endPositions) {
-            document.end = cursor.peek().offset;
-        }
-
-        if (filename !== undefined) {
-            document.filename = String(filename);
-        }
-
-        return { document, tokens, diagnostics: [...diagnostics, ...cursor.diagnostics] };
+        return { document, diagnostics: [...lexer.diagnostics, ...diagnostics] };
     }
+}
+
+/**
+ * Parses tokens that are already read, for tools that need them too.
+ *
+ * @param {readonly Token[]} tokens Every token of `source`, in order
+ * @param {string} source
+ * @param {ParserOpts} [opts]
+ * @returns {ParseResult}
+ */
+export function parseTokens(tokens, source, opts = {}) {
+    let index = 0;
+    return readDocument(() => tokens[index++] ?? END, source, opts);
+}
+
+/**
+ * @param {() => Token} nextToken
+ * @param {string} source
+ * @param {ParserOpts} opts
+ * @returns {ParseResult}
+ */
+function readDocument(nextToken, source, opts) {
+    const { filename, endPositions } = opts;
+    const cursor = new TokenCursor(nextToken, source, opts);
+    const body = readStatements(cursor, DOCUMENT);
+    /** @type {DocumentNode} */
+    const document = { type: "doc", body, source, start: 0 };
+
+    if (endPositions) {
+        document.end = cursor.peek().offset;
+    }
+
+    if (filename !== undefined) {
+        document.filename = String(filename);
+    }
+
+    return { document, diagnostics: cursor.diagnostics };
 }
 
 /**
@@ -223,7 +254,8 @@ export class Parser {
  * @returns {KeyPathNode}
  */
 export function parseKeyPath(source) {
-    const cursor = new TokenCursor(new Lexer(source).tokenize().tokens, source);
+    const lexer = new Lexer(source);
+    const cursor = new TokenCursor(() => lexer.nextToken(), source);
     const start = cursor.peek().offset;
     const path = readKeyPath(cursor);
 
@@ -260,7 +292,8 @@ export function parseKeyPath(source) {
  * the depth, and how errors are handled. It knows nothing about the rules themselves.
  */
 class TokenCursor {
-    /** @type {readonly Token[]} */ #tokens;
+    /** @type {() => Token} */ #nextToken;
+    /** @type {Token[]} The tokens around the current one */ #tokens = [];
     /** @type {LineIndex} */ #lines;
     /** @type {string | undefined} */ #filename;
     /** @type {boolean} */ #endPositions;
@@ -274,12 +307,12 @@ class TokenCursor {
     /** @type {Diagnostic[]} */ diagnostics = [];
 
     /**
-     * @param {readonly Token[]} tokens
+     * @param {() => Token} nextToken
      * @param {string} source Source of the tokens
      * @param {ParserOpts} [opts]
      */
-    constructor(tokens, source, opts = {}) {
-        this.#tokens = tokens;
+    constructor(nextToken, source, opts = {}) {
+        this.#nextToken = nextToken;
         this.#lines = new LineIndex(source);
         this.#recover = opts.recover ?? false;
         this.#endPositions = opts.endPositions ?? false;
@@ -292,7 +325,29 @@ class TokenCursor {
      * @returns {Token}
      */
     peek(offset = 0) {
-        return this.#tokens[this.#pos + offset] ?? END;
+        return this.#at(this.#pos + offset);
+    }
+
+    /**
+     * @param {number} index
+     * @returns {Token}
+     */
+    #at(index) {
+        while (index >= this.#tokens.length) {
+            if (this.#tokens.at(-1)?.type === "EOF") {
+                return END;
+            }
+
+            const token = this.#nextToken();
+            this.#tokens.push(token);
+
+            // A lexer that does not recover throws instead, so these come from `parseTokens`.
+            if (token.type === "Illegal" && !this.#recover) {
+                this.raise(token, "syntax.unexpected", `Unexpected ${describeToken(token)}`);
+            }
+        }
+
+        return /** @type {Token} */ (this.#tokens[index]);
     }
 
     /** @returns {Token} */
@@ -300,6 +355,12 @@ class TokenCursor {
         const token = this.peek();
         if (token.type !== "EOF") {
             this.#pos++;
+
+            // Nothing looks back further than one token, so the ones before that can be freed.
+            if (this.#pos > MAX_READ_TOKENS) {
+                this.#tokens = this.#tokens.slice(this.#pos - 1);
+                this.#pos = 1;
+            }
 
             if (this.#endPositions && token.type !== "Newline" && token.type !== "Comment") {
                 this.#end = token.offset + token.literal.length;
@@ -533,7 +594,7 @@ class TokenCursor {
      * @returns {TokenType}
      */
     #typeAt(index) {
-        return (this.#tokens[index] ?? END).type;
+        return this.#at(index).type;
     }
 
     /**
@@ -548,10 +609,10 @@ class TokenCursor {
         /** @type {TokenType[]} */
         const expected = [];
 
-        for (let i = index; i < this.#tokens.length; i++) {
+        for (let i = index; ; i++) {
             const type = this.#typeAt(i);
 
-            if (type === "Newline") {
+            if (type === "Newline" || type === "EOF") {
                 return -1;
             }
 
@@ -570,8 +631,6 @@ class TokenCursor {
                 return i + 1;
             }
         }
-
-        return -1;
     }
 
     /**

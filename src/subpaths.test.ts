@@ -45,7 +45,10 @@ describe("subpath exports", () => {
             "defaultFileLoader",
         ]);
         expect(Object.keys(await import("bconfjs/lexer"))).toStrictEqual(["Lexer"]);
-        expect(Object.keys(await import("bconfjs/parser"))).toStrictEqual(["Parser"]);
+        expect(Object.keys(await import("bconfjs/parser"))).toStrictEqual([
+            "Parser",
+            "parseTokens",
+        ]);
     });
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {

@@ -9,6 +9,7 @@
  */
 
 import { describeNode } from "../diagnostics/utils.js";
+import { toInteger } from "../lexer/utils.js";
 
 export class FloatValue {
     /** @type {number} */ value;
@@ -243,7 +244,16 @@ function convert(value, path, stack, invalid) {
             throw invalid(describeAt(String(value), path));
         }
 
-        return Number.isSafeInteger(value) && !Object.is(value, -0) ? value : new FloatValue(value);
+        return Number.isSafeInteger(value) ? value + 0 : new FloatValue(value);
+    }
+
+    if (typeof value === "bigint") {
+        const integer = toInteger(value);
+        if (integer === undefined) {
+            throw invalid(describeAt("a bigint that does not fit in 64 bits", path));
+        }
+
+        return integer;
     }
 
     if (Array.isArray(value)) {
@@ -367,7 +377,7 @@ export function toNode(value, start) {
         return { type: "boolean", value, start };
     }
 
-    if (typeof value === "number") {
+    if (typeof value === "number" || typeof value === "bigint") {
         return { type: "int", value, start };
     }
 
@@ -382,21 +392,33 @@ export function toNode(value, start) {
  * @returns {string | undefined}
  */
 export function primitiveToString(value) {
-    if (typeof value === "string" || typeof value === "boolean" || value === null) {
-        return String(value);
-    }
-
-    if (typeof value === "number") {
-        // `String` switches to exponent form at 1e21.
-        return Math.abs(value) >= 1e21 ? BigInt(value).toString() : String(value);
-    }
-
     if (value instanceof FloatValue) {
-        const text = Object.is(value.value, -0) ? "-0" : String(value.value);
-        return /[.e]/.test(text) ? text : `${text}.0`;
+        return floatToString(value.value);
     }
 
-    return undefined;
+    return value === null || typeof value !== "object" ? String(value) : undefined;
+}
+
+/**
+ * Writes a float in decimal form. `String` uses an exponent for very large and very small ones.
+ *
+ * @param {number} value
+ * @returns {string}
+ */
+function floatToString(value) {
+    const text = String(value);
+
+    if (!text.includes("e")) {
+        return text.includes(".") ? text : `${text}.0`;
+    }
+
+    const [, sign = "", whole = "", fraction = "", exponent] =
+        /^(-?)(\d)(?:\.(\d+))?e(.+)$/.exec(text) ?? [];
+    const shift = Number(exponent);
+
+    return shift > 0
+        ? `${sign}${whole}${fraction.padEnd(shift, "0")}.0`
+        : `${sign}0.${"0".repeat(-shift - 1)}${whole}${fraction}`;
 }
 
 /**

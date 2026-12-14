@@ -1151,6 +1151,12 @@ describe("Numbers", () => {
         expectTokens("1e2", [t("Float", "1e2", 0), t("EOF", "", 3)]);
     });
 
+    test("allows leading zeros in an exponent but not in the integer part", () => {
+        expectTokens("1e-07", [t("Float", "1e-07", 0), t("EOF", "", 5)]);
+        expectTokens("1e0_0", [t("Float", "1e0_0", 0), t("EOF", "", 5)]);
+        expectTokens("07e1", [t("Identifier", "07e1", 0), t("EOF", "", 4)]);
+    });
+
     test("should correctly tokenize floats with an exponent using E", () => {
         expectTokens("1E2", [t("Float", "1E2", 0), t("EOF", "", 3)]);
     });

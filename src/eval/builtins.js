@@ -19,7 +19,13 @@
 
 import { BconfError } from "../diagnostics/errors.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import { isFloatNumberSource, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
+import {
+    isFloatNumberSource,
+    parseIntegerLiteral,
+    parseNumericLiteral,
+    toInteger,
+    VALID_NUMBER_REGEX,
+} from "../lexer/utils.js";
 import { evaluate, evaluateStatements, lookup, undefinedVariable } from "./evaluate.js";
 import { Scope } from "./scope.js";
 import {
@@ -142,12 +148,12 @@ function stringArg(ctx, args, index) {
  * @param {Call} ctx
  * @param {Value[]} args
  * @param {number} index
- * @returns {number}
+ * @returns {number | bigint}
  */
 function numberArg(ctx, args, index) {
     const value = arg(args, index);
-    const number = value instanceof FloatValue ? value.value : value;
-    return typeof number === "number"
+    const number = unwrapFloat(value);
+    return typeof number === "number" || typeof number === "bigint"
         ? number
         : wrongType(ctx, index, "a number", describeValue(value));
 }
@@ -189,7 +195,7 @@ function sortedEntries(ctx, args) {
  *
  * @param {Call} ctx
  * @param {Value[]} args
- * @param {(candidate: number, best: number) => boolean} wins
+ * @param {(candidate: number | bigint, best: number | bigint) => boolean} wins
  * @returns {Value}
  */
 function pickNumber(ctx, args, wins) {
@@ -206,58 +212,74 @@ function pickNumber(ctx, args, wins) {
 }
 
 /**
+ * @param {Value} value
+ * @returns {Exclude<Value, FloatValue>}
+ */
+function unwrapFloat(value) {
+    return value instanceof FloatValue ? value.value : value;
+}
+
+/**
+ * Returns what `===` can compare. A whole float becomes the integer it is equal to.
+ *
+ * @param {Value} value
+ * @returns {Exclude<Value, FloatValue>}
+ */
+function comparable(value) {
+    return value instanceof FloatValue ? (toInteger(value.value) ?? value.value) : value;
+}
+
+/**
  * @param {Value} left
  * @param {Value} right
  * @returns {boolean}
  */
 function constrainedEqual(left, right) {
-    if (left instanceof FloatValue) {
-        return right instanceof FloatValue && left.value === right.value;
-    }
+    const value = comparable(left);
 
     // Arrays and blocks are never equal, not even to themselves.
-    return left === right && (left === null || typeof left !== "object");
+    return value === comparable(right) && (value === null || typeof value !== "object");
 }
 
 /**
  * @param {Value} value
- * @param {Call} ctx
- * @returns {{ value: number; isFloat: boolean }}
+ * @returns {number | bigint | FloatValue | undefined} `undefined` if it cannot be converted
  */
-function toNumber(value, ctx) {
-    if (typeof value === "number") {
-        return { value, isFloat: false };
-    }
-
-    if (value instanceof FloatValue) {
-        return { value: value.value, isFloat: true };
+function toNumber(value) {
+    if (typeof value === "string") {
+        return VALID_NUMBER_REGEX.test(value) && !isFloatNumberSource(value)
+            ? parseIntegerLiteral(value)
+            : readFloat(value);
     }
 
     if (typeof value === "boolean") {
-        return { value: value ? 1 : 0, isFloat: false };
+        return value ? 1 : 0;
     }
 
-    if (value === null) {
-        return { value: 0, isFloat: false };
-    }
+    return typeof value === "number" || typeof value === "bigint" || value instanceof FloatValue
+        ? value
+        : undefined;
+}
 
-    if (typeof value === "string") {
-        const number = VALID_NUMBER_REGEX.test(value) ? parseNumericLiteral(value) : Number.NaN;
-        if (!Number.isFinite(number)) {
-            return fail(ctx, "eval.invalid-conversion", {
-                value: `string ${quoteLiteral(value)}`,
-                target: "a number",
-            });
-        }
+/**
+ * @param {string} source
+ * @returns {FloatValue | undefined}
+ */
+function readFloat(source) {
+    const value = VALID_NUMBER_REGEX.test(source) ? parseNumericLiteral(source) : Number.NaN;
+    return Number.isFinite(value) ? new FloatValue(value) : undefined;
+}
 
-        const isFloat = isFloatNumberSource(value);
-        // "-0" is the integer 0, and stays 0 when converted to a float.
-        return { value: isFloat || number !== 0 ? number : 0, isFloat };
-    }
-
+/**
+ * @param {Call} ctx
+ * @param {Value} value
+ * @param {string} target
+ * @returns {never}
+ */
+function invalidConversion(ctx, value, target) {
     return fail(ctx, "eval.invalid-conversion", {
-        value: describeValue(value),
-        target: "a number",
+        value: typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value),
+        target,
     });
 }
 
@@ -289,46 +311,47 @@ export const builtinModifiers = {
     string(args, ctx) {
         expectArgs(ctx, args, 1);
         const value = arg(args, 0);
-        const text = primitiveToString(value);
-
-        if (text === undefined) {
-            return fail(ctx, "eval.invalid-conversion", {
-                value: describeValue(value),
-                target: "a string",
-            });
-        }
-
-        return text;
+        return primitiveToString(value) ?? invalidConversion(ctx, value, "a string");
     },
 
     number(args, ctx) {
         expectArgs(ctx, args, 1);
-        const number = toNumber(arg(args, 0), ctx);
-        return number.isFloat ? new FloatValue(number.value) : number.value;
+        const value = arg(args, 0);
+        return toNumber(value) ?? invalidConversion(ctx, value, "a number");
     },
 
     int(args, ctx) {
         expectArgs(ctx, args, 1);
-        const number = Math.trunc(toNumber(arg(args, 0), ctx).value);
-        // Integers have no negative zero.
-        return number === 0 ? 0 : number;
+        const value = arg(args, 0);
+        const number =
+            value instanceof FloatValue ? toInteger(Math.trunc(value.value)) : toNumber(value);
+
+        // Strings in float syntax are not truncated.
+        return number === undefined || number instanceof FloatValue
+            ? invalidConversion(ctx, value, "an integer")
+            : number;
     },
 
     float(args, ctx) {
         expectArgs(ctx, args, 1);
-        return new FloatValue(toNumber(arg(args, 0), ctx).value);
+        const value = arg(args, 0);
+        // A string is read as a float directly, so it can be larger than an integer.
+        const number = typeof value === "string" ? readFloat(value) : toNumber(value);
+
+        if (number === undefined) {
+            return invalidConversion(ctx, value, "a float");
+        }
+
+        return number instanceof FloatValue ? number : new FloatValue(Number(number));
     },
 
     bool(args, ctx) {
         expectArgs(ctx, args, 1);
         const value = arg(args, 0);
-        const primitive = value instanceof FloatValue ? value.value : value;
+        const primitive = unwrapFloat(value);
 
         return typeof primitive === "object" && primitive !== null
-            ? fail(ctx, "eval.invalid-conversion", {
-                  value: describeValue(value),
-                  target: "a boolean",
-              })
+            ? invalidConversion(ctx, value, "a boolean")
             : Boolean(primitive);
     },
 

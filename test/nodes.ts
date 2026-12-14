@@ -70,7 +70,7 @@ export function createArrayLiteralNode(
     return { type: "array", values, start };
 }
 
-export function createIntLiteralNode(value: number, start: number): IntLiteralNode {
+export function createIntLiteralNode(value: number | bigint, start: number): IntLiteralNode {
     return { type: "int", value, start };
 }
 

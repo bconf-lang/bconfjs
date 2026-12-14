@@ -24,6 +24,10 @@ The default export has three functions:
 - `bconf.load(specifier, opts?)` reads a bconf file through the file loader, then parses and
   evaluates it. `specifier` may be a path or a `URL`.
 
+Ints can be as large as 64 bits. One that a JavaScript number cannot hold exactly, above
+`Number.MAX_SAFE_INTEGER` or below `Number.MIN_SAFE_INTEGER`, is a `bigint` in the result.
+`JSON.stringify` throws on those unless you convert them first.
+
 Named exports:
 
 - `BconfError`: the error class. Compare `error.code` against string codes such as
@@ -86,7 +90,8 @@ const config = await bconf.evaluate(document, {
 ```
 
 Whole numbers become ints and other numbers become floats, so a modifier cannot return `2.0` as a
-float.
+float. Whole numbers above `Number.MAX_SAFE_INTEGER` also become floats, because they may already be
+rounded. Return a `bigint` for an int that large.
 
 Custom directives receive raw argument nodes and return nodes. Use `resolve` for plain values and
 `toNode` to convert a plain value back to a node:

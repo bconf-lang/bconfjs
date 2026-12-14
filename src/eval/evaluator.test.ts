@@ -1368,7 +1368,7 @@ describe("Integers", () => {
 });
 
 describe("Floats", () => {
-    test("evaluates float literals and signed zero", async () => {
+    test("evaluates float literals", async () => {
         const value = await evalSource(`
                 a = 1.5
                 b = 5_349.123_456
@@ -1385,7 +1385,7 @@ describe("Floats", () => {
         expect(result.b).toBe(5_349.123_456);
         expect(result.c).toBe(1.2e10);
         expect(result.d).toBe(-2e-2);
-        expect(result.e).toBe(-0);
+        expect(result.e).toBe(0);
         expect(result.f).toBe(0);
     });
 });
@@ -1661,7 +1661,7 @@ describe("Modifiers", () => {
             });
         });
 
-        test("chooses int or float for returned numbers", async () => {
+        test("chooses int or float for returned numbers and bigints", async () => {
             expect(
                 await evalSource(
                     `
@@ -1669,16 +1669,27 @@ describe("Modifiers", () => {
                             b = string(echo(2.5))
                             c = string(negzero())
                             d = string(huge())
+                            e = string(small())
+                            f = big()
                         `,
                     {
                         modifiers: {
                             echo: ([value]) => value!,
                             negzero: () => -0,
                             huge: () => 1e21,
+                            small: () => 5n,
+                            big: () => 2n ** 60n,
                         },
                     },
                 ),
-            ).toStrictEqual({ a: "2", b: "2.5", c: "-0.0", d: "1e+21" });
+            ).toStrictEqual({
+                a: "2",
+                b: "2.5",
+                c: "0",
+                d: "1000000000000000000000.0",
+                e: "5",
+                f: 2n ** 60n,
+            });
         });
 
         test("rejects values that are not plain at the call location", async () => {
@@ -1689,7 +1700,7 @@ describe("Modifiers", () => {
                 ["undefined", undefined, "nothing"],
                 ["a function", (): number => 1, "a function"],
                 ["a symbol", Symbol("x"), "a symbol"],
-                ["a bigint", 1n, "a bigint"],
+                ["a huge bigint", 2n ** 63n, "a bigint that does not fit in 64 bits"],
                 ["NaN", Number.NaN, "NaN"],
                 ["Infinity", Number.POSITIVE_INFINITY, "Infinity"],
                 ["-Infinity", Number.NEGATIVE_INFINITY, "-Infinity"],
@@ -2702,6 +2713,48 @@ describe("Directives", () => {
             expect(
                 await evalSource("$cfg = @config\nhost = $cfg.server.host", { directives }),
             ).toStrictEqual({ host: "localhost" });
+        });
+
+        test("follows the number rules for returned nodes", async () => {
+            const { value } = (await evalSource("value = @number", {
+                directives: { number: () => createFloatLiteralNode(-0, 0) },
+            })) as { value: number };
+            expect(value).toBe(0);
+
+            expect(
+                await evalSource("value = @number", {
+                    directives: { number: () => createIntLiteralNode(2 ** 60, 0) },
+                }),
+            ).toStrictEqual({ value: 2n ** 60n });
+
+            const invalid: ["int" | "float", unknown][] = [
+                ["int", 1.5],
+                ["int", Number.NaN],
+                ["int", 2n ** 63n],
+                ["int", "1"],
+                ["float", Number.POSITIVE_INFINITY],
+                ["float", Number.NaN],
+                ["float", 1n],
+            ];
+
+            await Promise.all(
+                invalid.map(async ([type, number]) => {
+                    const error = await getRejection(
+                        evalSource("value = @number", {
+                            directives: {
+                                number: () =>
+                                    createArrayLiteralNode(
+                                        [{ type, value: number, start: 0 } as EvaluatedValue],
+                                        0,
+                                    ),
+                            },
+                        }),
+                    );
+                    expect(expectParams(error, "eval.invalid-node")).toStrictEqual({
+                        detail: `\`${String(number)}\` is not a valid ${type}`,
+                    });
+                }),
+            );
         });
 
         test("rejects non-plain values passed to toNode", async () => {

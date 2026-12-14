@@ -258,13 +258,13 @@ describe("Built-in modifiers", () => {
                         e = string(null)
                         f = number(true)
                         g = number(false)
-                        h = number(null)
+                        h = number(42)
                         i = number("3.14")
                         j = number("1_000")
                         k = number("2e2")
                         l = int(3.9)
                         m = int(-3.9)
-                        n = int("1.9e1")
+                        n = int("19")
                         o = float(5)
                         p = float("3.14")
                         q = bool("")
@@ -283,7 +283,7 @@ describe("Built-in modifiers", () => {
                 e: "null",
                 f: 1,
                 g: 0,
-                h: 0,
+                h: 42,
                 i: 3.14,
                 j: 1000,
                 k: 200,
@@ -297,7 +297,7 @@ describe("Built-in modifiers", () => {
                 s: false,
                 t: true,
                 u: false,
-                v: false,
+                v: true,
                 w: true,
             });
         });
@@ -312,8 +312,12 @@ describe("Built-in modifiers", () => {
                         e = number("5_349.123_456")
                         f = eq(number("1"), 1)
                         g = eq(number("1.0"), 1)
-                        h = int("2.9e1")
+                        h = int(2.9e1)
                         i = float("+2e2")
+                        j = number("1e-07")
+                        k = string(number("5"))
+                        l = string(number("5.0"))
+                        m = string(float("5"))
                     `),
             ).toStrictEqual({
                 a: 1,
@@ -322,18 +326,21 @@ describe("Built-in modifiers", () => {
                 d: 1_000_000,
                 e: 5_349.123_456,
                 f: true,
-                g: false,
+                g: true,
                 h: 29,
                 i: 200,
+                j: 1e-7,
+                k: "5",
+                l: "5.0",
+                m: "5.0",
             });
         });
 
-        test("converts booleans, nulls, and floats consistently", async () => {
+        test("converts booleans and floats consistently", async () => {
             expect(
                 await evalSource(`
                         a = float(true)
                         b = float(false)
-                        c = float(null)
                         d = bool(0.0)
                         e = bool(-0.0)
                         f = bool(2.5)
@@ -344,12 +351,11 @@ describe("Built-in modifiers", () => {
             ).toStrictEqual({
                 a: 1,
                 b: 0,
-                c: 0,
                 d: false,
                 e: false,
                 f: true,
                 g: "0.0",
-                h: "-0.0",
+                h: "0.0",
                 i: "1000.0",
             });
         });
@@ -357,20 +363,56 @@ describe("Built-in modifiers", () => {
         test("writes large integers in plain base-10 form", async () => {
             expect(
                 await evalSource(`
-                        a = string(1000000000000000000000)
-                        b = string(-1000000000000000000000)
-                        c = "x=\${1000000000000000000000}"
-                        d = string(100000000000000000000)
+                        a = string(9223372036854775807)
+                        b = string(-9223372036854775808)
+                        c = "x=\${9223372036854775807}"
                     `),
             ).toStrictEqual({
-                a: "1000000000000000000000",
-                b: "-1000000000000000000000",
-                c: "x=1000000000000000000000",
-                d: "100000000000000000000",
+                a: "9223372036854775807",
+                b: "-9223372036854775808",
+                c: "x=9223372036854775807",
             });
         });
 
-        test("never produces a negative zero integer", async () => {
+        test.each([
+            ["1e21", "1000000000000000000000.0"],
+            ["-1.2345e22", "-12345000000000000000000.0"],
+            ["1.7976931348623157e308", `17976931348623157${"0".repeat(292)}.0`],
+            ["0.000001", "0.000001"],
+            ["1e-7", "0.0000001"],
+            ["-1.25e-7", "-0.000000125"],
+            ["5e-324", `0.${"0".repeat(323)}5`],
+            ["8e3", "8000.0"],
+        ])("writes the float %s without an exponent", async (literal, expected) => {
+            expect(await evalSource(`a = string(${literal})\nb = "\${${literal}}"`)).toStrictEqual({
+                a: expected,
+                b: expected,
+            });
+        });
+
+        test("converts integers that a number cannot hold", async () => {
+            expect(
+                await evalSource(`
+                        a = number("9223372036854775807")
+                        b = int("-9007199254740993")
+                        c = int(1e18)
+                        d = float(9223372036854775807)
+                        e = float("99999999999999999999")
+                        f = bool(9223372036854775807)
+                        g = int(9223372036854775807)
+                    `),
+            ).toStrictEqual({
+                a: 9223372036854775807n,
+                b: -9007199254740993n,
+                c: 1000000000000000000n,
+                d: 2 ** 63,
+                e: 1e20,
+                f: true,
+                g: 9223372036854775807n,
+            });
+        });
+
+        test("never produces a negative zero", async () => {
             const result = (await evalSource(`
                     literal = -0
                     positive = +0
@@ -381,6 +423,8 @@ describe("Built-in modifiers", () => {
                     as_string = string(-0)
                     to_float = float("-0")
                     float_zero = -0.0
+                    underflow = -1e-400
+                    float_from_string = number("-0.0")
                 `)) as Record<string, number | string>;
 
             expect(result).toStrictEqual({
@@ -392,23 +436,10 @@ describe("Built-in modifiers", () => {
                 from_number: 0,
                 as_string: "0",
                 to_float: 0,
-                float_zero: -0,
+                float_zero: 0,
+                underflow: 0,
+                float_from_string: 0,
             });
-
-            for (const key of [
-                "literal",
-                "positive",
-                "from_float",
-                "from_negative_float",
-                "from_string",
-                "from_number",
-                "to_float",
-            ]) {
-                expect(Object.is(result[key], -0)).toBe(false);
-            }
-
-            expect(Object.is(result.float_zero, -0)).toBe(true);
-            expect(await evalSource("value = string(-0.0)")).toStrictEqual({ value: "-0.0" });
         });
 
         test("rejects invalid conversion inputs", async () => {
@@ -416,10 +447,25 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = string([1])", /Cannot convert .* to a string/);
             await rejectSource('value = number("12px")', /Cannot convert string .* to a number/);
             await rejectSource('value = number("1__0")', /Cannot convert string .* to a number/);
-            await rejectSource('value = int("4.")', /Cannot convert string .* to a number/);
-            await rejectSource('value = float("_1")', /Cannot convert string .* to a number/);
+            await rejectSource('value = int("4.")', /Cannot convert string .* to an integer/);
+            await rejectSource('value = int("3.14")', /Cannot convert string .* to an integer/);
+            await rejectSource('value = int("3.0")', /Cannot convert string .* to an integer/);
+            await rejectSource('value = int("1e3")', /Cannot convert string .* to an integer/);
+            await rejectSource('value = float("_1")', /Cannot convert string .* to a float/);
+            await rejectSource("value = number(null)", /Cannot convert null to a number/);
+            await rejectSource("value = int(null)", /Cannot convert null to an integer/);
+            await rejectSource("value = float(null)", /Cannot convert null to a float/);
             await rejectSource("value = bool({})", /Cannot convert .* to a boolean/);
         });
+
+        test("rejects conversions to a number that is out of range", async () => {
+            await rejectSource("value = int(1e300)", /Cannot convert float .* to an integer/);
+            await rejectSource("value = int(9223372036854775808.0)", /Cannot convert float/);
+            await rejectSource('value = int("9223372036854775808")', /Cannot convert string/);
+            await rejectSource('value = number("-9223372036854775809")', /Cannot convert string/);
+            await rejectSource('value = float("1e400")', /Cannot convert string/);
+        });
+
         test("rejects malformed numeric strings", async () => {
             const invalid = [
                 "07",
@@ -470,10 +516,12 @@ describe("Built-in modifiers", () => {
                         r = coalesce({ a = 1 }, "x")
                         s = coalesce([1], "x")
                         t = eq(-0.0, 0.0)
+                        u = contains([1.0, 2.0], 1)
+                        v = eq(0, false)
                     `),
             ).toStrictEqual({
                 a: true,
-                b: false,
+                b: true,
                 c: false,
                 d: true,
                 e: false,
@@ -492,6 +540,8 @@ describe("Built-in modifiers", () => {
                 r: { a: 1 },
                 s: [1],
                 t: true,
+                u: true,
+                v: false,
             });
 
             await rejectSource('value = lt("1", 2)', /must be a number/);
@@ -502,6 +552,33 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = all(false, 1)", /must be a boolean/);
             await rejectSource("value = some(true, 0)", /must be a boolean/);
             await rejectSource("value = coalesce(null, null)", /non-null/);
+        });
+
+        test("compares large integers with floats exactly", async () => {
+            // As floats, 9007199254740993 and 9007199254740992 are the same number.
+            expect(
+                await evalSource(`
+                        a = eq(9007199254740993, 9007199254740992.0)
+                        b = eq(9007199254740992, 9007199254740992.0)
+                        c = lt(9007199254740992.0, 9007199254740993)
+                        d = gt(9007199254740992.0, 9007199254740993)
+                        e = max(9007199254740992.0, 9007199254740993, 1)
+                        f = min(9007199254740993, 9007199254740994)
+                        g = clamp(9007199254740993, 1, 9007199254740992.0)
+                        h = eq(9007199254740993, "9007199254740993")
+                        i = contains([9007199254740993], 9007199254740993)
+                    `),
+            ).toStrictEqual({
+                a: false,
+                b: true,
+                c: true,
+                d: false,
+                e: 9007199254740993n,
+                f: 9007199254740993n,
+                g: 9007199254740992,
+                h: false,
+                i: true,
+            });
         });
     });
 

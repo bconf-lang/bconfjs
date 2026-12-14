@@ -8,7 +8,9 @@
  *   DirectiveNode,
  *   DocumentNode,
  *   Expression,
+ *   FloatLiteralNode,
  *   IdentifierNode,
+ *   IntLiteralNode,
  *   KeyComponent,
  *   ModifierNode,
  *   ResolverNode,
@@ -30,6 +32,7 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
+import { toInteger } from "../lexer/utils.js";
 import { parseKeyPath } from "../parser/parser.js";
 import { isBconfError, Scope, Source } from "./scope.js";
 import {
@@ -115,9 +118,9 @@ export function evaluate(node, scope) {
             return node.chunks.length === 1 && node.chunks[0]?.type === "textChunk"
                 ? node.chunks[0].text
                 : evaluateString(node, scope);
-        case "float":
-            return new FloatValue(node.value);
         case "int":
+        case "float":
+            return evaluateNumber(node, scope);
         case "boolean":
             return node.value;
         case "null":
@@ -138,6 +141,30 @@ export function evaluate(node, scope) {
         default:
             throw unsupportedType("unsupported type", node, scope);
     }
+}
+
+/**
+ * The parser only creates valid numbers, but nodes can also come from a custom directive.
+ *
+ * @param {IntLiteralNode | FloatLiteralNode} node
+ * @param {Scope} scope
+ * @returns {Value}
+ */
+function evaluateNumber(node, scope) {
+    if (node.type === "float" && Number.isFinite(node.value)) {
+        return new FloatValue(node.value + 0);
+    }
+
+    const integer = node.type === "int" ? toInteger(node.value) : undefined;
+    if (integer !== undefined) {
+        return integer;
+    }
+
+    throw new BconfError(
+        "eval.invalid-node",
+        { detail: `\`${node.value}\` is not a valid ${node.type}` },
+        { loc: scope.at(node) },
+    );
 }
 
 /**

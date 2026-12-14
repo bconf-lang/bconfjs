@@ -1,6 +1,7 @@
 /**
  * @import {BlockLiteralNode} from "../ast/index.d.ts"
  * @import {BconfError} from "../diagnostics/errors.js"
+ * @import {Value} from "./internal.d.ts"
  * @import {
  *   EvaluatedValue,
  *   ResolvedValue
@@ -22,13 +23,6 @@ import {
 } from "../ast/builders.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 
-/**
- * An evaluated value. Integers are plain numbers, kept apart from floats, and variables live on
- * blocks only.
- *
- * @typedef {string | number | boolean | null | FloatValue | ArrayValue | BlockValue} Value
- */
-
 export class FloatValue {
     /** @type {number} */ value;
 
@@ -46,6 +40,31 @@ export class ArrayValue {
     /** @param {Value[]} [items] */
     constructor(items = []) {
         this.items = items;
+    }
+
+    /**
+     * Sets an item, and adds `null` for any missing ones before it. A negative index counts from
+     * the end, and can add items to the start.
+     *
+     * @param {number} index
+     * @param {Value} value
+     */
+    set(index, value) {
+        const { items } = this;
+        const slot = index < 0 ? items.length + index : index;
+
+        if (slot < 0) {
+            /** @type {Value[]} */
+            const padding = Array.from({ length: -slot }, () => null);
+            padding[0] = value;
+            this.items = padding.concat(items);
+            return;
+        }
+
+        while (items.length < slot) {
+            items.push(null);
+        }
+        items[slot] = value;
     }
 }
 

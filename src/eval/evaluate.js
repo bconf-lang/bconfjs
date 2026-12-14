@@ -1,0 +1,826 @@
+/* oxlint-disable no-await-in-loop -- evaluation is intentionally sequential to preserve document order */
+/**
+ * @import {
+ *   ArrayLiteralNode,
+ *   AssignmentOperator,
+ *   BlockLiteralNode,
+ *   DirectiveNode,
+ *   DocumentNode,
+ *   Expression,
+ *   IdentifierNode,
+ *   KeyComponent,
+ *   ModifierNode,
+ *   ResolverNode,
+ *   SpreadNode,
+ *   Statement,
+ *   StringLiteralNode,
+ *   VariableKeyComponent,
+ *   VariablePathNode
+ * } from "../ast/index.d.ts"
+ * @import {SourceLocation} from "../diagnostics/index.d.ts"
+ * @import {
+ *   ImportedFile,
+ *   InternalDirectiveFn,
+ *   PathSegment,
+ *   Value
+ * } from "./internal.d.ts"
+ * @import {MaybePromise} from "./types.d.ts"
+ */
+
+import { createIdentifierNode, createVariableKeyComponent } from "../ast/builders.js";
+import { BconfError } from "../diagnostics/errors.js";
+import { LineIndex } from "../diagnostics/lines.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
+import { parseKeyPath } from "../parser/parser.js";
+import { isBconfError, Scope, Source } from "./scope.js";
+import {
+    ArrayValue,
+    BlockValue,
+    FloatValue,
+    describeValue,
+    freeze,
+    own,
+    primitiveToString,
+} from "./values.js";
+
+/** One call of a modifier or directive, and what it can do to the document it is in. */
+export class Call {
+    /** @type {ModifierNode | DirectiveNode} */ node;
+    /** @type {Scope} */ scope;
+
+    /**
+     * @param {ModifierNode | DirectiveNode} node
+     * @param {Scope} scope
+     */
+    constructor(node, scope) {
+        this.node = node;
+        this.scope = scope;
+    }
+
+    /** @returns {SourceLocation} */
+    get loc() {
+        return this.scope.at(this.node);
+    }
+
+    /** @returns {Record<string, string | undefined>} */
+    get env() {
+        return this.scope.source.evaluator.env;
+    }
+
+    /**
+     * @param {Expression} expression
+     * @returns {MaybePromise<Value>}
+     */
+    evaluate(expression) {
+        return evaluate(expression, this.scope);
+    }
+
+    /**
+     * @param {string} specifier
+     * @returns {Promise<ImportedFile>}
+     */
+    evaluateFile(specifier) {
+        const { source } = this.scope;
+        return source.evaluator.run(specifier, source, () => this.loc);
+    }
+
+    /**
+     * Reads a key path from the document root, or returns `undefined` when it does not exist.
+     *
+     * @param {string} path
+     * @returns {Promise<Value | undefined>}
+     */
+    lookup(path) {
+        return lookup(path, this.node, this.scope, this.node.args[0]);
+    }
+}
+
+/**
+ * @param {Statement[]} statements
+ * @param {Scope} scope
+ * @returns {Promise<void>}
+ */
+export async function evaluateStatements(statements, scope) {
+    const { block } = scope;
+
+    for (const statement of statements) {
+        switch (statement.type) {
+            case "keyValue": {
+                let path = resolvePath(statement.path.segments, scope);
+                if (path instanceof Promise) {
+                    path = await path;
+                }
+
+                const { op, value: node } = statement;
+                if (op === "?=" && findValue(block, path) !== undefined) {
+                    break;
+                }
+
+                if (
+                    (node?.type === "block" || node?.type === "array") &&
+                    op !== "<<" &&
+                    !path.some((segment) => segment.type === "variableKey")
+                ) {
+                    await evaluateContainer(node, scope, path);
+                    break;
+                }
+
+                let value = node === null ? true : evaluate(node, scope);
+                if (value instanceof Promise) {
+                    value = await value;
+                }
+
+                assign(scope, path, op, value);
+                break;
+            }
+            case "spread": {
+                const value = await evaluate(statement.source, scope);
+                if (!(value instanceof BlockValue)) {
+                    throw typeMismatch(statement.source, "Spread source", "a block", value, scope);
+                }
+
+                for (const [name, entry] of freeze(value).entries) {
+                    block.entries.set(name, entry);
+                }
+                break;
+            }
+            case "directive":
+                await evaluateDirectiveStatement(statement, scope);
+                break;
+            case "badStatement":
+                throw invalidSyntax(statement, scope);
+        }
+    }
+}
+
+/**
+ * Evaluates an expression. The result is only a promise if something in it can wait, because a
+ * promise for every value would make evaluation several times slower.
+ *
+ * @param {Expression} node
+ * @param {Scope} scope
+ * @returns {MaybePromise<Value>}
+ */
+export function evaluate(node, scope) {
+    switch (node.type) {
+        case "string":
+            // Most strings are only text. Returning it directly avoids a promise for each one.
+            return node.chunks.length === 1 && node.chunks[0]?.type === "textChunk"
+                ? node.chunks[0].text
+                : evaluateString(node, scope);
+        case "float":
+            return new FloatValue(node.value);
+        case "int":
+        case "boolean":
+            return node.value;
+        case "null":
+            return null;
+        case "array":
+        case "block":
+            return evaluateContainer(node, scope);
+        case "variable":
+            return evaluateVariable(node, scope);
+        case "modifier":
+            return evaluateModifier(node, scope);
+        case "resolver":
+            return evaluateResolver(node, scope);
+        case "directive":
+            return evaluateDirective(node, scope);
+        case "badExpression":
+            throw invalidSyntax(node, scope);
+        default:
+            throw unsupportedType("unsupported type", node, scope);
+    }
+}
+
+/**
+ * @param {ArrayLiteralNode | BlockLiteralNode} node
+ * @param {Scope} scope
+ * @param {PathSegment[]} [path] Where to store the container before it is filled in, so that
+ *   `ref()` can read the part that is done
+ * @returns {Promise<ArrayValue | BlockValue>}
+ */
+async function evaluateContainer(node, scope, path) {
+    const container = node.type === "array" ? new ArrayValue() : new BlockValue();
+    container.filling = true;
+
+    if (path !== undefined) {
+        assign(scope, path, "=", container);
+    }
+
+    if (node.type === "array" && container instanceof ArrayValue) {
+        await evaluateList(node.values, scope, container.items);
+    } else if (node.type === "block" && container instanceof BlockValue) {
+        await evaluateStatements(node.body, new Scope(container, scope, scope.source));
+    }
+
+    container.filling = false;
+    return container;
+}
+
+/**
+ * Evaluates the items of an array or the arguments of a modifier.
+ *
+ * @param {(Expression | SpreadNode)[]} nodes
+ * @param {Scope} scope
+ * @param {Value[]} [values] Array to add them to
+ * @returns {Promise<Value[]>}
+ */
+async function evaluateList(nodes, scope, values = []) {
+    for (const node of nodes) {
+        let value = evaluate(node.type === "spread" ? node.source : node, scope);
+        if (value instanceof Promise) {
+            value = await value;
+        }
+
+        if (node.type !== "spread") {
+            values.push(value);
+            continue;
+        }
+
+        if (!(value instanceof ArrayValue)) {
+            throw typeMismatch(node.source, "Spread source", "an array", value, scope);
+        }
+
+        for (const item of freeze(value).items) {
+            values.push(item);
+        }
+    }
+
+    return values;
+}
+
+/**
+ * @param {StringLiteralNode} node
+ * @param {Scope} scope
+ * @returns {Promise<string>}
+ */
+async function evaluateString(node, scope) {
+    let text = "";
+
+    for (const chunk of node.chunks) {
+        switch (chunk.type) {
+            case "textChunk":
+                text += chunk.text;
+                break;
+            case "escapeSequenceChunk":
+                text += chunk.value;
+                break;
+            case "embeddedValueChunk": {
+                let value = evaluate(chunk.value, scope);
+                if (value instanceof Promise) {
+                    value = await value;
+                }
+
+                const embedded = primitiveToString(value);
+                if (embedded === undefined) {
+                    throw typeMismatch(chunk, "Embedded value", "a primitive value", value, scope);
+                }
+
+                text += embedded;
+                break;
+            }
+            case "badExpression":
+                throw invalidSyntax(chunk, scope);
+        }
+    }
+
+    return text;
+}
+
+/**
+ * @param {ModifierNode} node
+ * @param {Scope} scope
+ * @returns {Promise<Value>}
+ */
+async function evaluateModifier(node, scope) {
+    const { name } = node;
+    const modifier = scope.source.evaluator.modifiers.get(name);
+    if (modifier === undefined) {
+        throw new BconfError("eval.unknown-modifier", { name }, { loc: scope.at(node) });
+    }
+
+    return modifier(await evaluateList(node.args, scope), new Call(node, scope));
+}
+
+/**
+ * @param {ResolverNode} node
+ * @param {Scope} scope
+ * @returns {Promise<Value>}
+ */
+async function evaluateResolver(node, scope) {
+    for (const { condition, value } of node.branches) {
+        if (condition !== undefined) {
+            const matches = await evaluate(condition, scope);
+            if (typeof matches !== "boolean") {
+                throw typeMismatch(condition, "Resolver condition", "a boolean", matches, scope);
+            }
+
+            if (!matches) {
+                continue;
+            }
+        }
+
+        return evaluate(value, scope);
+    }
+
+    throw new BconfError("eval.resolver-no-match", {}, { loc: scope.at(node) });
+}
+
+/**
+ * @param {DirectiveNode} node
+ * @param {Scope} scope
+ * @returns {ReturnType<InternalDirectiveFn>}
+ */
+function callDirective(node, scope) {
+    const { name } = node;
+    const directive = scope.source.evaluator.directives.get(name.replace(/^@/, ""));
+    if (directive === undefined) {
+        throw new BconfError("eval.unknown-directive", { name }, { loc: scope.at(node) });
+    }
+
+    return directive(node.args, new Call(node, scope));
+}
+
+/**
+ * @param {DirectiveNode} node
+ * @param {Scope} scope
+ * @returns {Promise<Value>}
+ */
+async function evaluateDirective(node, scope) {
+    const result = await callDirective(node, scope);
+
+    if (result === undefined) {
+        return null;
+    }
+
+    if (result instanceof BlockValue) {
+        return result;
+    }
+
+    if (result.type === "doc") {
+        const block = new BlockValue();
+        await evaluateReturnedDocument(result, node, new Scope(block, scope, scope.source));
+        return block;
+    }
+
+    return evaluate(result, scope);
+}
+
+/**
+ * Merges the block a directive returned into the block it is called in.
+ *
+ * @param {DirectiveNode} node
+ * @param {Scope} scope
+ * @returns {Promise<void>}
+ */
+async function evaluateDirectiveStatement(node, scope) {
+    const result = await callDirective(node, scope);
+
+    if (result === undefined) {
+        return undefined;
+    }
+
+    if (result instanceof BlockValue) {
+        for (const [name, value] of result.entries) {
+            scope.block.entries.set(name, value);
+        }
+
+        for (const [name, value] of result.variables ?? []) {
+            assign(scope, [createVariableKeyComponent(name, false, node.start)], "=", value);
+        }
+
+        return undefined;
+    }
+
+    if (result.type === "doc") {
+        return evaluateReturnedDocument(result, node, scope);
+    }
+
+    if (result.type === "block") {
+        return evaluateStatements(result.body, scope);
+    }
+
+    throw invalidResult(node, "a block or nothing", result.type, scope);
+}
+
+/**
+ * Evaluates a document that a custom directive returned. One with a filename reports errors and
+ * resolves imports as that file. The offsets of one without a filename mean nothing to the reader,
+ * so its errors point at the call.
+ *
+ * @param {DocumentNode} document
+ * @param {DirectiveNode} call
+ * @param {Scope} scope
+ * @returns {Promise<void>}
+ */
+function evaluateReturnedDocument(
+    { body, source: text, filename },
+    call,
+    { block, parent, source },
+) {
+    const { evaluator, chain, locate } = source;
+    const lines = new LineIndex(text);
+    const returned =
+        filename === undefined
+            ? new Source(evaluator, source.filename, () => locate(call.start), chain, source)
+            : new Source(
+                  evaluator,
+                  filename,
+                  (offset) => lines.locationAt(offset),
+                  [...chain, filename],
+                  source,
+              );
+
+    return returned.attribute(() => evaluateStatements(body, new Scope(block, parent, returned)));
+}
+
+/**
+ * Evaluates the quoted keys in a path.
+ *
+ * @param {KeyComponent[]} segments
+ * @param {Scope} scope
+ * @returns {MaybePromise<PathSegment[]>}
+ */
+function resolvePath(segments, scope) {
+    return segments.length > 0 && segments.every(isPathSegment)
+        ? segments
+        : resolveQuotedKeys(segments, scope);
+}
+
+/**
+ * @param {KeyComponent[]} segments
+ * @param {Scope} scope
+ * @returns {Promise<PathSegment[]>}
+ */
+async function resolveQuotedKeys(segments, scope) {
+    if (segments.length === 0) {
+        throw new BconfError("eval.invalid-node", { detail: "empty key path" });
+    }
+
+    /** @type {PathSegment[]} */
+    const path = [];
+
+    for (const segment of segments) {
+        if (isPathSegment(segment)) {
+            path.push(segment);
+            continue;
+        }
+
+        if (segment.type === "badExpression") {
+            throw invalidSyntax(segment, scope);
+        }
+
+        if (segment.type !== "string") {
+            throw unsupportedType("invalid key component of type", segment, scope);
+        }
+
+        const name = await evaluateString(segment, scope);
+        if (name === "") {
+            throw new BconfError("eval.empty-key", {}, { loc: scope.at(segment) });
+        }
+
+        path.push(createIdentifierNode(name, segment.start));
+    }
+
+    return path;
+}
+
+/**
+ * Writes a value through a key path. Missing containers are created on the way, and frozen ones are
+ * replaced by a copy.
+ *
+ * @param {Scope} scope Scope of the block the statement is in
+ * @param {PathSegment[]} path
+ * @param {AssignmentOperator | null} op
+ * @param {Value} value
+ * @returns {void}
+ */
+function assign(scope, path, op, value) {
+    /** @type {Value} */
+    let container = scope.block;
+
+    for (const [position, segment] of path.entries()) {
+        const existing = readSegment(container, segment);
+
+        if (segment.type === "variableKey") {
+            // Only the block a statement is in declares variables.
+            if (existing === undefined && position > 0) {
+                throw undefinedVariable(segment, scope);
+            }
+
+            const { name } = segment;
+            if (existing !== undefined && name.startsWith("$$")) {
+                throw new BconfError(
+                    "eval.constant-assignment",
+                    { name },
+                    { loc: scope.at(segment) },
+                );
+            }
+        }
+
+        const stored = storedValue(existing, path[position + 1], op, value);
+
+        if (segment.type === "indexKey" && container instanceof ArrayValue) {
+            container.set(segment.index, stored);
+        } else if (segment.type === "variableKey" && container instanceof BlockValue) {
+            (container.variables ??= new Map()).set(segment.name, stored);
+        } else if (segment.type === "identifier" && container instanceof BlockValue) {
+            container.entries.set(segment.name, stored);
+        } else {
+            throw new BconfError(
+                "eval.invalid-node",
+                { detail: "a key path cannot start with an index" },
+                { loc: scope.at(segment) },
+            );
+        }
+
+        container = stored;
+    }
+}
+
+/**
+ * What an assignment stores for one segment of its path: the value at the last one, and a container
+ * for the next segment before that. Appending stores an array at the last segment.
+ *
+ * @param {Value | undefined} existing
+ * @param {PathSegment | undefined} next
+ * @param {AssignmentOperator | null} op
+ * @param {Value} value
+ * @returns {Value}
+ */
+function storedValue(existing, next, op, value) {
+    if (next === undefined && op !== "<<") {
+        return value;
+    }
+
+    if (next === undefined || next.type === "indexKey") {
+        const array = existing instanceof ArrayValue ? own(existing) : new ArrayValue([]);
+        if (next === undefined) {
+            array.items.push(value);
+        }
+        return array;
+    }
+
+    return existing instanceof BlockValue ? own(existing) : new BlockValue();
+}
+
+/**
+ * @param {Value} value
+ * @param {PathSegment} segment
+ * @returns {Value | undefined}
+ */
+function readSegment(value, segment) {
+    if (segment.type === "indexKey") {
+        return value instanceof ArrayValue ? value.items.at(segment.index) : undefined;
+    }
+
+    if (!(value instanceof BlockValue)) {
+        return undefined;
+    }
+
+    return segment.type === "variableKey"
+        ? value.variables?.get(segment.name)
+        : value.entries.get(segment.name);
+}
+
+/**
+ * @param {Value} start
+ * @param {PathSegment[]} path
+ * @returns {Value | undefined}
+ */
+function findValue(start, path) {
+    /** @type {Value | undefined} */
+    let value = start;
+
+    for (const segment of path) {
+        value = readSegment(value, segment);
+        if (value === undefined) {
+            return undefined;
+        }
+    }
+
+    return value;
+}
+
+/**
+ * @param {VariablePathNode} node
+ * @param {Scope} scope
+ * @returns {MaybePromise<Value>}
+ */
+function evaluateVariable(node, scope) {
+    const path = resolvePath(node.segments, scope);
+
+    return path instanceof Promise
+        ? path.then((resolved) => readVariable(node, resolved, scope))
+        : readVariable(node, path, scope);
+}
+
+/**
+ * @param {VariablePathNode} node
+ * @param {PathSegment[]} path
+ * @param {Scope} scope
+ * @returns {Value}
+ */
+function readVariable(node, path, scope) {
+    const first = path[0];
+    if (first?.type !== "variableKey") {
+        throw new BconfError(
+            "eval.invalid-node",
+            { detail: "invalid variable path" },
+            { loc: scope.at(node) },
+        );
+    }
+
+    let value = scope.get(first.name);
+    if (value === undefined) {
+        throw undefinedVariable(first, scope);
+    }
+
+    for (const segment of path.slice(1)) {
+        const next = readSegment(value, segment);
+        if (next === undefined) {
+            throw missingSegment(value, segment, scope);
+        }
+        value = next;
+    }
+
+    return freeze(value);
+}
+
+/**
+ * Explains why `readSegment` found nothing.
+ *
+ * @param {Value} value
+ * @param {PathSegment} segment
+ * @param {Scope} scope
+ * @returns {BconfError}
+ */
+function missingSegment(value, segment, scope) {
+    if (segment.type === "indexKey") {
+        const { index } = segment;
+        return value instanceof ArrayValue
+            ? new BconfError(
+                  "eval.index-out-of-bounds",
+                  { index, length: value.items.length },
+                  { loc: scope.at(segment) },
+              )
+            : typeMismatch(segment, `Value indexed with \`${index}\``, "an array", value, scope);
+    }
+
+    const { name } = segment;
+    if (!(value instanceof BlockValue)) {
+        return typeMismatch(segment, `Value accessed with \`${name}\``, "a block", value, scope);
+    }
+
+    return segment.type === "variableKey"
+        ? undefinedVariable(segment, scope)
+        : new BconfError("eval.undefined-key", { path: name }, { loc: scope.at(segment) });
+}
+
+/**
+ * Finds a key path from the document root. Returns `undefined` when it does not exist.
+ *
+ * @param {string} text
+ * @param {{ start: number }} call Where to report an invalid path
+ * @param {Scope} scope
+ * @param {Expression | SpreadNode | IdentifierNode} [written] Argument the path came from. If it is
+ *   a string literal, an error points at the invalid character in it.
+ * @returns {Promise<Value | undefined>}
+ */
+export async function lookup(text, call, scope, written) {
+    const { evaluator, filename, locate, chain, root } = scope.source;
+    /**
+     * @param {number} offset Offset in the path
+     * @returns {SourceLocation}
+     */
+    const locateInPath = (offset) =>
+        locate((written?.type === "string" ? sourceOffset(written, offset) : null) ?? call.start);
+
+    let segments;
+    try {
+        ({ segments } = parseKeyPath(text));
+    } catch (error) {
+        const known = isBconfError(error) ? error : undefined;
+        throw new BconfError(
+            "eval.invalid-key-path",
+            { path: text, detail: known?.reason ?? String(error) },
+            { loc: locateInPath(known?.loc?.offset ?? 0), cause: error },
+        );
+    }
+
+    const source = new Source(evaluator, filename, locateInPath, chain, scope.source);
+    return findValue(root, await resolvePath(segments, new Scope(root, null, source)));
+}
+
+/**
+ * Finds where a character of a string's value was written in the document. Returns `undefined` when
+ * an embedded value comes before it, since its length is only known after evaluation.
+ *
+ * @param {StringLiteralNode} node
+ * @param {number} index
+ * @returns {number | undefined}
+ */
+function sourceOffset(node, index) {
+    let offset = node.start;
+    let remaining = index;
+
+    for (const chunk of node.chunks) {
+        if (chunk.type === "textChunk") {
+            offset = chunk.start + Math.min(remaining, chunk.text.length);
+            remaining -= chunk.text.length;
+        } else if (chunk.type === "escapeSequenceChunk") {
+            offset = chunk.start;
+            remaining -= chunk.value.length;
+        } else {
+            return undefined;
+        }
+
+        if (remaining < 0) {
+            return offset;
+        }
+    }
+
+    return offset;
+}
+
+/**
+ * @param {KeyComponent} segment
+ * @returns {segment is PathSegment}
+ */
+function isPathSegment(segment) {
+    return (
+        segment.type === "identifier" ||
+        segment.type === "variableKey" ||
+        segment.type === "indexKey"
+    );
+}
+
+/**
+ * @param {{ start: number }} node
+ * @param {string} subject
+ * @param {string} expected
+ * @param {Value} actual
+ * @param {Scope} scope
+ * @returns {BconfError}
+ */
+function typeMismatch(node, subject, expected, actual, scope) {
+    return new BconfError(
+        "eval.type-mismatch",
+        { subject, expected, actual: describeValue(actual) },
+        { loc: scope.at(node) },
+    );
+}
+
+/**
+ * @param {{ start: number }} node
+ * @param {Scope} scope
+ * @returns {BconfError}
+ */
+function invalidSyntax(node, scope) {
+    return new BconfError("eval.invalid-syntax", {}, { loc: scope.at(node) });
+}
+
+/**
+ * Only reachable with nodes built by hand, such as the result of a custom directive.
+ *
+ * @param {string} problem
+ * @param {{ type?: string; start: number }} node
+ * @param {Scope} scope
+ * @returns {BconfError}
+ */
+function unsupportedType(problem, node, scope) {
+    return new BconfError(
+        "eval.invalid-node",
+        { detail: `${problem} ${quoteLiteral(node.type)}` },
+        { loc: scope.at(node) },
+    );
+}
+
+/**
+ * @param {VariableKeyComponent} segment
+ * @param {Scope} scope
+ * @returns {BconfError}
+ */
+export function undefinedVariable(segment, scope) {
+    return new BconfError(
+        "eval.undefined-variable",
+        { name: segment.name },
+        { loc: scope.at(segment) },
+    );
+}
+
+/**
+ * @param {ModifierNode | DirectiveNode} node
+ * @param {string} expected
+ * @param {string} actual
+ * @param {Scope} scope
+ * @returns {BconfError}
+ */
+export function invalidResult(node, expected, actual, scope) {
+    return new BconfError(
+        "eval.invalid-result",
+        { kind: node.type, name: node.name, expected, actual },
+        { loc: scope.at(node) },
+    );
+}

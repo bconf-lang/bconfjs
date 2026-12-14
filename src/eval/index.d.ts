@@ -1,8 +1,6 @@
 import type { DocumentNode } from "../ast/index.d.ts";
 
 import type {
-    BuiltinDirective,
-    BuiltinModifier,
     EvaluatorOpts,
     FileEvaluation,
     FileLoader,
@@ -11,11 +9,6 @@ import type {
 } from "./types.d.ts";
 
 export type * from "./types.d.ts";
-
-/** Built-in directives by name, without the `@`. */
-export declare const builtinDirectives: Readonly<Record<string, BuiltinDirective>>;
-/** Built-in modifiers by name. */
-export declare const builtinModifiers: Readonly<Record<string, BuiltinModifier>>;
 
 /** File loader used by `@import` when no `loadFile` option is given. */
 export declare const defaultFileLoader: FileLoader;

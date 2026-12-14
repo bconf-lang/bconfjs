@@ -49,7 +49,7 @@ describe("subpath exports", () => {
     });
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {
-        const code: ErrorCode = "syntax.unexpected-character";
+        const code: ErrorCode = "syntax.unexpected";
         const error = new BconfError(code, "Unexpected character `x`", { loc: errorLoc });
         const diagnostic: Diagnostic = error.toDiagnostic();
 
@@ -82,7 +82,8 @@ describe("subpath exports", () => {
         const diagnostics: Diagnostic[] = lexer.tokenize().diagnostics;
 
         expect(diagnostics.length).toBe(1);
-        expect(diagnostics[0]?.code).toBe("syntax.missing-name");
+        expect(diagnostics[0]?.code).toBe("syntax.unexpected");
+        expect(diagnostics[0]?.reason).toBe("Expected a name after `$`");
         expect(diagnostics[0]?.filename).toBe("test.bconf");
     });
 
@@ -95,7 +96,8 @@ describe("subpath exports", () => {
 
         expect(document.type).toBe("doc");
         expect(result.diagnostics).toHaveLength(1);
-        expect(result.diagnostics[0]?.code).toBe("syntax.expected-value");
+        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
+        expect(result.diagnostics[0]?.reason).toBe("Expected a value but found end of input");
         expect(result.diagnostics[0]?.filename).toBe("test.bconf");
     });
 

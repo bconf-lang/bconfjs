@@ -106,7 +106,7 @@ async function callCustom(node, scope, call) {
         const kind = node.type === "modifier" ? "Modifier" : "Directive";
         const message = error instanceof Error ? error.message : String(error);
         throw new BconfError(
-            "eval.function-threw",
+            "eval.function-failed",
             `${kind} ${quoteLiteral(node.name)} threw during evaluation: ${message}`,
             { loc: scope.at(node), cause: error },
         );

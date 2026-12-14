@@ -205,7 +205,8 @@ describe("File evaluation", () => {
 
         // Only one BOM is allowed, so the second one must reach the lexer.
         const doubleBom = await getRejection(evaluator.load("doubleBom"));
-        expect(doubleBom.code).toBe("syntax.unexpected-character");
+        expect(doubleBom.code).toBe("syntax.unexpected");
+        expect(doubleBom.reason).toBe("Unexpected character `\uFEFF`");
 
         const invalid = await getRejection(evaluator.load("invalid"));
         expect(invalid.code).toBe("eval.file-load-failed");
@@ -552,7 +553,7 @@ describe("Malformed nodes from custom functions", () => {
                 directives: { custom: () => unknownNode as unknown as DirectiveResult },
             }),
         );
-        expect(expectReason(error, "eval.invalid-result")).toBe(
+        expect(expectReason(error, "eval.function-failed")).toBe(
             "Directive `@custom` must return a primitive, block, array, document, or nothing but returned unknown",
         );
         expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
@@ -1718,7 +1719,7 @@ describe("Modifiers", () => {
                     );
                     expect(error, label).toBeDefined();
                     expect(error, label).toBeInstanceOf(BconfError);
-                    expect(error.code, label).toBe("eval.invalid-result");
+                    expect(error.code, label).toBe("eval.function-failed");
                     expect(error.reason, label).toBe(
                         `Modifier \`echo\` must return a plain value but returned ${actual}`,
                     );
@@ -1904,7 +1905,7 @@ describe("Modifiers", () => {
                     modifiers: { nope: 42 as unknown as ModifierFn },
                 }),
             );
-            expect(expectReason(notAFunction, "eval.function-threw")).toMatch(
+            expect(expectReason(notAFunction, "eval.function-failed")).toMatch(
                 /^Modifier `nope` threw during evaluation: /,
             );
         });
@@ -2077,7 +2078,7 @@ describe("Evaluation context lookup", () => {
 
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
-        expect(error.code).toBe("eval.invalid-key-path");
+        expect(error.code).toBe("eval.invalid-key");
         expect(error.reason).toBe("Invalid key path `x..y`: Expected a key but found `.`");
     });
 
@@ -2484,7 +2485,7 @@ describe("Directives", () => {
                                 directives: { probe: () => result as DirectiveResult },
                             }),
                         );
-                        expect(expectReason(error, "eval.invalid-result"), label).toBe(
+                        expect(expectReason(error, "eval.function-failed"), label).toBe(
                             `Directive \`@probe\` must return a primitive, block, array, document, or nothing but returned ${actual}`,
                         );
                     }),
@@ -2512,7 +2513,7 @@ describe("Directives", () => {
                     const error = await getRejection(
                         evalSource("@probe", { directives: { probe: () => result } }),
                     );
-                    expect(expectReason(error, "eval.invalid-result"), label).toBe(
+                    expect(expectReason(error, "eval.function-failed"), label).toBe(
                         `Directive \`@probe\` must return a block or nothing but returned ${actual}`,
                     );
                 }),
@@ -2751,7 +2752,7 @@ describe("Directives", () => {
             );
             expect(error).toBeDefined();
             expect(error).toBeInstanceOf(BconfError);
-            expect(expectReason(error, "eval.invalid-result")).toBe(
+            expect(expectReason(error, "eval.function-failed")).toBe(
                 "Directive `@bad` must return a plain value but returned a function",
             );
             expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
@@ -3204,7 +3205,7 @@ describe("Error handling", () => {
             }),
         );
         expect(error).toBeDefined();
-        expect(expectReason(error, "eval.function-threw")).toBe(
+        expect(expectReason(error, "eval.function-failed")).toBe(
             "Directive `@boom` threw during evaluation: kaboom",
         );
     });

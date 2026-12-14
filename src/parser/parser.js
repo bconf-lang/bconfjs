@@ -230,7 +230,7 @@ export function parseKeyPath(source) {
     if (start > 0) {
         cursor.raise(
             { offset: 0 },
-            "syntax.unexpected-whitespace",
+            "syntax.unexpected",
             "Unexpected whitespace before the key path",
         );
     }
@@ -239,7 +239,7 @@ export function parseKeyPath(source) {
     if (next.type !== "EOF") {
         cursor.raise(
             next,
-            "syntax.expected-token",
+            "syntax.unexpected",
             `Expected the end of the key path but found ${describeToken(next)}`,
         );
     }
@@ -247,7 +247,7 @@ export function parseKeyPath(source) {
     if (cursor.isAfterGap()) {
         cursor.raise(
             { offset: source.trimEnd().length },
-            "syntax.unexpected-whitespace",
+            "syntax.unexpected",
             "Unexpected whitespace after the key path",
         );
     }
@@ -421,19 +421,14 @@ class TokenCursor {
     /**
      * Fails because the current token is not what should come here.
      *
-     * @param {"syntax.expected-statement"
-     *     | "syntax.expected-statement-terminator"
-     *     | "syntax.expected-key"
-     *     | "syntax.expected-value"
-     *     | "syntax.expected-token"} code
      * @param {string} what What should have come here, such as `a value`
      * @param {RelatedInformation[]} [related]
      * @param {ReadonlySet<TokenType>} [stop]
      * @returns {BadExpression}
      */
-    expected(code, what, related, stop) {
+    expected(what, related, stop) {
         return this.fail(
-            code,
+            "syntax.unexpected",
             `Expected ${what} but found ${describeToken(this.peek())}`,
             related,
             stop,
@@ -461,7 +456,6 @@ class TokenCursor {
                   related,
               )
             : this.expected(
-                  "syntax.expected-token",
                   separator === undefined
                       ? `${expected} to close the ${name}`
                       : `${separator} or ${expected}`,
@@ -675,7 +669,7 @@ function readStatements(cursor, { close }) {
         }
 
         if (cursor.isOutside()) {
-            cursor.expected("syntax.expected-statement", "a statement");
+            cursor.expected("a statement");
             break;
         }
 
@@ -692,10 +686,7 @@ function readStatements(cursor, { close }) {
         }
 
         if (!cursor.isReported()) {
-            cursor.expected(
-                "syntax.expected-statement-terminator",
-                "a newline or semicolon after the statement",
-            );
+            cursor.expected("a newline or semicolon after the statement");
         }
 
         if (cursor.isOutside()) {
@@ -730,7 +721,7 @@ function readStatement(cursor) {
         return readDirective(cursor);
     }
 
-    cursor.expected("syntax.expected-statement", "a statement");
+    cursor.expected("a statement");
     return cursor.finish({ type: "badStatement", start: offset });
 }
 
@@ -792,9 +783,7 @@ function readSegments(cursor) {
 
         if (cursor.isAfterGap()) {
             const position = isDot ? "before `.`" : "before `[`";
-            segments.push(
-                cursor.fail("syntax.unexpected-whitespace", `Unexpected whitespace ${position}`),
-            );
+            segments.push(cursor.fail("syntax.unexpected", `Unexpected whitespace ${position}`));
             return segments;
         }
 
@@ -806,9 +795,7 @@ function readSegments(cursor) {
         cursor.advance();
 
         if (cursor.isAfterGap()) {
-            segments.push(
-                cursor.fail("syntax.unexpected-whitespace", "Unexpected whitespace after `.`"),
-            );
+            segments.push(cursor.fail("syntax.unexpected", "Unexpected whitespace after `.`"));
             return segments;
         }
 
@@ -845,7 +832,7 @@ function readKey(cursor) {
             return key;
         }
         default:
-            return cursor.expected("syntax.expected-key", "a key");
+            return cursor.expected("a key");
     }
 }
 
@@ -871,7 +858,7 @@ function readIndex(cursor) {
             index = cursor.failUnclosed(INDEX, open, { stop: AFTER_INDEX });
         }
     } else {
-        index = cursor.expected("syntax.expected-token", "an integer array index");
+        index = cursor.expected("an integer array index");
     }
 
     if (cursor.peek().type === INDEX.close) {
@@ -937,7 +924,7 @@ function readValueOfType(cursor, token) {
         case "Directive":
             return readDirective(cursor);
         default:
-            return cursor.expected("syntax.expected-value", "a value");
+            return cursor.expected("a value");
     }
 }
 
@@ -1006,7 +993,7 @@ function readModifier(cursor) {
     const open = cursor.peek();
 
     if (open.type !== "LeftParen" || cursor.isAfterGap()) {
-        return cursor.expected("syntax.expected-token", "`(` immediately after the modifier name");
+        return cursor.expected("`(` immediately after the modifier name");
     }
 
     const args = readList(cursor, ARGUMENTS, readValueOrSpread, (bad) => bad);
@@ -1055,7 +1042,7 @@ function readBranch(cursor) {
             default: {
                 cursor.raise(
                     first,
-                    "syntax.invalid-resolver-condition",
+                    "syntax.invalid-value",
                     "Resolver conditions must be a boolean or dynamic value",
                 );
                 condition = cursor.finish({ type: "badExpression", start: value.start });
@@ -1093,7 +1080,7 @@ function readDirective(cursor) {
         if (!cursor.isAfterGap()) {
             args.push(
                 cursor.fail(
-                    "syntax.missing-whitespace",
+                    "syntax.unexpected",
                     "Expected whitespace before the directive argument",
                 ),
             );
@@ -1145,7 +1132,7 @@ function readList(cursor, list, readItem, badItem) {
         }
 
         if (cursor.isOutside()) {
-            items.push(badItem(cursor.expected("syntax.expected-value", "a value")));
+            items.push(badItem(cursor.expected("a value")));
             break;
         }
 
@@ -1203,11 +1190,11 @@ function readSpread(cursor) {
     let source;
 
     if (cursor.isAfterGap()) {
-        source = cursor.fail("syntax.unexpected-whitespace", "Unexpected whitespace after `...`");
+        source = cursor.fail("syntax.unexpected", "Unexpected whitespace after `...`");
     } else if (SPREADABLE.has(token.type)) {
         source = readValue(cursor);
     } else {
-        source = cursor.expected("syntax.expected-value", "a value");
+        source = cursor.expected("a value");
     }
 
     return cursor.finish({ type: "spread", source, start: offset });
@@ -1299,7 +1286,7 @@ function readEmbeddedValue(cursor) {
     const value =
         type === "LeftCurlyBrace" || type === "LeftSquareBracket"
             ? cursor.fail(
-                  "syntax.invalid-embedded-value",
+                  "syntax.invalid-value",
                   "Embedded values cannot contain block or array literals",
               )
             : readValue(cursor);

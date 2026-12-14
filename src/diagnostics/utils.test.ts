@@ -47,6 +47,22 @@ describe("describeToken", () => {
     test("describes illegal characters safely", () => {
         expect(describeToken(token("Illegal", "\x01", 0))).toBe("illegal character `\\u0001`");
     });
+
+    test.each([
+        ["Text", "abc", "text `abc`"],
+        ["DoubleQuote", '"', "a string"],
+        ["TripleQuote", '"""', "a string"],
+        ["EscapeSequence", "\\n", "escape sequence `\\\\n`"],
+        ["Boolean", "true", "boolean `true`"],
+        ["Null", "null", "null"],
+        ["Integer", "1", "number `1`"],
+        ["Float", "1.5", "number `1.5`"],
+    ] satisfies [TokenType, string, string][])(
+        "describes the %s token %j",
+        (type, literal, expected) => {
+            expect(describeToken(token(type, literal, 0))).toBe(expected);
+        },
+    );
 });
 
 describe("describeNode", () => {

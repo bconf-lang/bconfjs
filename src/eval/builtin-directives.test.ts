@@ -17,6 +17,14 @@ function makeResolvingLoader(files: Record<string, string>): FileLoader {
     };
 }
 
+// One value, and two exported variables.
+const withConfig: EvaluatorOpts = {
+    filename: "/main.bconf",
+    loadFile: makeResolvingLoader({
+        "/config.bconf": '$host = "h"\n$port = 1\ntimeout = 30\n@export { $host; $port }',
+    }),
+};
+
 describe("Built-in directives", () => {
     describe("@import", () => {
         describe("Merging values", () => {
@@ -596,15 +604,46 @@ describe("Built-in directives", () => {
                     original: { list: [1, 2], nested: { list: [1] } },
                 });
             });
+
+            test.each([
+                ["@foo", "@import: only keys, variables, and a rest binding are allowed"],
+                ["...$a; ...$b", "@import: a rest binding must be the last item"],
+                ["...$a.b", "@import: a rest binding must use a variable key"],
+                ["$port.x", "@import: a selected key must be a single name without a value"],
+            ])("rejects the selection item %s", async (selection, reason) => {
+                const error = await getRejection(
+                    evalSource(`@import "./config.bconf" { ${selection} }`, withConfig),
+                );
+
+                expect(error.code).toBe("eval.invalid-argument");
+                expect(error.reason).toBe(reason);
+            });
+
+            test("rejects a rest binding named like a selected constant", async () => {
+                const error = await getRejection(
+                    evalSource('@import "./config.bconf" { $$rest; ...$$rest }', {
+                        filename: "/main.bconf",
+                        loadFile: makeResolvingLoader({
+                            "/config.bconf": "$$rest = 1\n@export { $$rest }",
+                        }),
+                    }),
+                );
+
+                expect(error.code).toBe("eval.constant-assignment");
+                expect(error.reason).toBe("Cannot modify constant `$$rest`");
+            });
+
+            test("binds a constant rest", async () => {
+                expect(
+                    await evalSource(
+                        '@import "./config.bconf" { timeout; ...$$rest }\nvalue = $$rest.$port',
+                        withConfig,
+                    ),
+                ).toStrictEqual({ timeout: 30, value: 1 });
+            });
         });
 
         describe("Paths and loading", () => {
-            test("throws when file access is disabled", async () => {
-                await expect(
-                    evalSource('@import "./base.bconf"', { loadFile: null }),
-                ).rejects.toThrow(/No file loader/);
-            });
-
             test("uses the default loader when no loader is provided", async () => {
                 await expect(
                     evalSource('@import "./base.bconf"', {
@@ -693,6 +732,19 @@ describe("Built-in directives", () => {
                     filename: "/main.bconf",
                     loadFile: makeResolvingLoader(files),
                 });
+            });
+
+            test.each([
+                ["@import foo", "@import argument 1 must be a string path but found an identifier"],
+                [
+                    '$s = { $host }\n@import "./config.bconf" $s',
+                    "@import argument 2 must be a block but found a value of type `variable`",
+                ],
+            ])("reports the exact type mismatch for %j", async (source, reason) => {
+                const error = await getRejection(evalSource(source, withConfig));
+
+                expect(error.code).toBe("eval.type-mismatch");
+                expect(error.reason).toBe(reason);
             });
 
             test.each([
@@ -992,6 +1044,15 @@ describe("Built-in directives", () => {
             await rejectSource("@export", /expects 1 argument/);
             await rejectSource("@export 1", /must be a block/);
             await rejectSource('@export "value"', /must be a block/);
+        });
+
+        test("rejects a variable as the @export argument", async () => {
+            const error = await getRejection(evalSource("$v = { $a = 1 }\n@export $v"));
+
+            expect(error.code).toBe("eval.type-mismatch");
+            expect(error.reason).toBe(
+                "@export argument 1 must be a block but found a value of type `variable`",
+            );
         });
     });
 });

@@ -200,6 +200,65 @@ describe("Loading files", () => {
         expect(cause).toBeInstanceOf(Error);
         expect((cause as Error).message).toBe("disk failure");
     });
+
+    test.each([
+        [
+            "with no loader and no filename",
+            { loadFile: null },
+            "eval.no-file-loader",
+            "No file loader is configured for `./a`",
+            undefined,
+        ],
+        [
+            "with no loader and a filename",
+            { filename: "/m", loadFile: null },
+            "eval.no-file-loader",
+            "No file loader is configured for `./a`",
+            "/m",
+        ],
+        [
+            "with a failing loader and no filename",
+            {
+                loadFile: (): never => {
+                    throw new Error("nope");
+                },
+            },
+            "eval.file-load-failed",
+            "Failed to load `./a`: nope",
+            undefined,
+        ],
+        [
+            "with a failing loader and a filename",
+            {
+                filename: "/m",
+                loadFile: (): never => {
+                    throw new Error("nope");
+                },
+            },
+            "eval.file-load-failed",
+            "Failed to load `./a` from `/m`: nope",
+            "/m",
+        ],
+    ])(
+        "reports an import failure %s",
+        async (_case, opts: EvaluatorOpts, code, reason, filename) => {
+            const error = await getRejection(evalSource('\n @import "./a"', opts));
+
+            expect(error.code).toBe(code);
+            expect(error.reason).toBe(reason);
+            expect(error.filename).toBe(filename);
+            expect(error.loc).toStrictEqual({ offset: 2, row: 2, col: 2 });
+        },
+    );
+
+    test("reports a non-error loader failure as a string", async () => {
+        const error = await getRejection(
+            evalSource('\n @import "./a"', { loadFile: () => Promise.reject("nope") }),
+        );
+
+        expect(error.code).toBe("eval.file-load-failed");
+        expect(error.reason).toBe("Failed to load `./a`: nope");
+    });
 });
 
 describe("Filenames", () => {

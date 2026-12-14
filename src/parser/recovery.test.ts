@@ -650,6 +650,53 @@ describe("Recovering broken containers", () => {
             keyValue(keyPath([identifier("b", 20)], 20), "=", int(3, 24), 20),
         );
     });
+
+    test.each([
+        "b.c = 2",
+        "b[0] = 2",
+        "b[0][1] = 2",
+        "b[0].c = 2",
+        '"b" = 2',
+        '"b ${"x"}" = 2',
+        '"b ${$c}" = 2',
+        "$b = 2",
+        "b << 2",
+        "b ?= 2",
+        "b {}",
+    ])("continues with the statement %j after an unclosed array", (statement) => {
+        const { document } = parseRecovering(`a = [1\n${statement}`);
+
+        expect(document.body.map(({ type, start }) => ({ type, start }))).toStrictEqual([
+            { type: "keyValue", start: 0 },
+            { type: "keyValue", start: 7 },
+        ]);
+    });
+
+    test.each(["b[0\n] = 2", "[2]\n", "b.[0] = 2", "b\n", "b."])(
+        "does not start a statement at %j",
+        (statement) => {
+            const { document } = parseRecovering(`a = [1\n${statement}`);
+
+            expect(document.body.map(({ type, start }) => ({ type, start }))).toStrictEqual([
+                { type: "keyValue", start: 0 },
+            ]);
+        },
+    );
+
+    test("skips a block after a bad argument", () => {
+        const first = parseRecovering("a = f(1 {\nb = 2\n}\nc = 3");
+        expect(first.document.body.map(({ type, start }) => ({ type, start }))).toStrictEqual([
+            { type: "keyValue", start: 0 },
+            { type: "keyValue", start: 18 },
+        ]);
+
+        const second = parseRecovering("a = [! {\nx = 1\n}\n]\nb = 2");
+        expect(second.document.body.map(({ type, start }) => ({ type, start }))).toStrictEqual([
+            { type: "keyValue", start: 0 },
+            { type: "keyValue", start: 19 },
+        ]);
+        expect(second.diagnostics.map((diagnostic) => diagnostic.loc?.offset)).toStrictEqual([5]);
+    });
 });
 
 describe("First error without recovery", () => {

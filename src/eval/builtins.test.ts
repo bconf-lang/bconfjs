@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
 import { Parser } from "../parser/parser.js";
 import { Evaluator } from "./index.js";
 import type { Expression } from "../parser/ast.d.ts";
@@ -207,7 +208,7 @@ describe("Built-in modifiers", () => {
                     );
 
                     expect(error.code).toBe("eval.missing-env");
-                    expect(error.params).toStrictEqual({ name });
+                    expect(error.reason).toBe(`Environment variable \`${name}\` is not set`);
                 }),
             );
 
@@ -1709,7 +1710,9 @@ describe("Built-in directives", () => {
                 );
 
                 expect(error.code).toBe("eval.remote-import");
-                expect(error.params).toStrictEqual({ specifier });
+                expect(error.reason).toBe(
+                    `Cannot import ${quoteLiteral(specifier)}: only paths and file: URLs can be imported`,
+                );
                 expect(calls).toStrictEqual([]);
             }
 
@@ -1744,11 +1747,9 @@ describe("Evaluation error details", () => {
     test("index out-of-bounds errors include the index and length", async () => {
         const error = await getRejection(evalSource("$arr = [1, 2]\nvalue = $arr[5]"));
         expect(error).toBeDefined();
-        const failure = error as BconfError<"eval.index-out-of-bounds">;
-        expect(failure).toBeInstanceOf(BconfError);
-        expect(failure.code).toBe("eval.index-out-of-bounds");
-        expect(failure.params.index).toBe(5);
-        expect(failure.params.length).toBe(2);
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("eval.index-out-of-bounds");
+        expect(error.reason).toBe("Array index 5 is out of bounds for an array of length 2");
     });
 
     test("wraps unexpected modifier throws and keeps the cause", async () => {
@@ -1839,11 +1840,9 @@ describe("Evaluation error details", () => {
     });
 
     test("a thrown BconfError passes through and gets the filename", async () => {
-        const original = new BconfError(
-            "eval.custom",
-            { message: "original failure" },
-            { loc: { offset: 0, row: 1, col: 1 } },
-        );
+        const original = new BconfError("eval.custom", "original failure", {
+            loc: { offset: 0, row: 1, col: 1 },
+        });
 
         const error = await getRejection(
             evalSource("value = fail()", {

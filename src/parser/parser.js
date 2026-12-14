@@ -3,10 +3,7 @@
  *   Diagnostic,
  *   RelatedInformation
  * } from "../diagnostics/index.d.ts"
- * @import {
- *   ErrorCode,
- *   ErrorParams
- * } from "../diagnostics/types.d.ts"
+ * @import {ErrorCode} from "../diagnostics/types.d.ts"
  * @import {
  *   Token,
  *   TokenType
@@ -42,7 +39,7 @@
 
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
-import { describeToken } from "../diagnostics/utils.js";
+import { describeToken, quoteLiteral } from "../diagnostics/utils.js";
 import { Lexer } from "../lexer/lexer.js";
 import { parseIntegerLiteral, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
 
@@ -231,23 +228,28 @@ export function parseKeyPath(source) {
     const path = readKeyPath(cursor);
 
     if (start > 0) {
-        cursor.raise({ offset: 0 }, "syntax.unexpected-whitespace", {
-            position: "before the key path",
-        });
+        cursor.raise(
+            { offset: 0 },
+            "syntax.unexpected-whitespace",
+            "Unexpected whitespace before the key path",
+        );
     }
 
     const next = cursor.peek();
     if (next.type !== "EOF") {
-        cursor.raise(next, "syntax.expected-token", {
-            expected: "the end of the key path",
-            found: describeToken(next),
-        });
+        cursor.raise(
+            next,
+            "syntax.expected-token",
+            `Expected the end of the key path but found ${describeToken(next)}`,
+        );
     }
 
     if (cursor.isAfterGap()) {
-        cursor.raise({ offset: source.trimEnd().length }, "syntax.unexpected-whitespace", {
-            position: "after the key path",
-        });
+        cursor.raise(
+            { offset: source.trimEnd().length },
+            "syntax.unexpected-whitespace",
+            "Unexpected whitespace after the key path",
+        );
     }
 
     return path;
@@ -376,14 +378,13 @@ class TokenCursor {
     /**
      * Reports an error. Throws it unless the parser recovers.
      *
-     * @template {ErrorCode} C
      * @param {{ offset: number }} token
-     * @param {C} code
-     * @param {ErrorParams[C]} params
+     * @param {ErrorCode} code
+     * @param {string} reason Location-free description of the problem
      * @param {RelatedInformation[]} [related]
      */
-    raise(token, code, params, related) {
-        const error = new BconfError(code, params, {
+    raise(token, code, reason, related) {
+        const error = new BconfError(code, reason, {
             loc: this.#lines.locationAt(token.offset),
             filename: this.#filename,
             related,
@@ -400,19 +401,18 @@ class TokenCursor {
     /**
      * Reports an error at the current token, then skips to where the container can continue.
      *
-     * @template {ErrorCode} C
-     * @param {C} code
-     * @param {ErrorParams[C]} params
+     * @param {ErrorCode} code
+     * @param {string} reason Location-free description of the problem
      * @param {RelatedInformation[]} [related]
      * @param {ReadonlySet<TokenType>} [stop]
      * @returns {BadExpression}
      */
-    fail(code, params, related, stop) {
+    fail(code, reason, related, stop) {
         const token = this.peek();
 
         // The lexer already reported an illegal token.
         if (token.type !== "Illegal") {
-            this.raise(token, code, params, related);
+            this.raise(token, code, reason, related);
         }
 
         return this.skip({ type: "badExpression", start: token.offset }, stop);
@@ -424,11 +424,20 @@ class TokenCursor {
      * @param {"syntax.expected-statement"
      *     | "syntax.expected-statement-terminator"
      *     | "syntax.expected-key"
-     *     | "syntax.expected-value"} code
+     *     | "syntax.expected-value"
+     *     | "syntax.expected-token"} code
+     * @param {string} what What should have come here, such as `a value`
+     * @param {RelatedInformation[]} [related]
+     * @param {ReadonlySet<TokenType>} [stop]
      * @returns {BadExpression}
      */
-    expected(code) {
-        return this.fail(code, { found: describeToken(this.peek()) });
+    expected(code, what, related, stop) {
+        return this.fail(
+            code,
+            `Expected ${what} but found ${describeToken(this.peek())}`,
+            related,
+            stop,
+        );
     }
 
     /**
@@ -441,22 +450,21 @@ class TokenCursor {
      * @returns {BadExpression}
      */
     failUnclosed({ name, expected }, open, { separator, stop } = {}) {
-        const found = this.peek();
         const related = [
             { reason: `${name} opened here`, loc: this.#lines.locationAt(open.offset) },
         ];
 
-        return found.type === "EOF"
-            ? this.fail("syntax.unclosed", { construct: name, expected }, related)
-            : this.fail(
+        return this.peek().type === "EOF"
+            ? this.fail(
+                  "syntax.unclosed",
+                  `Unclosed ${name}: expected ${expected} before end of input`,
+                  related,
+              )
+            : this.expected(
                   "syntax.expected-token",
-                  {
-                      expected:
-                          separator === undefined
-                              ? `${expected} to close the ${name}`
-                              : `${separator} or ${expected}`,
-                      found: describeToken(found),
-                  },
+                  separator === undefined
+                      ? `${expected} to close the ${name}`
+                      : `${separator} or ${expected}`,
                   related,
                   stop,
               );
@@ -667,7 +675,7 @@ function readStatements(cursor, { close }) {
         }
 
         if (cursor.isOutside()) {
-            cursor.expected("syntax.expected-statement");
+            cursor.expected("syntax.expected-statement", "a statement");
             break;
         }
 
@@ -684,7 +692,10 @@ function readStatements(cursor, { close }) {
         }
 
         if (!cursor.isReported()) {
-            cursor.expected("syntax.expected-statement-terminator");
+            cursor.expected(
+                "syntax.expected-statement-terminator",
+                "a newline or semicolon after the statement",
+            );
         }
 
         if (cursor.isOutside()) {
@@ -719,7 +730,7 @@ function readStatement(cursor) {
         return readDirective(cursor);
     }
 
-    cursor.expected("syntax.expected-statement");
+    cursor.expected("syntax.expected-statement", "a statement");
     return cursor.finish({ type: "badStatement", start: offset });
 }
 
@@ -773,13 +784,17 @@ function readSegments(cursor) {
         }
 
         if (segments.length >= cursor.maxDepth) {
-            segments.push(cursor.fail("syntax.too-deep", { limit: cursor.maxDepth }));
+            segments.push(
+                cursor.fail("syntax.too-deep", `Nesting is deeper than ${cursor.maxDepth} levels`),
+            );
             return segments;
         }
 
         if (cursor.isAfterGap()) {
             const position = isDot ? "before `.`" : "before `[`";
-            segments.push(cursor.fail("syntax.unexpected-whitespace", { position }));
+            segments.push(
+                cursor.fail("syntax.unexpected-whitespace", `Unexpected whitespace ${position}`),
+            );
             return segments;
         }
 
@@ -791,7 +806,9 @@ function readSegments(cursor) {
         cursor.advance();
 
         if (cursor.isAfterGap()) {
-            segments.push(cursor.fail("syntax.unexpected-whitespace", { position: "after `.`" }));
+            segments.push(
+                cursor.fail("syntax.unexpected-whitespace", "Unexpected whitespace after `.`"),
+            );
             return segments;
         }
 
@@ -821,14 +838,14 @@ function readKey(cursor) {
             const key = readString(cursor);
 
             if (key.type === "string" && key.chunks.length === 0) {
-                cursor.raise(token, "syntax.empty-key", {});
+                cursor.raise(token, "syntax.empty-key", "Quoted keys cannot be empty");
                 return cursor.finish({ type: "badExpression", start: token.offset });
             }
 
             return key;
         }
         default:
-            return cursor.expected("syntax.expected-key");
+            return cursor.expected("syntax.expected-key", "a key");
     }
 }
 
@@ -854,8 +871,7 @@ function readIndex(cursor) {
             index = cursor.failUnclosed(INDEX, open, { stop: AFTER_INDEX });
         }
     } else {
-        const found = describeToken(token);
-        index = cursor.fail("syntax.expected-token", { expected: "an integer array index", found });
+        index = cursor.expected("syntax.expected-token", "an integer array index");
     }
 
     if (cursor.peek().type === INDEX.close) {
@@ -872,7 +888,7 @@ function readIndex(cursor) {
  */
 function readValue(cursor) {
     if (cursor.depth >= cursor.maxDepth && NESTING.has(cursor.peek().type)) {
-        return cursor.fail("syntax.too-deep", { limit: cursor.maxDepth });
+        return cursor.fail("syntax.too-deep", `Nesting is deeper than ${cursor.maxDepth} levels`);
     }
 
     cursor.depth++;
@@ -921,7 +937,7 @@ function readValueOfType(cursor, token) {
         case "Directive":
             return readDirective(cursor);
         default:
-            return cursor.expected("syntax.expected-value");
+            return cursor.expected("syntax.expected-value", "a value");
     }
 }
 
@@ -963,7 +979,11 @@ function readNumber(cursor) {
         }
     }
 
-    cursor.raise({ offset }, "syntax.number-out-of-range", { literal: source });
+    cursor.raise(
+        { offset },
+        "syntax.number-out-of-range",
+        `Numeric literal ${quoteLiteral(source)} is out of range`,
+    );
     return cursor.finish({ type: "badExpression", start: offset });
 }
 
@@ -986,10 +1006,7 @@ function readModifier(cursor) {
     const open = cursor.peek();
 
     if (open.type !== "LeftParen" || cursor.isAfterGap()) {
-        return cursor.fail("syntax.expected-token", {
-            expected: "`(` immediately after the modifier name",
-            found: describeToken(cursor.peek()),
-        });
+        return cursor.expected("syntax.expected-token", "`(` immediately after the modifier name");
     }
 
     const args = readList(cursor, ARGUMENTS, readValueOrSpread, (bad) => bad);
@@ -1036,7 +1053,11 @@ function readBranch(cursor) {
             case "badExpression":
                 break;
             default: {
-                cursor.raise(first, "syntax.invalid-resolver-condition", {});
+                cursor.raise(
+                    first,
+                    "syntax.invalid-resolver-condition",
+                    "Resolver conditions must be a boolean or dynamic value",
+                );
                 condition = cursor.finish({ type: "badExpression", start: value.start });
             }
         }
@@ -1070,7 +1091,12 @@ function readDirective(cursor) {
         const next = cursor.peek(1);
 
         if (!cursor.isAfterGap()) {
-            args.push(cursor.fail("syntax.missing-whitespace", {}));
+            args.push(
+                cursor.fail(
+                    "syntax.missing-whitespace",
+                    "Expected whitespace before the directive argument",
+                ),
+            );
             break;
         }
 
@@ -1119,7 +1145,7 @@ function readList(cursor, list, readItem, badItem) {
         }
 
         if (cursor.isOutside()) {
-            items.push(badItem(cursor.expected("syntax.expected-value")));
+            items.push(badItem(cursor.expected("syntax.expected-value", "a value")));
             break;
         }
 
@@ -1177,11 +1203,11 @@ function readSpread(cursor) {
     let source;
 
     if (cursor.isAfterGap()) {
-        source = cursor.fail("syntax.unexpected-whitespace", { position: "after `...`" });
+        source = cursor.fail("syntax.unexpected-whitespace", "Unexpected whitespace after `...`");
     } else if (SPREADABLE.has(token.type)) {
         source = readValue(cursor);
     } else {
-        source = cursor.expected("syntax.expected-value");
+        source = cursor.expected("syntax.expected-value", "a value");
     }
 
     return cursor.finish({ type: "spread", source, start: offset });
@@ -1223,10 +1249,11 @@ function readString(cursor) {
                 const { value, problem } = decodeEscape(token.literal);
 
                 if (problem !== undefined) {
-                    cursor.raise(token, "syntax.invalid-escape", {
-                        sequence: token.literal,
-                        detail: problem,
-                    });
+                    cursor.raise(
+                        token,
+                        "syntax.invalid-escape",
+                        `Invalid escape sequence ${quoteLiteral(token.literal)}: ${problem}`,
+                    );
                 }
 
                 chunks.push(
@@ -1271,7 +1298,10 @@ function readEmbeddedValue(cursor) {
     const { type } = cursor.peek();
     const value =
         type === "LeftCurlyBrace" || type === "LeftSquareBracket"
-            ? cursor.fail("syntax.invalid-embedded-value", {})
+            ? cursor.fail(
+                  "syntax.invalid-embedded-value",
+                  "Embedded values cannot contain block or array literals",
+              )
             : readValue(cursor);
 
     cursor.skipLines();

@@ -800,7 +800,7 @@ describe("Integer range", () => {
             const error = getThrown(() => parse(`value = ${literal}`));
 
             expect(error.code).toBe("syntax.number-out-of-range");
-            expect(error.params).toStrictEqual({ literal });
+            expect(error.reason).toBe(`Numeric literal \`${literal}\` is out of range`);
             expect(error.loc?.offset).toBe(8);
         },
     );
@@ -3655,7 +3655,7 @@ describe("Nesting limits", () => {
         const error = getThrown(() => parse(build(limit + 1), { maxDepth: limit }));
 
         expect(error.code).toBe("syntax.too-deep");
-        expect(error.params).toStrictEqual({ limit });
+        expect(error.reason).toBe(`Nesting is deeper than ${limit} levels`);
         expect(error.loc?.offset).toBe(overOffset);
     });
 
@@ -3666,7 +3666,7 @@ describe("Nesting limits", () => {
 
         expect(diagnostics).toHaveLength(1);
         expect(diagnostics[0]?.code).toBe("syntax.too-deep");
-        expect(diagnostics[0]?.params).toStrictEqual({ limit });
+        expect(diagnostics[0]?.reason).toBe(`Nesting is deeper than ${limit} levels`);
         expect(diagnostics[0]?.loc?.offset).toBe(overOffset);
         expect(document.body).toHaveLength(2);
         expect(document.body[1]).toStrictEqual(
@@ -3680,7 +3680,7 @@ describe("Nesting limits", () => {
         const error = getThrown(() => parse(`a${".b".repeat(limit)} = 1`, { maxDepth: limit }));
 
         expect(error.code).toBe("syntax.too-deep");
-        expect(error.params).toStrictEqual({ limit });
+        expect(error.reason).toBe(`Nesting is deeper than ${limit} levels`);
         expect(error.loc?.offset).toBe(1 + 2 * (limit - 1));
     });
 
@@ -3706,7 +3706,7 @@ describe("Nesting limits", () => {
         const error = getThrown(() => parse(`@a${" @a".repeat(limit + 1)}`, { maxDepth: limit }));
 
         expect(error.code).toBe("syntax.too-deep");
-        expect(error.params).toStrictEqual({ limit });
+        expect(error.reason).toBe(`Nesting is deeper than ${limit} levels`);
         expect(error.loc?.offset).toBe(3 * (limit + 1));
     });
 
@@ -3767,12 +3767,11 @@ describe("Parser diagnostics", () => {
     test("throws a BconfError with structured location and found token", () => {
         const error = getThrown(() => parse("value = "));
         expect(error).toBeDefined();
-        const failure = error as BconfError<"syntax.expected-value">;
-        expect(failure).toBeInstanceOf(BconfError);
-        expect(failure.code).toBe("syntax.expected-value");
-        expect(failure.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
-        expect(failure.params.found).toBe("end of input");
-        expect(failure.filename).toBe(undefined);
+        expect(error).toBeInstanceOf(BconfError);
+        expect(error.code).toBe("syntax.expected-value");
+        expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
+        expect(error.reason).toBe("Expected a value but found end of input");
+        expect(error.filename).toBe(undefined);
     });
 
     test("attaches an explicit filename", () => {
@@ -3851,7 +3850,7 @@ describe("Parser diagnostics", () => {
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("syntax.missing-whitespace");
-        expect(error.params).toStrictEqual({});
+        expect(error.reason).toBe("Expected whitespace before the directive argument");
     });
 
     test("reports an unclosed embedded value", () => {
@@ -3859,7 +3858,7 @@ describe("Parser diagnostics", () => {
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("syntax.unclosed");
-        expect(error.params).toStrictEqual({ construct: "embedded value", expected: "`}`" });
+        expect(error.reason).toBe("Unclosed embedded value: expected `}` before end of input");
     });
 });
 

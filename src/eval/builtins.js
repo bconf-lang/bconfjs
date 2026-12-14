@@ -1,8 +1,5 @@
 /**
- * @import {
- *   ErrorCode,
- *   ErrorParams
- * } from "../diagnostics/types.d.ts"
+ * @import {ErrorCode} from "../diagnostics/types.d.ts"
  * @import {
  *   BlockLiteralNode,
  *   Expression,
@@ -38,15 +35,14 @@ import {
 } from "./values.js";
 
 /**
- * @template {ErrorCode} C
  * @param {Call} ctx
- * @param {C} code
- * @param {ErrorParams[C]} params
+ * @param {ErrorCode} code
+ * @param {string} reason Location-free description of the problem
  * @param {{ start: number }} [at]
  * @returns {never}
  */
-function fail(ctx, code, params, at = ctx.node) {
-    throw new BconfError(code, params, { loc: ctx.scope.at(at) });
+function fail(ctx, code, reason, at = ctx.node) {
+    throw new BconfError(code, reason, { loc: ctx.scope.at(at) });
 }
 
 /**
@@ -64,7 +60,7 @@ function nameOf({ node }) {
  * @returns {never}
  */
 function invalidArgument(ctx, detail, at) {
-    return fail(ctx, "eval.invalid-argument", { name: nameOf(ctx), detail }, at);
+    return fail(ctx, "eval.invalid-argument", `${nameOf(ctx)}: ${detail}`, at);
 }
 
 /**
@@ -98,11 +94,12 @@ function compareNames([left], [right]) {
 function expectArgs(ctx, args, min, max = min) {
     if (args.length < min || args.length > max) {
         const range = max === Number.POSITIVE_INFINITY ? `at least ${min}` : `${min}-${max}`;
-        fail(ctx, "eval.argument-count", {
-            name: nameOf(ctx),
-            expected: min === max ? `${min}` : range,
-            actual: args.length,
-        });
+        const expected = min === max ? `${min}` : range;
+        fail(
+            ctx,
+            "eval.argument-count",
+            `${nameOf(ctx)} expects ${expected} argument(s) but received ${args.length}`,
+        );
     }
 }
 
@@ -114,12 +111,11 @@ function expectArgs(ctx, args, min, max = min) {
  * @returns {never}
  */
 function wrongType(ctx, index, expected, actual) {
-    return fail(ctx, "eval.argument-type", {
-        name: nameOf(ctx),
-        position: index + 1,
-        expected,
-        actual,
-    });
+    return fail(
+        ctx,
+        "eval.argument-type",
+        `${nameOf(ctx)} argument ${index + 1} must be ${expected} but found ${actual}`,
+    );
 }
 
 /**
@@ -277,10 +273,9 @@ function readFloat(source) {
  * @returns {never}
  */
 function invalidConversion(ctx, value, target) {
-    return fail(ctx, "eval.invalid-conversion", {
-        value: typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value),
-        target,
-    });
+    const description =
+        typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value);
+    return fail(ctx, "eval.invalid-conversion", `Cannot convert ${description} to ${target}`);
 }
 
 /** @type {Record<string, InternalModifierFn>} */
@@ -290,7 +285,9 @@ export const builtinModifiers = {
         const path = stringArg(ctx, args, 0);
         const value = await lookup(path, ctx, ctx.node.args[0]);
 
-        return value === undefined ? fail(ctx, "eval.undefined-key", { path }) : freeze(value);
+        return value === undefined
+            ? fail(ctx, "eval.undefined-key", `Undefined key ${quoteLiteral(path)}`)
+            : freeze(value);
     },
 
     async defined(args, ctx) {
@@ -305,7 +302,11 @@ export const builtinModifiers = {
         const fallback = args.length === 1 ? undefined : stringArg(ctx, args, 1);
         const { env } = ctx.scope.source.evaluator;
         const value = Object.hasOwn(env, name) ? env[name] : undefined;
-        return value ?? fallback ?? fail(ctx, "eval.missing-env", { name });
+        return (
+            value ??
+            fallback ??
+            fail(ctx, "eval.missing-env", `Environment variable ${quoteLiteral(name)} is not set`)
+        );
     },
 
     string(args, ctx) {
@@ -510,7 +511,12 @@ async function exportVariables(block, ctx) {
         }
 
         if (name.startsWith("$$") && exports.has(name)) {
-            return fail(ctx, "eval.constant-assignment", { name }, first);
+            return fail(
+                ctx,
+                "eval.constant-assignment",
+                `Cannot modify constant ${quoteLiteral(name)}`,
+                first,
+            );
         }
 
         exports.set(name, freeze(value));
@@ -549,7 +555,11 @@ async function selectImports(selection, { block, exports }, path, ctx) {
             }
 
             if (name.name.startsWith("$$") && variables.has(name.name)) {
-                return fail(ctx, "eval.constant-assignment", { name: name.name });
+                return fail(
+                    ctx,
+                    "eval.constant-assignment",
+                    `Cannot modify constant ${quoteLiteral(name.name)}`,
+                );
             }
 
             const rest = new BlockValue(
@@ -574,7 +584,11 @@ async function selectImports(selection, { block, exports }, path, ctx) {
         if (key.type === "variableKey") {
             const variable = exports.get(key.name);
             if (variable === undefined) {
-                return fail(ctx, "eval.not-exported", { name: key.name, path });
+                return fail(
+                    ctx,
+                    "eval.not-exported",
+                    `Variable ${quoteLiteral(key.name)} is not exported by ${quoteLiteral(path)}`,
+                );
             }
 
             variables.set(key.name, variable);
@@ -588,12 +602,12 @@ async function selectImports(selection, { block, exports }, path, ctx) {
         // oxlint-disable-next-line no-await-in-loop -- selection keys are evaluated in order
         const name = key.type === "identifier" ? key.name : await evaluate(key, ctx.scope);
         if (typeof name !== "string" || name === "") {
-            return fail(ctx, "eval.empty-key", {});
+            return fail(ctx, "eval.empty-key", "Quoted key cannot resolve to an empty string");
         }
 
         const selected = block.entries.get(name);
         if (selected === undefined) {
-            return fail(ctx, "eval.undefined-key", { path: name });
+            return fail(ctx, "eval.undefined-key", `Undefined key ${quoteLiteral(name)}`);
         }
 
         entries.set(name, freeze(selected));
@@ -636,7 +650,11 @@ export const builtinDirectives = {
             url.host !== "" ||
             (url.protocol !== "file:" && url.protocol.length !== 2)
         ) {
-            return fail(ctx, "eval.remote-import", { specifier: path });
+            return fail(
+                ctx,
+                "eval.remote-import",
+                `Cannot import ${quoteLiteral(path)}: only paths and file: URLs can be imported`,
+            );
         }
 
         if (selection !== undefined && selection.type !== "block") {

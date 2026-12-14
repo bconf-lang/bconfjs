@@ -24,8 +24,8 @@
  */
 
 import { BconfError } from "../diagnostics/errors.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
 import { evaluate, invalidResult, lookup } from "./evaluate.js";
-import { isBconfError } from "./scope.js";
 import { fromPlain, toNode, toPlain } from "./values.js";
 
 /**
@@ -99,14 +99,15 @@ async function callCustom(node, scope, call) {
     try {
         return await call();
     } catch (error) {
-        if (isBconfError(error)) {
+        if (error instanceof BconfError) {
             throw error;
         }
 
+        const kind = node.type === "modifier" ? "Modifier" : "Directive";
         const message = error instanceof Error ? error.message : String(error);
         throw new BconfError(
             "eval.function-threw",
-            { kind: node.type, name: node.name, message },
+            `${kind} ${quoteLiteral(node.name)} threw during evaluation: ${message}`,
             { loc: scope.at(node), cause: error },
         );
     }
@@ -128,7 +129,7 @@ function functionContext(node, scope) {
         state: evaluator.state,
         filename,
         fail: (message, opts) => {
-            throw new BconfError("eval.custom", { message }, { loc: scope.at(node), ...opts });
+            throw new BconfError("eval.custom", message, { loc: scope.at(node), ...opts });
         },
         lookup: async (path) => {
             const value = await lookup(path, { node, scope });

@@ -17,6 +17,7 @@
 import { defaultFileLoader } from "#default-loader";
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
 import { Parser } from "../parser/parser.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { evaluateStatements } from "./evaluate.js";
@@ -101,7 +102,7 @@ export class Evaluator {
         if (this.#loadFile === null) {
             throw new BconfError(
                 "eval.no-file-loader",
-                { specifier },
+                `No file loader is configured${specifier ? ` for ${quoteLiteral(specifier)}` : ""}`,
                 { loc: locate?.(), filename },
             );
         }
@@ -115,14 +116,20 @@ export class Evaluator {
             const message = error instanceof Error ? error.message : String(error);
             throw new BconfError(
                 "eval.file-load-failed",
-                { specifier, from: filename, message },
+                `Failed to load ${quoteLiteral(specifier)}${
+                    filename ? ` from ${quoteLiteral(filename)}` : ""
+                }: ${message}`,
                 { loc: locate?.(), filename, cause: error },
             );
         }
 
         const chain = [...outer, file.id];
         if (outer.includes(file.id)) {
-            throw new BconfError("eval.circular-file", { chain }, { filename: file.id });
+            throw new BconfError(
+                "eval.circular-file",
+                `Circular file evaluation: ${chain.join(" -> ")}`,
+                { filename: file.id },
+            );
         }
 
         let document = this.#documents.get(file.id);

@@ -2,7 +2,6 @@ import type {
     BconfErrorOptions,
     Diagnostic,
     ErrorCode,
-    ErrorParams,
     RelatedInformation,
     SourceLocation,
 } from "./types.d.ts";
@@ -12,16 +11,15 @@ export type * from "./types.d.ts";
 /**
  * Base class for every error produced by bconf.
  *
- * The error keeps structured data; `message` is generated from its code and parameters.
+ * `reason` describes the problem, and `message` adds where it is.
  */
-export declare class BconfError<C extends ErrorCode = ErrorCode> extends Error {
-    code: C;
-    params: ErrorParams[C];
+export declare class BconfError extends Error {
+    code: ErrorCode;
     readonly reason: string;
     loc: SourceLocation | undefined;
     filename: string | undefined;
     related: RelatedInformation[] | undefined;
-    constructor(code: C, params: ErrorParams[C], opts?: BconfErrorOptions);
+    constructor(code: ErrorCode, reason: string, opts?: BconfErrorOptions);
     toDiagnostic(): Diagnostic;
 }
 

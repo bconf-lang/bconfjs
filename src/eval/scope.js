@@ -52,16 +52,23 @@ export class Source {
         try {
             return await run();
         } catch (error) {
-            if (isBconfError(error)) {
+            if (error instanceof BconfError) {
                 throw attachFilename(error, filename);
             }
 
             if (isStackOverflow(error)) {
-                throw new BconfError("eval.too-deep", {}, { filename, cause: error });
+                throw new BconfError("eval.too-deep", "Value is nested too deeply", {
+                    filename,
+                    cause: error,
+                });
             }
 
             const message = error instanceof Error ? error.message : String(error);
-            throw new BconfError("eval.internal", { message }, { filename, cause: error });
+            throw new BconfError(
+                "eval.internal",
+                `Internal evaluation error${message ? `: ${message}` : ""}`,
+                { filename, cause: error },
+            );
         }
     }
 }
@@ -111,16 +118,6 @@ export class Scope {
     at(node) {
         return this.source.locate(node.start);
     }
-}
-
-/**
- * `instanceof` alone narrows to `BconfError<any>`.
- *
- * @param {unknown} error
- * @returns {error is BconfError}
- */
-export function isBconfError(error) {
-    return error instanceof BconfError;
 }
 
 /**

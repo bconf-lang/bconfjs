@@ -161,7 +161,7 @@ Evaluate a document and get the variables it exports:
 ```js
 import { Evaluator } from "bconfjs/eval";
 
-const { value, exports } = await new Evaluator().evaluate(document);
+const { result, exports } = await new Evaluator().evaluate(document);
 ```
 
 `evaluator.load(path)` returns the same for a file.

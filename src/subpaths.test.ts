@@ -6,14 +6,6 @@ import bconf, {
     type ResolvedValue,
 } from "bconfjs";
 import {
-    createDocumentNode,
-    createIdentifierNode,
-    createIntLiteralNode,
-    createKeyPathNode,
-    createKeyValueNode,
-    type DocumentNode,
-} from "bconfjs/ast";
-import {
     BconfError,
     type Diagnostic,
     type ErrorCode,
@@ -31,13 +23,12 @@ import {
 } from "bconfjs/eval";
 import {
     Lexer,
-    TokenTypes,
     type LexerOpts,
     type Token,
     type TokenizeResult,
     type TokenType,
 } from "bconfjs/lexer";
-import { Parser, type ParserOpts } from "bconfjs/parser";
+import { Parser, type DocumentNode, type KeyValueNode, type ParserOpts } from "bconfjs/parser";
 
 const start = 0;
 const errorLoc: SourceLocation = { offset: 0, row: 1, col: 1 };
@@ -45,33 +36,6 @@ const errorLoc: SourceLocation = { offset: 0, row: 1, col: 1 };
 describe("subpath exports", () => {
     test("entrypoints expose exactly their public runtime exports", async () => {
         expect(Object.keys(await import("bconfjs"))).toStrictEqual(["BconfError", "default"]);
-        expect(Object.keys(await import("bconfjs/ast"))).toStrictEqual([
-            "createArrayLiteralNode",
-            "createBadExpression",
-            "createBadStatement",
-            "createBlockLiteralNode",
-            "createBooleanLiteralNode",
-            "createCommentNode",
-            "createDirectiveNode",
-            "createDocumentNode",
-            "createEmbeddedValueChunk",
-            "createEscapeSequenceChunk",
-            "createFloatLiteralNode",
-            "createIdentifierNode",
-            "createIndexKeyComponent",
-            "createIntLiteralNode",
-            "createKeyPathNode",
-            "createKeyValueNode",
-            "createModifierNode",
-            "createNullLiteralNode",
-            "createResolverBranchNode",
-            "createResolverNode",
-            "createSpreadNode",
-            "createStringLiteralNode",
-            "createTextChunk",
-            "createVariableKeyComponent",
-            "createVariablePathNode",
-        ]);
         expect(Object.keys(await import("bconfjs/diagnostics"))).toStrictEqual([
             "BconfError",
             "LineIndex",
@@ -80,18 +44,8 @@ describe("subpath exports", () => {
             "Evaluator",
             "defaultFileLoader",
         ]);
-        expect(Object.keys(await import("bconfjs/lexer"))).toStrictEqual(["Lexer", "TokenTypes"]);
+        expect(Object.keys(await import("bconfjs/lexer"))).toStrictEqual(["Lexer"]);
         expect(Object.keys(await import("bconfjs/parser"))).toStrictEqual(["Parser"]);
-    });
-
-    test("ast exposes supporting types and builder functions", () => {
-        const document: DocumentNode = createDocumentNode([], "", start);
-        expect(document.type).toBe("doc");
-
-        const path = createKeyPathNode([createIdentifierNode("a", start)], start);
-        const value = createIntLiteralNode(1, start);
-        const statement = createKeyValueNode(path, "=", value, start);
-        expect(statement.type).toBe("keyValue");
     });
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {
@@ -109,13 +63,13 @@ describe("subpath exports", () => {
         const lexer = new Lexer("a = 1", opts);
         const first: Token = lexer.nextToken();
         const result: TokenizeResult = lexer.tokenize();
-        const tokenType: TokenType = TokenTypes.EOF;
+        const tokenType: TokenType = "EOF";
 
-        expect(first.type).toBe(TokenTypes.Identifier);
+        expect(first.type).toBe("Identifier");
         expect(result.tokens.map((token) => token.type)).toStrictEqual([
-            TokenTypes.AssignOp,
-            TokenTypes.Integer,
-            TokenTypes.EOF,
+            "AssignOp",
+            "Integer",
+            "EOF",
         ]);
         expect(result.diagnostics).toStrictEqual([]);
         expect(lexer.diagnostics).toStrictEqual([]);
@@ -145,19 +99,15 @@ describe("subpath exports", () => {
         expect(result.diagnostics[0]?.filename).toBe("test.bconf");
     });
 
-    test("eval exposes the evaluator, built-in tables, and the default loader", async () => {
-        const document = createDocumentNode(
-            [
-                createKeyValueNode(
-                    createKeyPathNode([createIdentifierNode("a", start)], start),
-                    "=",
-                    createIntLiteralNode(1, start),
-                    start,
-                ),
-            ],
-            "",
+    test("eval exposes the evaluator and the default loader", async () => {
+        const statement: KeyValueNode = {
+            type: "keyValue",
+            path: { type: "keyPath", segments: [{ type: "identifier", name: "a", start }], start },
+            op: "=",
+            value: { type: "int", value: 1, start },
             start,
-        );
+        };
+        const document: DocumentNode = { type: "doc", body: [statement], source: "", start };
         const opts: EvaluatorOpts = { filename: "test.bconf" };
         const evaluator = new Evaluator(opts);
         const { result, exports } = await evaluator.evaluate(document);

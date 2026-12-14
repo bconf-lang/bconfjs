@@ -1,4 +1,18 @@
-import type { DocumentNode, IndexKeyComponent, Node, ResolverBranchNode } from "../ast/index.d.ts";
+import type {
+    ArrayLiteralNode,
+    BlockLiteralNode,
+    CommentNode,
+    DocumentNode,
+    EmbeddedValueChunk,
+    IndexKeyComponent,
+    KeyComponent,
+    KeyPathNode,
+    ModifierNode,
+    Node,
+    ResolverBranchNode,
+    ResolverNode,
+    StringChunk,
+} from "./ast.d.ts";
 import type { Diagnostic } from "../diagnostics/index.d.ts";
 import type { Token, TokenType } from "../lexer/index.d.ts";
 
@@ -32,9 +46,8 @@ export type ParserOpts = {
     maxDepth?: number;
 
     /**
-     * Whether or not nodes and the document should have the comments around them, and the tokens
-     * should include them. This uses more memory, so only turn it on for tools that show or keep
-     * comments. Errors are the same either way.
+     * Whether or not nodes and the document should have the comments around them. This uses more
+     * memory, so only turn it on for tools that show or keep comments.
      *
      * @default false
      */
@@ -43,7 +56,7 @@ export type ParserOpts = {
 
 export type ParseResult = {
     document: DocumentNode;
-    /** The tokens of the source, in order. Those of comments need the `comments` option. */
+    /** The tokens of the source, in order. */
     tokens: Token[];
     /** Lexer diagnostics followed by parser diagnostics. Empty unless `recover` is set. */
     diagnostics: Diagnostic[];
@@ -66,3 +79,24 @@ export type List = Container & { separator: TokenType };
 
 /** What comments can be attached to. */
 export type Commentable = Node | ResolverBranchNode | IndexKeyComponent;
+
+/** What can have comments inside it that belong to no other node. */
+export type InnerCommentableNode =
+    | BlockLiteralNode
+    | ArrayLiteralNode
+    | ModifierNode
+    | ResolverNode
+    | ResolverBranchNode
+    | IndexKeyComponent
+    | EmbeddedValueChunk;
+
+/** The `type` of everything the parser creates. */
+export type NodeType = (
+    | Node
+    | KeyComponent
+    | StringChunk
+    | KeyPathNode
+    | ResolverBranchNode
+    | CommentNode
+    | DocumentNode
+)["type"];

@@ -1,15 +1,15 @@
 /**
  * @import {
- *   BlockLiteralNode,
- *   Expression,
- *   IdentifierNode
- * } from "../ast/index.d.ts"
- * @import {
  *   ErrorCode,
  *   ErrorParams
  * } from "../diagnostics/types.d.ts"
- * @import {Call} from "./evaluate.js"
  * @import {
+ *   BlockLiteralNode,
+ *   Expression,
+ *   IdentifierNode
+ * } from "../parser/ast.d.ts"
+ * @import {
+ *   Call,
  *   ImportedFile,
  *   InternalDirectiveFn,
  *   InternalModifierFn,
@@ -18,9 +18,9 @@
  */
 
 import { BconfError } from "../diagnostics/errors.js";
-import { describeValue as describeNode, quoteLiteral } from "../diagnostics/utils.js";
+import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { isFloatNumberSource, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
-import { evaluateStatements, undefinedVariable } from "./evaluate.js";
+import { evaluate, evaluateStatements, lookup, undefinedVariable } from "./evaluate.js";
 import { Scope } from "./scope.js";
 import {
     ArrayValue,
@@ -45,12 +45,20 @@ function fail(ctx, code, params, at = ctx.node) {
 
 /**
  * @param {Call} ctx
+ * @returns {string} The function as it is written in error messages
+ */
+function nameOf({ node }) {
+    return node.type === "modifier" ? `${node.name}()` : node.name;
+}
+
+/**
+ * @param {Call} ctx
  * @param {string} detail
  * @param {{ start: number }} [at]
  * @returns {never}
  */
 function invalidArgument(ctx, detail, at) {
-    return fail(ctx, "eval.invalid-argument", { name: ctx.name, detail }, at);
+    return fail(ctx, "eval.invalid-argument", { name: nameOf(ctx), detail }, at);
 }
 
 /**
@@ -85,7 +93,7 @@ function expectArgs(ctx, args, min, max = min) {
     if (args.length < min || args.length > max) {
         const range = max === Number.POSITIVE_INFINITY ? `at least ${min}` : `${min}-${max}`;
         fail(ctx, "eval.argument-count", {
-            name: ctx.name,
+            name: nameOf(ctx),
             expected: min === max ? `${min}` : range,
             actual: args.length,
         });
@@ -101,7 +109,7 @@ function expectArgs(ctx, args, min, max = min) {
  */
 function wrongType(ctx, index, expected, actual) {
     return fail(ctx, "eval.argument-type", {
-        name: ctx.name,
+        name: nameOf(ctx),
         position: index + 1,
         expected,
         actual,
@@ -258,7 +266,7 @@ export const builtinModifiers = {
     async ref(args, ctx) {
         expectArgs(ctx, args, 1);
         const path = stringArg(ctx, args, 0);
-        const value = await ctx.lookup(path);
+        const value = await lookup(path, ctx, ctx.node.args[0]);
 
         return value === undefined ? fail(ctx, "eval.undefined-key", { path }) : freeze(value);
     },
@@ -266,14 +274,15 @@ export const builtinModifiers = {
     async defined(args, ctx) {
         expectArgs(ctx, args, 1);
         const path = stringArg(ctx, args, 0);
-        return (await ctx.lookup(path)) !== undefined;
+        return (await lookup(path, ctx, ctx.node.args[0])) !== undefined;
     },
 
     env(args, ctx) {
         expectArgs(ctx, args, 1, 2);
         const name = stringArg(ctx, args, 0);
         const fallback = args.length === 1 ? undefined : stringArg(ctx, args, 1);
-        const value = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
+        const { env } = ctx.scope.source.evaluator;
+        const value = Object.hasOwn(env, name) ? env[name] : undefined;
         return value ?? fallback ?? fail(ctx, "eval.missing-env", { name });
     },
 
@@ -554,7 +563,7 @@ async function selectImports(selection, { block, exports }, path, ctx) {
         }
 
         // oxlint-disable-next-line no-await-in-loop -- selection keys are evaluated in order
-        const name = key.type === "identifier" ? key.name : await ctx.evaluate(key);
+        const name = key.type === "identifier" ? key.name : await evaluate(key, ctx.scope);
         if (typeof name !== "string" || name === "") {
             return fail(ctx, "eval.empty-key", {});
         }
@@ -591,7 +600,7 @@ export const builtinDirectives = {
             return wrongType(ctx, 0, "a string path", "an identifier");
         }
 
-        const path = await ctx.evaluate(pathNode);
+        const path = await evaluate(pathNode, ctx.scope);
         if (typeof path !== "string") {
             return wrongType(ctx, 0, "a string path", describeValue(path));
         }
@@ -611,7 +620,8 @@ export const builtinDirectives = {
             return wrongType(ctx, 1, "a block", describeNode(selection));
         }
 
-        const file = await ctx.evaluateFile(path);
+        const { node, scope } = ctx;
+        const file = await scope.source.evaluator.run(path, scope.source, () => scope.at(node));
         return selection === undefined
             ? new BlockValue(new Map(freeze(file.block).entries), new Map(file.exports))
             : selectImports(selection, file, path, ctx);
@@ -619,9 +629,9 @@ export const builtinDirectives = {
 
     async export(args, ctx) {
         expectArgs(ctx, args, 1);
-        const block = args[0];
+        const [block] = /** @type {[Expression | IdentifierNode]} */ (args);
 
-        if (block?.type !== "block") {
+        if (block.type !== "block") {
             return wrongType(ctx, 0, "a block", describeNode(block));
         }
 

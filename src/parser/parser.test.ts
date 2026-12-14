@@ -9,7 +9,7 @@ import {
     createBadStatement,
     createBlockLiteralNode as block,
     createBooleanLiteralNode as bool,
-    createCommentNode as commentNode,
+    createCommentNode as comment,
     createDirectiveNode as directive,
     createDocumentNode,
     createEmbeddedValueChunk as embedded,
@@ -29,8 +29,8 @@ import {
     createTextChunk as text,
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
-} from "../ast/builders.js";
-import type { CommentNode, DocumentNode, Statement } from "../ast/index.d.ts";
+} from "../../test/nodes.ts";
+import type { CommentNode, DocumentNode, Statement } from "./ast.d.ts";
 import type { Diagnostic } from "../diagnostics/index.d.ts";
 
 function getThrown(run: () => unknown): BconfError {
@@ -69,16 +69,6 @@ function parseRecovering(
     const { document, diagnostics } = parser.parse();
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
     return { document, diagnostics };
-}
-
-function comment(value: string, at: number, invalid = false): CommentNode {
-    const node = commentNode(value, at);
-
-    if (invalid) {
-        node.invalid = true;
-    }
-
-    return node;
 }
 
 function withLeading<T extends Commented>(node: T, ...comments: CommentNode[]): T {
@@ -190,7 +180,7 @@ describe("Parsing", () => {
         );
     });
 
-    test("leaves out comments by default", () => {
+    test("leaves comments out of the document by default", () => {
         const source = "// one\na = [1, // two\n2] // three";
         const { document, tokens } = new Parser(source).parse();
 
@@ -208,7 +198,7 @@ describe("Parsing", () => {
                 0,
             ),
         );
-        expect(tokens.map((token) => token.type)).not.toContain("Comment");
+        expect(tokens.filter((token) => token.type === "Comment")).toHaveLength(3);
     });
 
     test.each([
@@ -344,7 +334,7 @@ describe("Key-value pairs", () => {
             "a = true",
             keyValue(keyPath([identifier("a", 0)], 0), "=", bool(true, 4), 0),
         );
-        assertDocument("$a", keyValue(keyPath([varKey("$a", false, 0)], 0), null, null, 0));
+        assertDocument("$a", keyValue(keyPath([varKey("$a", 0)], 0), null, null, 0));
         assertDocument(
             '"a"',
             keyValue(keyPath([string([text("a", 1)], false, 0)], 0), null, null, 0),
@@ -441,10 +431,7 @@ describe("Keys", () => {
         assertDocument(
             source,
             keyValue(
-                keyPath(
-                    [string([embedded(variable([varKey("$key", false, 3)], 3), 1)], false, 0)],
-                    0,
-                ),
+                keyPath([string([embedded(variable([varKey("$key", 3)], 3), 1)], false, 0)], 0),
                 "=",
                 int(1, 12),
                 0,
@@ -459,10 +446,7 @@ describe("Keys", () => {
                 keyPath(
                     [
                         string(
-                            [
-                                embedded(variable([varKey("$prefix", false, 3)], 3), 1),
-                                text("_name", 11),
-                            ],
+                            [embedded(variable([varKey("$prefix", 3)], 3), 1), text("_name", 11)],
                             false,
                             0,
                         ),
@@ -674,14 +658,14 @@ describe("Variables", () => {
     test("parses mutable variable keys", () => {
         assertDocument(
             "$foo = true",
-            keyValue(keyPath([varKey("$foo", false, 0)], 0), "=", bool(true, 7), 0),
+            keyValue(keyPath([varKey("$foo", 0)], 0), "=", bool(true, 7), 0),
         );
     });
 
     test("parses constant variable keys", () => {
         assertDocument(
             "$$CONFIG = true",
-            keyValue(keyPath([varKey("$$CONFIG", true, 0)], 0), "=", bool(true, 11), 0),
+            keyValue(keyPath([varKey("$$CONFIG", 0)], 0), "=", bool(true, 11), 0),
         );
     });
 
@@ -689,7 +673,7 @@ describe("Variables", () => {
         assertDocument(
             "$config.port = 8080",
             keyValue(
-                keyPath([varKey("$config", false, 0), identifier("port", 8)], 0),
+                keyPath([varKey("$config", 0), identifier("port", 8)], 0),
                 "=",
                 int(8080, 15),
                 0,
@@ -704,7 +688,7 @@ describe("Variables", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                variable([varKey("$foo", false, 8)], 8),
+                variable([varKey("$foo", 8)], 8),
                 0,
             ),
         );
@@ -717,7 +701,7 @@ describe("Variables", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                variable([varKey("$$CONFIG", true, 8)], 8),
+                variable([varKey("$$CONFIG", 8)], 8),
                 0,
             ),
         );
@@ -730,7 +714,7 @@ describe("Variables", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                variable([varKey("$config", false, 8), identifier("port", 16)], 8),
+                variable([varKey("$config", 8), identifier("port", 16)], 8),
                 0,
             ),
         );
@@ -743,7 +727,7 @@ describe("Variables", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                variable([varKey("$config", false, 8), identifier("hosts", 16), index(0, 21)], 8),
+                variable([varKey("$config", 8), identifier("hosts", 16), index(0, 21)], 8),
                 0,
             ),
         );
@@ -758,7 +742,7 @@ describe("Variables", () => {
                 "=",
                 variable(
                     [
-                        varKey("$config", false, 8),
+                        varKey("$config", 8),
                         identifier("hosts", 16),
                         index(0, 21),
                         identifier("name", 25),
@@ -777,7 +761,7 @@ describe("Variables", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                variable([varKey("$config", false, 8), string([text("a key", 17)], false, 16)], 8),
+                variable([varKey("$config", 8), string([text("a key", 17)], false, 16)], 8),
                 0,
             ),
         );
@@ -1196,7 +1180,7 @@ describe("Strings", () => {
                     string(
                         [
                             text("Hello, ", 9),
-                            embedded(variable([varKey("$name", false, 18)], 18), 16),
+                            embedded(variable([varKey("$name", 18)], 18), 16),
                             text("!", 24),
                         ],
                         false,
@@ -1314,11 +1298,11 @@ describe("Strings", () => {
                     "=",
                     string(
                         [
-                            embedded(variable([varKey("$a", false, 11)], 11), 9),
+                            embedded(variable([varKey("$a", 11)], 11), 9),
                             text("-", 14),
-                            embedded(variable([varKey("$b", false, 17)], 17), 15),
+                            embedded(variable([varKey("$b", 17)], 17), 15),
                             text("-", 20),
-                            embedded(variable([varKey("$c", false, 23)], 23), 21),
+                            embedded(variable([varKey("$c", 23)], 23), 21),
                         ],
                         false,
                         8,
@@ -1350,7 +1334,7 @@ describe("Strings", () => {
                 keyValue(
                     keyPath([identifier("value", 0)], 0),
                     "=",
-                    string([embedded(variable([varKey("$name", false, 13)], 13), 9)], false, 8),
+                    string([embedded(variable([varKey("$name", 13)], 13), 9)], false, 8),
                     0,
                 ),
             );
@@ -1363,7 +1347,7 @@ describe("Strings", () => {
                 keyValue(
                     keyPath([identifier("value", 0)], 0),
                     "=",
-                    string([embedded(variable([varKey("$name", false, 13)], 13), 9)], false, 8),
+                    string([embedded(variable([varKey("$name", 13)], 13), 9)], false, 8),
                     0,
                 ),
             );
@@ -1380,7 +1364,7 @@ describe("Strings", () => {
                         [
                             embedded(
                                 withLeading(
-                                    variable([varKey("$name", false, 18)], 18),
+                                    variable([varKey("$name", 18)], 18),
                                     comment("// c", 12),
                                 ),
                                 9,
@@ -1799,7 +1783,7 @@ describe("Modifiers", () => {
                 modifier(
                     "getHost",
                     [
-                        spread(variable([varKey("$hosts", false, 19)], 19), 16),
+                        spread(variable([varKey("$hosts", 19)], 19), 16),
                         string([text("example.com", 28)], false, 27),
                     ],
                     8,
@@ -1918,7 +1902,7 @@ describe("Modifiers", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier("string", [variable([varKey("$value", false, 15)], 15)], 8),
+                modifier("string", [variable([varKey("$value", 15)], 15)], 8),
                 0,
             ),
         );
@@ -2056,7 +2040,7 @@ describe("Resolvers", () => {
                             modifier(
                                 "eq",
                                 [
-                                    variable([varKey("$env", false, 12)], 12),
+                                    variable([varKey("$env", 12)], 12),
                                     string([text("prod", 19)], false, 18),
                                 ],
                                 9,
@@ -2100,7 +2084,7 @@ describe("Resolvers", () => {
                 "=",
                 resolver(
                     [
-                        branch(int(443, 21), variable([varKey("$is_prod", false, 9)], 9), 9),
+                        branch(int(443, 21), variable([varKey("$is_prod", 9)], 9), 9),
                         branch(int(8080, 27), undefined, 27),
                     ],
                     8,
@@ -2182,7 +2166,7 @@ describe("Resolvers", () => {
                             modifier(
                                 "eq",
                                 [
-                                    variable([varKey("$env", false, 16)], 16),
+                                    variable([varKey("$env", 16)], 16),
                                     string([text("prod", 23)], false, 22),
                                 ],
                                 13,
@@ -2435,10 +2419,7 @@ describe("Directives", () => {
                     "@import",
                     [
                         array([int(1, 9), int(2, 12)], 8),
-                        block(
-                            [keyValue(keyPath([varKey("$host", false, 17)], 17), null, null, 17)],
-                            15,
-                        ),
+                        block([keyValue(keyPath([varKey("$host", 17)], 17), null, null, 17)], 15),
                     ],
                     0,
                 ),
@@ -2450,8 +2431,8 @@ describe("Directives", () => {
                 directive(
                     "@allow",
                     [
-                        variable([varKey("$ports", false, 7)], 7),
-                        modifier("trim", [variable([varKey("$name", false, 19)], 19)], 14),
+                        variable([varKey("$ports", 7)], 7),
+                        modifier("trim", [variable([varKey("$name", 19)], 19)], 14),
                     ],
                     0,
                 ),
@@ -2595,12 +2576,7 @@ describe("Directives", () => {
                 source,
                 directive(
                     "@export",
-                    [
-                        block(
-                            [keyValue(keyPath([varKey("$host", false, 10)], 10), null, null, 10)],
-                            8,
-                        ),
-                    ],
+                    [block([keyValue(keyPath([varKey("$host", 10)], 10), null, null, 10)], 8)],
                     0,
                 ),
                 keyValue(keyPath([identifier("next", 18)], 18), "=", int(1, 25), 18),
@@ -2613,12 +2589,7 @@ describe("Directives", () => {
                 source,
                 directive(
                     "@export",
-                    [
-                        block(
-                            [keyValue(keyPath([varKey("$host", false, 10)], 10), null, null, 10)],
-                            8,
-                        ),
-                    ],
+                    [block([keyValue(keyPath([varKey("$host", 10)], 10), null, null, 10)], 8)],
                     0,
                 ),
                 keyValue(keyPath([identifier("next", 19)], 19), "=", int(1, 26), 19),
@@ -2750,10 +2721,7 @@ describe("Spreads", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                array(
-                    [int(1, 9), spread(variable([varKey("$rest", false, 15)], 15), 12), int(2, 22)],
-                    8,
-                ),
+                array([int(1, 9), spread(variable([varKey("$rest", 15)], 15), 12), int(2, 22)], 8),
                 0,
             ),
         );
@@ -2779,7 +2747,7 @@ describe("Spreads", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                array([spread(variable([varKey("$ports", false, 12)], 12), 9)], 8),
+                array([spread(variable([varKey("$ports", 12)], 12), 9)], 8),
                 0,
             ),
         );
@@ -2848,7 +2816,7 @@ describe("Spreads", () => {
                 "=",
                 block(
                     [
-                        spread(variable([varKey("$base", false, 14)], 14), 11),
+                        spread(variable([varKey("$base", 14)], 14), 11),
                         keyValue(keyPath([identifier("port", 21)], 21), "=", int(8080, 28), 21),
                     ],
                     8,
@@ -2907,9 +2875,9 @@ describe("Spreads", () => {
                 "=",
                 block(
                     [
-                        spread(variable([varKey("$a", false, 14)], 14), 11),
-                        spread(variable([varKey("$b", false, 21)], 21), 18),
-                        spread(variable([varKey("$c", false, 28)], 28), 25),
+                        spread(variable([varKey("$a", 14)], 14), 11),
+                        spread(variable([varKey("$b", 21)], 21), 18),
+                        spread(variable([varKey("$c", 28)], 28), 25),
                     ],
                     8,
                 ),
@@ -2926,7 +2894,7 @@ describe("Spreads", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                block([spread(variable([varKey("$items", false, 13)], 13), 10)], 8),
+                block([spread(variable([varKey("$items", 13)], 13), 10)], 8),
                 0,
             ),
         );
@@ -3032,14 +3000,14 @@ describe("Comments", () => {
         );
     });
 
-    test("consumes all comment text tokens until a newline", () => {
+    test("keeps an illegal character in the comment", () => {
         const source = "// first\x7Fsecond\nkey = 1\n";
 
         assertRecoveringDocument(
             source,
             withLeading(
                 keyValue(keyPath([identifier("key", 16)], 16), "=", int(1, 22), 16),
-                comment("// first\x7Fsecond", 0, true),
+                comment("// first\x7Fsecond", 0),
             ),
         );
     });
@@ -3328,7 +3296,7 @@ describe("Comment attachment", () => {
                 string(
                     [
                         withInner(
-                            embedded(variable([varKey("$name", false, 23)], 23), 9),
+                            embedded(variable([varKey("$name", 23)], 23), 9),
                             comment("// note", 13),
                         ),
                     ],
@@ -3351,7 +3319,7 @@ describe("Comment attachment", () => {
                 string(
                     [
                         withInner(
-                            embedded(variable([varKey("$name", false, 11)], 11), 9),
+                            embedded(variable([varKey("$name", 11)], 11), 9),
                             comment("// note", 18),
                         ),
                     ],
@@ -3392,7 +3360,7 @@ describe("Comment attachment", () => {
                     [
                         embedded(
                             withTrailing(
-                                variable([varKey("$name", false, 11)], 11),
+                                variable([varKey("$name", 11)], 11),
                                 comment("// note", 17),
                             ),
                             9,
@@ -3998,7 +3966,7 @@ describe("Recovering broken containers", () => {
                 resolver(
                     [
                         branch(int(1, 13), bool(true, 5), 5),
-                        branch(variable([varKey("$x", false, 17)], 17), undefined, 17),
+                        branch(variable([varKey("$x", 17)], 17), undefined, 17),
                         branch(createBadExpression(20), undefined, 20),
                     ],
                     4,

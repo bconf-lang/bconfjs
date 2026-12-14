@@ -1,11 +1,13 @@
 import type {
+    DirectiveNode,
     DocumentNode,
     Expression,
     IdentifierNode,
     IndexKeyComponent,
+    ModifierNode,
     VariableKeyComponent,
-} from "../ast/index.d.ts";
-import type { Call } from "./evaluate.js";
+} from "../parser/ast.d.ts";
+import type { Scope } from "./scope.js";
 import type { EvaluatedValue, MaybePromise } from "./types.d.ts";
 import type { ArrayValue, BlockValue, FloatValue } from "./values.js";
 
@@ -23,6 +25,9 @@ export type ImportedFile = {
     block: BlockValue;
     exports: ReadonlyMap<string, Value>;
 };
+
+/** One call of a modifier or directive. */
+export type Call = { node: ModifierNode | DirectiveNode; scope: Scope };
 
 /** How the evaluator calls every modifier. `adaptModifier` turns a custom one into this. */
 export type InternalModifierFn = (args: Value[], call: Call) => MaybePromise<Value>;

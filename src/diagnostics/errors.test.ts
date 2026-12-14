@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { BconfError, attachFilename, formatReason } from "./errors.js";
-import { describeToken, describeValue, quoteLiteral } from "./utils.js";
+import { describeToken, describeNode, quoteLiteral } from "./utils.js";
 import { ErrorMessages } from "./messages.js";
 import type { ErrorCode, ErrorParams } from "./types.d.ts";
 import type { Token, TokenType } from "../lexer/index.d.ts";
@@ -267,7 +267,7 @@ describe("describeToken", () => {
 
     test("describes identifiers, variables, and directives", () => {
         expect(describeToken(token("Identifier", "foo", 0))).toBe("identifier `foo`");
-        expect(describeToken(token("MutableVar", "$foo", 0))).toBe("variable `$foo`");
+        expect(describeToken(token("Variable", "$foo", 0))).toBe("variable `$foo`");
         expect(describeToken(token("Directive", "@foo", 0))).toBe("directive `@foo`");
     });
 
@@ -279,31 +279,15 @@ describe("describeToken", () => {
     test("describes illegal characters safely", () => {
         expect(describeToken(token("Illegal", "\x01", 0))).toBe("illegal character `\\u0001`");
     });
-
-    test("handles missing tokens", () => {
-        expect(describeToken(undefined)).toBe("end of input");
-        expect(describeToken(null)).toBe("end of input");
-    });
 });
 
-describe("describeValue", () => {
-    test("describes primitive values", () => {
-        expect(describeValue({ type: "string", chunks: [], isMulti: false, start: 0 })).toBe(
-            "a string",
-        );
-        expect(describeValue({ type: "int", value: 1, start: 0 })).toBe("int (1)");
-        expect(describeValue({ type: "float", value: 1.5, start: 0 })).toBe("float (1.5)");
-        expect(describeValue({ type: "boolean", value: true, start: 0 })).toBe("boolean (true)");
-        expect(describeValue({ type: "null", start: 0 })).toBe("null");
-    });
-
-    test("describes composite values", () => {
-        expect(describeValue({ type: "array", values: [], start: 0 })).toBe("an array");
-        expect(describeValue({ type: "block", body: [], start: 0 })).toBe("a block");
-    });
-
-    test("handles missing values", () => {
-        expect(describeValue(undefined)).toBe("no value");
-        expect(describeValue(null)).toBe("null");
-    });
+test("describeNode describes nodes by their type", () => {
+    expect(describeNode({ type: "string" })).toBe("a string");
+    expect(describeNode({ type: "int", value: 1 })).toBe("int (1)");
+    expect(describeNode({ type: "float", value: 1.5 })).toBe("float (1.5)");
+    expect(describeNode({ type: "boolean", value: true })).toBe("boolean (true)");
+    expect(describeNode({ type: "null" })).toBe("null");
+    expect(describeNode({ type: "array" })).toBe("an array");
+    expect(describeNode({ type: "block" })).toBe("a block");
+    expect(describeNode({ type: "variable" })).toBe("a value of type `variable`");
 });

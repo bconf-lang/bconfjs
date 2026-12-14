@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import bconf, { type ResolvedValue } from "bconfjs";
-import type { DocumentNode } from "./ast/index.d.ts";
+import type { DocumentNode } from "./parser/ast.d.ts";
 
 describe("default export", () => {
     test("parse returns a document", () => {

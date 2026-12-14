@@ -1,4 +1,4 @@
-import type { DocumentNode } from "../ast/index.d.ts";
+import type { DocumentNode } from "../parser/ast.d.ts";
 
 import type { Evaluation, EvaluatorOpts, FileLoader, ResolvedObject } from "./types.d.ts";
 

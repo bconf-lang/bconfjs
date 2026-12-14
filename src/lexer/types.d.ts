@@ -13,8 +13,7 @@ export type TokenType =
     // be INTEGER DOT FLOAT
     | "Float"
     | "Identifier"
-    | "MutableVar" // $mutable
-    | "ConstantVar" // $$constant
+    | "Variable" // $mutable or $$constant
     | "Directive" // @directive
     | "AssignOp" // =
     | "AppendOp" // <<
@@ -38,6 +37,9 @@ export type TokenType =
     | "TripleQuote" // """
     | "EscapeSequence"; // \n, \t, \uXXXX, \UXXXXXXXX, etc.;
 
+/** What opens and closes a string. */
+export type Quote = "DoubleQuote" | "TripleQuote";
+
 export type Token = {
     type: TokenType;
     literal: string;
@@ -54,14 +56,6 @@ export type LexerOpts = {
      * @default false
      */
     recover?: boolean;
-
-    /**
-     * Whether to create tokens for comments. They are checked either way, so an invalid character
-     * in a comment is always an error.
-     *
-     * @default false
-     */
-    comments?: boolean;
 
     /** Optional filename attached to diagnostics produced by the lexer. */
     filename?: string | URL | undefined;

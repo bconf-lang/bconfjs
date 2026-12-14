@@ -9,7 +9,7 @@ import {
     createTextChunk as text,
     createVariableKeyComponent as varKey,
     createVariablePathNode as variable,
-} from "../ast/builders.js";
+} from "../../test/nodes.ts";
 import { parseKeyPath } from "./parser.js";
 
 function getThrown(run: () => unknown): BconfError {
@@ -57,18 +57,14 @@ describe("Key paths", () => {
     });
 
     test("parses variable keys", () => {
-        expect(parseKeyPath("$key")).toStrictEqual(keyPath([varKey("$key", false, 0)], 0));
+        expect(parseKeyPath("$key")).toStrictEqual(keyPath([varKey("$key", 0)], 0));
     });
 
     test("parses embedded values in quoted keys", () => {
         expect(parseKeyPath('"${$x}_a".b')).toStrictEqual(
             keyPath(
                 [
-                    string(
-                        [embedded(variable([varKey("$x", false, 3)], 3), 1), text("_a", 6)],
-                        false,
-                        0,
-                    ),
+                    string([embedded(variable([varKey("$x", 3)], 3), 1), text("_a", 6)], false, 0),
                     identifier("b", 10),
                 ],
                 0,

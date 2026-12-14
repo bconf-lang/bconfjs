@@ -1,6 +1,6 @@
 /**
- * @import {DocumentNode} from "../ast/index.d.ts"
  * @import {SourceLocation} from "../diagnostics/index.d.ts"
+ * @import {DocumentNode} from "../parser/ast.d.ts"
  * @import {
  *   ImportedFile,
  *   InternalDirectiveFn,

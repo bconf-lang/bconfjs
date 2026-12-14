@@ -44,14 +44,10 @@ export function quoteLiteral(value) {
 /**
  * Turns a token into a human-readable fragment for error messages.
  *
- * @param {Token | undefined | null} token
+ * @param {Token} token
  * @returns {string}
  */
 export function describeToken(token) {
-    if (token === undefined || token === null) {
-        return "end of input";
-    }
-
     switch (token.type) {
         case "EOF":
             return "end of input";
@@ -70,8 +66,7 @@ export function describeToken(token) {
             return `escape sequence ${quoteLiteral(token.literal)}`;
         case "Identifier":
             return `identifier ${quoteLiteral(token.literal)}`;
-        case "MutableVar":
-        case "ConstantVar":
+        case "Variable":
             return `variable ${quoteLiteral(token.literal)}`;
         case "Directive":
             return `directive ${quoteLiteral(token.literal)}`;
@@ -88,42 +83,26 @@ export function describeToken(token) {
 }
 
 /**
- * Turns an evaluated value or AST node into a human-readable fragment.
+ * Describes an AST node.
  *
- * @param {unknown} value
+ * @param {{ type: string; value?: unknown }} node
  * @returns {string}
  */
-export function describeValue(value) {
-    if (value === undefined) {
-        return "no value";
-    }
-
-    if (value === null) {
-        return "null";
-    }
-
-    if (typeof value !== "object") {
-        return `a value of type ${quoteLiteral(typeof value)}`;
-    }
-
-    const typed = /** @type {{ type?: string; value?: unknown }} */ (value);
-
-    switch (typed.type) {
-        case "string":
-            return "a string";
-        case "int":
-            return `int (${String(typed.value)})`;
-        case "float":
-            return `float (${String(typed.value)})`;
-        case "boolean":
-            return `boolean (${String(typed.value)})`;
+export function describeNode({ type, value }) {
+    switch (type) {
         case "null":
             return "null";
+        case "string":
+            return "a string";
         case "array":
             return "an array";
         case "block":
             return "a block";
+        case "int":
+        case "float":
+        case "boolean":
+            return `${type} (${String(value)})`;
         default:
-            return `a value of type ${quoteLiteral(typed.type ?? typeof typed)}`;
+            return `a value of type ${quoteLiteral(type)}`;
     }
 }

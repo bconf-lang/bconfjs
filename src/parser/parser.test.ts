@@ -133,7 +133,8 @@ describe("Parsing", () => {
         const result = parser.parse();
         expect(result.document.type).toBe("doc");
         expect(result.diagnostics).toHaveLength(1);
-        expect(result.diagnostics[0]?.code).toBe("syntax.expected-value");
+        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
+        expect(result.diagnostics[0]?.reason).toBe("Expected a value but found end of input");
         expect(result.diagnostics[0]?.filename).toBe("main.bconf");
     });
 
@@ -178,9 +179,9 @@ describe("Parsing", () => {
 
         const result = parser.parse();
         expect(result.document.type).toBe("doc");
-        expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toStrictEqual([
-            "syntax.missing-name",
-            "syntax.expected-value",
+        expect(result.diagnostics.map((diagnostic) => diagnostic.reason)).toStrictEqual([
+            "Expected a name after `$`",
+            "Expected a value but found end of input",
         ]);
     });
 
@@ -3557,31 +3558,96 @@ describe("Recovering broken containers", () => {
     });
 
     const rows = [
-        { source: "a = [1, 2", code: "syntax.unclosed", offset: 9 },
-        { source: "a = [1, 2\nb = 3\nc = 4", code: "syntax.expected-token", offset: 10 },
-        { source: "a = [1,\nb = 2", code: "syntax.expected-token", offset: 10 },
-        { source: "a = [1 2, 3]", code: "syntax.expected-token", offset: 7 },
-        { source: "a = f(1, 2\nb = 3", code: "syntax.expected-token", offset: 11 },
-        { source: "a = (true => 1 | $x\nb = 3", code: "syntax.expected-token", offset: 20 },
-        { source: "a = f([1, 2)\nb = 3", code: "syntax.expected-token", offset: 11 },
-        { source: "s {\n a = [1, 2\n}\nb = 3", code: "syntax.expected-token", offset: 15 },
-        { source: 's {\n host = "x"\n port = 1', code: "syntax.unclosed", offset: 25 },
+        {
+            source: "a = [1, 2",
+            code: "syntax.unclosed",
+            reason: "Unclosed array: expected `]` before end of input",
+            offset: 9,
+        },
+        {
+            source: "a = [1, 2\nb = 3\nc = 4",
+            code: "syntax.unexpected",
+            reason: "Expected `,` or `]` but found identifier `b`",
+            offset: 10,
+        },
+        {
+            source: "a = [1,\nb = 2",
+            code: "syntax.unexpected",
+            reason: "Expected `(` immediately after the modifier name but found `=`",
+            offset: 10,
+        },
+        {
+            source: "a = [1 2, 3]",
+            code: "syntax.unexpected",
+            reason: "Expected `,` or `]` but found number `2`",
+            offset: 7,
+        },
+        {
+            source: "a = f(1, 2\nb = 3",
+            code: "syntax.unexpected",
+            reason: "Expected `,` or `)` but found identifier `b`",
+            offset: 11,
+        },
+        {
+            source: "a = (true => 1 | $x\nb = 3",
+            code: "syntax.unexpected",
+            reason: "Expected `|` or `)` but found identifier `b`",
+            offset: 20,
+        },
+        {
+            source: "a = f([1, 2)\nb = 3",
+            code: "syntax.unexpected",
+            reason: "Expected `,` or `]` but found `)`",
+            offset: 11,
+        },
+        {
+            source: "s {\n a = [1, 2\n}\nb = 3",
+            code: "syntax.unexpected",
+            reason: "Expected `,` or `]` but found `}`",
+            offset: 15,
+        },
+        {
+            source: 's {\n host = "x"\n port = 1',
+            code: "syntax.unclosed",
+            reason: "Unclosed block: expected `}` before end of input",
+            offset: 25,
+        },
         {
             source: "a = [{ b = 1 ]\nc = 2",
-            code: "syntax.expected-statement-terminator",
+            code: "syntax.unexpected",
+            reason: "Expected a newline or semicolon after the statement but found `]`",
             offset: 13,
         },
-        { source: "foo[0 = 1\nb = 2", code: "syntax.expected-token", offset: 6 },
-        { source: "@use [1, 2\nb = 3", code: "syntax.expected-token", offset: 11 },
-        { source: 'a = "${f(1}"', code: "syntax.expected-token", offset: 10 },
+        {
+            source: "foo[0 = 1\nb = 2",
+            code: "syntax.unexpected",
+            reason: "Expected `]` to close the array index but found `=`",
+            offset: 6,
+        },
+        {
+            source: "@use [1, 2\nb = 3",
+            code: "syntax.unexpected",
+            reason: "Expected `,` or `]` but found identifier `b`",
+            offset: 11,
+        },
+        {
+            source: 'a = "${f(1}"',
+            code: "syntax.unexpected",
+            reason: "Expected `,` or `)` but found `}`",
+            offset: 10,
+        },
     ];
 
-    test.each(rows)("strict mode keeps its first error for $source", ({ source, code, offset }) => {
-        const error = getThrown(() => parse(source));
+    test.each(rows)(
+        "strict mode keeps its first error for $source",
+        ({ source, code, offset, reason }) => {
+            const error = getThrown(() => parse(source));
 
-        expect(error.code).toBe(code);
-        expect(error.loc?.offset).toBe(offset);
-    });
+            expect(error.code).toBe(code);
+            expect(error.reason).toBe(reason);
+            expect(error.loc?.offset).toBe(offset);
+        },
+    );
 
     test("skips comments inside an unclosed array", () => {
         const source = "a = [1, // one\n// two\n2";
@@ -3759,8 +3825,14 @@ describe("Parser diagnostics", () => {
         const commentResult = parseRecovering("// first\x7Fsecond\nkey = 1\n");
         const stringResult = parseRecovering('value = "a\x01b"');
 
-        expect(commentResult.diagnostics[0]?.code).toBe("syntax.unexpected-character");
-        expect(stringResult.diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(commentResult.diagnostics[0]?.code).toBe("syntax.unexpected");
+        expect(commentResult.diagnostics[0]?.reason).toBe(
+            "Unexpected character `\\u007f` in a comment",
+        );
+        expect(stringResult.diagnostics[0]?.code).toBe("syntax.unexpected");
+        expect(stringResult.diagnostics[0]?.reason).toBe(
+            "Unexpected character `\\u0001` in a string",
+        );
         expect(stringResult.document.type).toBe("doc");
     });
 
@@ -3768,7 +3840,7 @@ describe("Parser diagnostics", () => {
         const error = getThrown(() => parse("value = "));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
-        expect(error.code).toBe("syntax.expected-value");
+        expect(error.code).toBe("syntax.unexpected");
         expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
         expect(error.reason).toBe("Expected a value but found end of input");
         expect(error.filename).toBe(undefined);
@@ -3798,7 +3870,8 @@ describe("Parser diagnostics", () => {
         const [diagnostic] = result.diagnostics;
         expect(diagnostic).toBeDefined();
         expect(diagnostic!.severity).toBe("error");
-        expect(diagnostic!.code).toBe("syntax.expected-value");
+        expect(diagnostic!.code).toBe("syntax.unexpected");
+        expect(diagnostic!.reason).toBe("Expected a value but found end of input");
         expect(diagnostic!.filename).toBe("main.bconf");
         expect(diagnostic!.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
     });
@@ -3817,7 +3890,8 @@ describe("Parser diagnostics", () => {
         const result = parseRecovering("// first\x7Fsecond\nkey = 1\n");
 
         expect(result.diagnostics.length).toBe(1);
-        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
+        expect(result.diagnostics[0]?.reason).toBe("Unexpected character `\\u007f` in a comment");
     });
 
     test("returns every recovery diagnostic", () => {
@@ -3830,7 +3904,7 @@ describe("Parser diagnostics", () => {
         const result = parseRecovering('value = "a\x01b"');
 
         expect(result.diagnostics.length).toBe(1);
-        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
         expect(result.diagnostics[0]?.reason ?? "").toMatch(/in a string/);
     });
 
@@ -3849,7 +3923,7 @@ describe("Parser diagnostics", () => {
         const error = getThrown(() => parse('@allow"x"'));
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
-        expect(error.code).toBe("syntax.missing-whitespace");
+        expect(error.code).toBe("syntax.unexpected");
         expect(error.reason).toBe("Expected whitespace before the directive argument");
     });
 

@@ -97,7 +97,7 @@ function expectArgs(ctx, args, min, max = min) {
         const expected = min === max ? `${min}` : range;
         fail(
             ctx,
-            "eval.argument-count",
+            "eval.invalid-argument",
             `${nameOf(ctx)} expects ${expected} argument(s) but received ${args.length}`,
         );
     }
@@ -113,7 +113,7 @@ function expectArgs(ctx, args, min, max = min) {
 function wrongType(ctx, index, expected, actual) {
     return fail(
         ctx,
-        "eval.argument-type",
+        "eval.type-mismatch",
         `${nameOf(ctx)} argument ${index + 1} must be ${expected} but found ${actual}`,
     );
 }
@@ -275,7 +275,7 @@ function readFloat(source) {
 function invalidConversion(ctx, value, target) {
     const description =
         typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value);
-    return fail(ctx, "eval.invalid-conversion", `Cannot convert ${description} to ${target}`);
+    return fail(ctx, "eval.invalid-argument", `Cannot convert ${description} to ${target}`);
 }
 
 /** @type {Record<string, InternalModifierFn>} */
@@ -602,7 +602,7 @@ async function selectImports(selection, { block, exports }, path, ctx) {
         // oxlint-disable-next-line no-await-in-loop -- selection keys are evaluated in order
         const name = key.type === "identifier" ? key.name : await evaluate(key, ctx.scope);
         if (typeof name !== "string" || name === "") {
-            return fail(ctx, "eval.empty-key", "Quoted key cannot resolve to an empty string");
+            return fail(ctx, "eval.invalid-key", "Quoted key cannot resolve to an empty string");
         }
 
         const selected = block.entries.get(name);

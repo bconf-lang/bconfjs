@@ -457,9 +457,11 @@ async function resolveQuotedKeys(segments, scope) {
 
         const name = await evaluateString(segment, scope);
         if (name === "") {
-            throw new BconfError("eval.empty-key", "Quoted key cannot resolve to an empty string", {
-                loc: scope.at(segment),
-            });
+            throw new BconfError(
+                "eval.invalid-key",
+                "Quoted key cannot resolve to an empty string",
+                { loc: scope.at(segment) },
+            );
         }
 
         path.push({ type: "identifier", name, start: segment.start });
@@ -641,7 +643,7 @@ function missingSegment(value, segment, scope) {
         const { index } = segment;
         return value instanceof ArrayValue
             ? new BconfError(
-                  "eval.index-out-of-bounds",
+                  "eval.undefined-key",
                   `Array index ${index} is out of bounds for an array of length ${value.items.length}`,
                   { loc: scope.at(segment) },
               )
@@ -685,7 +687,7 @@ export async function lookup(text, { node, scope }, written) {
         const known = error instanceof BconfError ? error : undefined;
         const detail = known?.reason ?? String(error);
         throw new BconfError(
-            "eval.invalid-key-path",
+            "eval.invalid-key",
             `Invalid key path ${quoteLiteral(text)}${detail ? `: ${detail}` : ""}`,
             { loc: locateInPath(known?.loc?.offset ?? 0), cause: error },
         );
@@ -806,7 +808,7 @@ export function undefinedVariable(segment, scope) {
 export function invalidResult(node, expected, actual, scope) {
     const kind = node.type === "modifier" ? "Modifier" : "Directive";
     return new BconfError(
-        "eval.invalid-result",
+        "eval.function-failed",
         `${kind} ${quoteLiteral(node.name)} must return ${expected} but returned ${actual}`,
         { loc: scope.at(node) },
     );

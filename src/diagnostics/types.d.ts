@@ -1,44 +1,37 @@
 export type ErrorCode =
-    | "syntax.unexpected-character"
-    | "syntax.missing-name"
-    | "syntax.expected-statement"
-    | "syntax.expected-statement-terminator"
-    | "syntax.expected-key"
-    | "syntax.expected-value"
-    | "syntax.expected-token"
-    | "syntax.unexpected-whitespace"
-    | "syntax.missing-whitespace"
+    /** Something other than what can come here. */
+    | "syntax.unexpected"
+    /** A value of a kind that is not allowed here. */
+    | "syntax.invalid-value"
     | "syntax.unclosed"
     | "syntax.invalid-escape"
     | "syntax.number-out-of-range"
     | "syntax.empty-key"
-    | "syntax.invalid-embedded-value"
-    | "syntax.invalid-resolver-condition"
     | "syntax.too-deep"
     | "eval.invalid-syntax"
     | "eval.invalid-node"
-    | "eval.empty-key"
+    /** A key path that is malformed, or a quoted key that is empty once evaluated. */
+    | "eval.invalid-key"
     | "eval.undefined-variable"
+    /** A key or array index that does not exist. */
     | "eval.undefined-key"
-    | "eval.index-out-of-bounds"
-    | "eval.invalid-key-path"
+    /** A value or argument of the wrong type. */
     | "eval.type-mismatch"
-    | "eval.argument-count"
-    | "eval.argument-type"
+    /** Wrong number of arguments, or one whose value is not accepted. */
     | "eval.invalid-argument"
-    | "eval.invalid-conversion"
+    /** A custom function threw, or returned something that is not allowed. */
+    | "eval.function-failed"
     | "eval.missing-env"
     | "eval.constant-assignment"
     | "eval.not-exported"
     | "eval.remote-import"
     | "eval.unknown-modifier"
     | "eval.unknown-directive"
-    | "eval.invalid-result"
-    | "eval.function-threw"
     | "eval.resolver-no-match"
     | "eval.circular-file"
     | "eval.no-file-loader"
     | "eval.file-load-failed"
+    /** A custom function called `fail`. */
     | "eval.custom"
     | "eval.too-deep"
     | "eval.internal";

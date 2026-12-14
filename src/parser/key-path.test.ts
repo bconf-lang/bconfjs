@@ -74,23 +74,68 @@ describe("Key paths", () => {
 
     test("rejects anything outside the key path", () => {
         const cases = [
-            { source: "", code: "syntax.expected-key" },
-            { source: "[0]", code: "syntax.expected-key" },
-            { source: " a", code: "syntax.unexpected-whitespace" },
-            { source: "\uFEFFa", code: "syntax.unexpected-whitespace" },
-            { source: "// c\na", code: "syntax.expected-key" },
-            { source: "a ", code: "syntax.unexpected-whitespace" },
-            { source: "a\n", code: "syntax.expected-token" },
-            { source: "a // comment", code: "syntax.expected-token" },
-            { source: "a = 1", code: "syntax.expected-token" },
-            { source: "a {", code: "syntax.expected-token" },
-            { source: "a,b", code: "syntax.expected-token" },
-            { source: "a b", code: "syntax.expected-token" },
+            {
+                source: "",
+                code: "syntax.unexpected",
+                reason: "Expected a key but found end of input",
+            },
+            { source: "[0]", code: "syntax.unexpected", reason: "Expected a key but found `[`" },
+            {
+                source: " a",
+                code: "syntax.unexpected",
+                reason: "Unexpected whitespace before the key path",
+            },
+            {
+                source: "\uFEFFa",
+                code: "syntax.unexpected",
+                reason: "Unexpected whitespace before the key path",
+            },
+            {
+                source: "// c\na",
+                code: "syntax.unexpected",
+                reason: "Expected a key but found a comment",
+            },
+            {
+                source: "a ",
+                code: "syntax.unexpected",
+                reason: "Unexpected whitespace after the key path",
+            },
+            {
+                source: "a\n",
+                code: "syntax.unexpected",
+                reason: "Expected the end of the key path but found a newline",
+            },
+            {
+                source: "a // comment",
+                code: "syntax.unexpected",
+                reason: "Expected the end of the key path but found a comment",
+            },
+            {
+                source: "a = 1",
+                code: "syntax.unexpected",
+                reason: "Expected the end of the key path but found `=`",
+            },
+            {
+                source: "a {",
+                code: "syntax.unexpected",
+                reason: "Expected the end of the key path but found `{`",
+            },
+            {
+                source: "a,b",
+                code: "syntax.unexpected",
+                reason: "Expected the end of the key path but found `,`",
+            },
+            {
+                source: "a b",
+                code: "syntax.unexpected",
+                reason: "Expected the end of the key path but found identifier `b`",
+            },
         ];
 
-        for (const { source, code } of cases) {
+        for (const { source, code, reason } of cases) {
             const error = getThrown(() => parseKeyPath(source));
             expect(error.code).toBe(code);
+            expect(error.reason).toBe(reason);
         }
     });
 

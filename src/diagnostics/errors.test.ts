@@ -18,7 +18,7 @@ function token(type: TokenType, literal: string, offset: number): Token {
 describe("BconfError", () => {
     test("builds message, reason, and structured fields", () => {
         const error = new BconfError(
-            "syntax.expected-value",
+            "syntax.unexpected",
             "Expected a value but found end of input",
             {
                 loc: loc(8),
@@ -27,7 +27,7 @@ describe("BconfError", () => {
         );
 
         expect(error.name).toBe("BconfError");
-        expect(error.code).toBe("syntax.expected-value");
+        expect(error.code).toBe("syntax.unexpected");
         expect(error.reason).toBe("Expected a value but found end of input");
         expect(error.message).toBe("Expected a value but found end of input at main.bconf:1:9");
         expect(error.loc).toStrictEqual(loc(8));
@@ -36,7 +36,7 @@ describe("BconfError", () => {
 
     test("omits the filename when none is provided", () => {
         const error = new BconfError(
-            "syntax.expected-value",
+            "syntax.unexpected",
             "Expected a value but found end of input",
             {
                 loc: loc(4),
@@ -80,7 +80,7 @@ describe("BconfError", () => {
 
     test("attachFilename adds the filename once", () => {
         const error = new BconfError(
-            "syntax.expected-value",
+            "syntax.unexpected",
             "Expected a value but found end of input",
             {
                 loc: loc(2),
@@ -99,7 +99,7 @@ describe("BconfError", () => {
 
     test("attachFilename is a no-op when filename is undefined", () => {
         const error = new BconfError(
-            "syntax.expected-value",
+            "syntax.unexpected",
             "Expected a value but found end of input",
             {
                 loc: loc(2),
@@ -111,15 +111,11 @@ describe("BconfError", () => {
     });
 
     test("the code identifies the phase for all errors", () => {
-        const lexical = new BconfError(
-            "syntax.unexpected-character",
-            "Unexpected character `\\u0000`",
-            {
-                loc: loc(0),
-            },
-        );
+        const lexical = new BconfError("syntax.unexpected", "Unexpected character `\\u0000`", {
+            loc: loc(0),
+        });
         const parse = new BconfError(
-            "syntax.expected-value",
+            "syntax.unexpected",
             "Expected a value but found identifier `bad`",
             {
                 loc: loc(4),
@@ -140,7 +136,8 @@ describe("BconfError", () => {
         expect(lexical.name).toBe("BconfError");
         expect(parse.name).toBe("BconfError");
         expect(evaluation.name).toBe("BconfError");
-        expect(lexical.code).toBe("syntax.unexpected-character");
+        expect(lexical.code).toBe("syntax.unexpected");
+        expect(lexical.reason).toBe("Unexpected character `\\u0000`");
         expect(parse.reason).toBe("Expected a value but found identifier `bad`");
         expect(evaluation.code).toBe("eval.undefined-variable");
         expect(evaluation.message).toBe("Undefined variable `$missing` at main.bconf:1:9");

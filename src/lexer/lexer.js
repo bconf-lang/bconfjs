@@ -1,8 +1,5 @@
 /**
- * @import {
- *   Diagnostic,
- *   ErrorCode
- * } from "../diagnostics/index.js"
+ * @import {Diagnostic} from "../diagnostics/index.js"
  * @import {
  *   LexerOpts,
  *   Quote,
@@ -116,13 +113,15 @@ export class Lexer {
     /**
      * @param {string} literal
      * @param {number} offset
-     * @param {ErrorCode} code
      * @param {string} reason Location-free description of the problem
      * @returns {Token}
      */
-    #illegal(literal, offset, code, reason) {
+    #illegal(literal, offset, reason) {
         const loc = this.#lines.locationAt(offset);
-        const error = new BconfError(code, reason, { loc, filename: this.#filename });
+        const error = new BconfError("syntax.unexpected", reason, {
+            loc,
+            filename: this.#filename,
+        });
 
         if (!this.#recover) {
             throw error;
@@ -144,7 +143,6 @@ export class Lexer {
         return this.#illegal(
             character,
             offset,
-            "syntax.unexpected-character",
             `Unexpected character ${quoteLiteral(character)}${place}`,
         );
     }
@@ -449,12 +447,7 @@ export class Lexer {
 
                 return isIdentifierChar(this.#peek())
                     ? { type: "Variable", literal: sigil + this.#readIdentifier(), offset }
-                    : this.#illegal(
-                          sigil,
-                          offset,
-                          "syntax.missing-name",
-                          "Expected a name after `$`",
-                      );
+                    : this.#illegal(sigil, offset, "Expected a name after `$`");
             }
 
             case Char.At:
@@ -463,12 +456,7 @@ export class Lexer {
                     return { type: "Directive", literal: `@${ident}`, offset };
                 }
 
-                return this.#illegal(
-                    "@",
-                    offset,
-                    "syntax.missing-name",
-                    "Expected a name after `@`",
-                );
+                return this.#illegal("@", offset, "Expected a name after `@`");
 
             case Char.Dot:
                 if (this.#peek() === Char.Dot && this.#peek(1) === Char.Dot) {

@@ -2146,7 +2146,7 @@ describe("Lexer diagnostics", () => {
         const error = getThrown(() => lexer.nextToken());
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
-        expect(error.code).toBe("syntax.unexpected-character");
+        expect(error.code).toBe("syntax.unexpected");
         expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
         expect(error.reason).toBe("Unexpected character `\\u0000`");
         expect(error.filename).toBe("main.bconf");
@@ -2159,7 +2159,8 @@ describe("Lexer diagnostics", () => {
         }).tokenize();
 
         expect(diagnostics.length).toBe(1);
-        expect(diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(diagnostics[0]?.code).toBe("syntax.unexpected");
+        expect(diagnostics[0]?.reason).toBe("Unexpected character `\\u0001`");
         expect(diagnostics[0]?.filename).toBe("main.bconf");
         expect(diagnostics[0]?.loc).toStrictEqual({ offset: 6, row: 1, col: 7 });
     });
@@ -2189,7 +2190,7 @@ describe("Lexer diagnostics", () => {
 
         expect(tokens.some((token) => token.type === "Illegal")).toBe(true);
         expect(lexer.diagnostics.length).toBe(1);
-        expect(lexer.diagnostics[0]?.code).toBe("syntax.unexpected-character");
+        expect(lexer.diagnostics[0]?.code).toBe("syntax.unexpected");
         expect(lexer.diagnostics[0]?.reason).toBe("Unexpected character `\\u0001` in a string");
     });
 
@@ -2204,13 +2205,13 @@ describe("Lexer diagnostics", () => {
         const stringDiagnostic = stringDiagnostics[0];
         const commentDiagnostic = commentDiagnostics[0];
 
-        expect(stringDiagnostic?.code).toBe("syntax.unexpected-character");
+        expect(stringDiagnostic?.code).toBe("syntax.unexpected");
         expect(stringDiagnostic?.reason).toBe("Unexpected character `\\u0001` in a string");
-        expect(commentDiagnostic?.code).toBe("syntax.unexpected-character");
+        expect(commentDiagnostic?.code).toBe("syntax.unexpected");
         expect(commentDiagnostic?.reason).toBe("Unexpected character `\\u007f` in a comment");
     });
 
-    test("uses syntax.missing-name for invalid sigils", () => {
+    test("uses syntax.unexpected for invalid sigils", () => {
         const { diagnostics: variableDiagnostics } = new Lexer("$", { recover: true }).tokenize();
         const { diagnostics: directiveDiagnostics } = new Lexer("@", {
             recover: true,
@@ -2219,9 +2220,9 @@ describe("Lexer diagnostics", () => {
         const variableDiagnostic = variableDiagnostics[0];
         const directiveDiagnostic = directiveDiagnostics[0];
 
-        expect(variableDiagnostic?.code).toBe("syntax.missing-name");
+        expect(variableDiagnostic?.code).toBe("syntax.unexpected");
         expect(variableDiagnostic?.reason).toBe("Expected a name after `$`");
-        expect(directiveDiagnostic?.code).toBe("syntax.missing-name");
+        expect(directiveDiagnostic?.code).toBe("syntax.unexpected");
         expect(directiveDiagnostic?.reason).toBe("Expected a name after `@`");
     });
 });

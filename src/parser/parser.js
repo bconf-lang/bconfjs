@@ -989,11 +989,14 @@ function readArray(cursor) {
  * @returns {ModifierNode | BadExpression}
  */
 function readModifier(cursor) {
-    const name = cursor.advance();
-    const open = cursor.peek();
+    // A name on its own is not a value. It could be text without quotes or a modifier without `(`.
+    if (cursor.peek(1).type !== "LeftParen") {
+        return cursor.expected("a value");
+    }
 
-    if (open.type !== "LeftParen" || cursor.isAfterGap()) {
-        return cursor.expected("`(` immediately after the modifier name");
+    const name = cursor.advance();
+    if (cursor.isAfterGap()) {
+        return cursor.fail("syntax.unexpected", "Unexpected whitespace before `(`");
     }
 
     const args = readList(cursor, ARGUMENTS, readValueOrSpread, (bad) => bad);

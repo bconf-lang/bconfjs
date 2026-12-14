@@ -769,13 +769,13 @@ describe("Integers", () => {
 
     test("rejects a leading-zero number", () => {
         expect(() => parse("value = 07")).toThrow(
-            /Expected `\(` immediately after the modifier name/,
+            "Expected a value but found identifier `07` at 1:9",
         );
     });
 
     test("rejects consecutive number underscores", () => {
         expect(() => parse("value = 1__000")).toThrow(
-            /Expected `\(` immediately after the modifier name/,
+            "Expected a value but found identifier `1__000` at 1:9",
         );
     });
 });
@@ -917,7 +917,7 @@ describe("Floats", () => {
 
     test("rejects an exponent without a value", () => {
         expect(() => parse("value = 4e")).toThrow(
-            /Expected `\(` immediately after the modifier name/,
+            "Expected a value but found identifier `4e` at 1:9",
         );
     });
 
@@ -1891,19 +1891,17 @@ describe("Modifiers", () => {
 
     test("rejects an identifier as a modifier argument", () => {
         expect(() => parse("value = trim(identifier)")).toThrow(
-            /Expected `\(` immediately after the modifier name/,
+            "Expected a value but found identifier `identifier` at 1:14",
         );
     });
 
     test("rejects whitespace between a modifier name and its arguments", () => {
-        expect(() => parse("value = trim (1)")).toThrow(
-            /Expected `\(` immediately after the modifier name/,
-        );
+        expect(() => parse("value = trim (1)")).toThrow("Unexpected whitespace before `(` at 1:14");
     });
 
     test("rejects a missing modifier call after an identifier", () => {
         expect(() => parse("value = trim 1")).toThrow(
-            /Expected `\(` immediately after the modifier name/,
+            "Expected a value but found identifier `trim` at 1:9",
         );
     });
 
@@ -1921,8 +1919,27 @@ describe("Modifiers", () => {
 
     test("throws when a bare identifier is used as a value", () => {
         expect(() => parse("a = identifier")).toThrow(
-            /Expected `\(` immediately after the modifier name/,
+            "Expected a value but found identifier `identifier` at 1:5",
         );
+    });
+
+    test("reports text without quotes at the text", () => {
+        expect(() => parse("a = http://example.com")).toThrow(
+            "Expected a value but found identifier `http:` at 1:5",
+        );
+    });
+
+    test("recovers after a name that is not a value", () => {
+        const { document, diagnostics } = parseRecovering(
+            "a = yes\nb = [no, 1]\nc = trim (1)\nd = 2",
+        );
+
+        expect(diagnostics.map(({ reason }) => reason)).toStrictEqual([
+            "Expected a value but found identifier `yes`",
+            "Expected a value but found identifier `no`",
+            "Unexpected whitespace before `(`",
+        ]);
+        expect(document.body).toHaveLength(4);
     });
 });
 
@@ -3573,8 +3590,8 @@ describe("Recovering broken containers", () => {
         {
             source: "a = [1,\nb = 2",
             code: "syntax.unexpected",
-            reason: "Expected `(` immediately after the modifier name but found `=`",
-            offset: 10,
+            reason: "Expected a value but found identifier `b`",
+            offset: 8,
         },
         {
             source: "a = [1 2, 3]",

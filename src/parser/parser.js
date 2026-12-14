@@ -180,7 +180,10 @@ const ESCAPES = new Map([
     ["t", "\t"],
 ]);
 
-/** Parses the source of one document. */
+/**
+ * Parses the source of one document. The arrays in its nodes are copied once they are complete,
+ * because an array that was pushed to keeps room for about 17 more items.
+ */
 export class Parser {
     /** @type {string} */ #source;
     /** @type {ParserOpts} */ #opts;
@@ -699,7 +702,7 @@ function readStatements(cursor, { close }) {
         }
     }
 
-    return body;
+    return body.slice();
 }
 
 /**
@@ -754,7 +757,7 @@ function readKeyValue(cursor) {
  */
 function readKeyPath(cursor) {
     const start = cursor.peek().offset;
-    return cursor.finish({ type: "keyPath", segments: readSegments(cursor), start });
+    return cursor.finish({ type: "keyPath", segments: readSegments(cursor).slice(), start });
 }
 
 /**
@@ -910,7 +913,7 @@ function readValueOfType(cursor, token) {
         case "Variable":
             return cursor.finish({
                 type: "variable",
-                segments: readSegments(cursor),
+                segments: readSegments(cursor).slice(),
                 start: token.offset,
             });
         case "Identifier":
@@ -1100,7 +1103,12 @@ function readDirective(cursor) {
         }
     }
 
-    return cursor.finish({ type: "directive", name: name.literal, args, start: name.offset });
+    return cursor.finish({
+        type: "directive",
+        name: name.literal,
+        args: args.slice(),
+        start: name.offset,
+    });
 }
 
 /**
@@ -1169,7 +1177,7 @@ function readList(cursor, list, readItem, badItem) {
     }
 
     cursor.leave();
-    return items;
+    return items.slice();
 }
 
 /**
@@ -1220,7 +1228,7 @@ function readString(cursor) {
                 cursor.advance();
                 return cursor.finish({
                     type: "string",
-                    chunks,
+                    chunks: chunks.slice(),
                     isMulti: open.type === "TripleQuote",
                     start: open.offset,
                 });

@@ -9,13 +9,11 @@
  *   DirectiveNode,
  *   DocumentNode,
  *   Expression,
- *   IndexKeyComponent,
  *   InnerCommentableNode,
  *   KeyComponent,
  *   KeyPathNode,
  *   KeyValueNode,
  *   ModifierNode,
- *   Node,
  *   ResolverBranchNode,
  *   ResolverNode,
  *   SpreadNode,
@@ -35,7 +33,12 @@
  *   Token,
  *   TokenType
  * } from "../lexer/index.d.ts"
- * @import {ParserOpts} from "./types.d.ts"
+ * @import {
+ *   Commentable,
+ *   Container,
+ *   List,
+ *   ParserOpts
+ * } from "./types.d.ts"
  */
 
 import {
@@ -70,20 +73,6 @@ import { LineIndex } from "../diagnostics/lines.js";
 import { describeToken } from "../diagnostics/utils.js";
 import { Lexer, TokenTypes } from "../lexer/lexer.js";
 import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
-
-/**
- * Something with an opening and a closing token.
- *
- * @typedef {object} Container
- * @property {string} name Used in error messages
- * @property {TokenType} close The token that ends it
- * @property {string} expected The closing token in error messages
- * @property {ReadonlySet<TokenType>} stop Tokens that recovery inside the container stops at
- */
-
-/** @typedef {Container & { separator: TokenType }} List A container with separated items */
-
-/** @typedef {Node | ResolverBranchNode | IndexKeyComponent} Commentable */
 
 /**
  * How many segments a key path can have, and how deep values can nest. Parsing and evaluation

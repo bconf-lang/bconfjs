@@ -1,3 +1,6 @@
+import type { IndexKeyComponent, Node, ResolverBranchNode } from "../ast/index.d.ts";
+import type { TokenType } from "../lexer/index.d.ts";
+
 export type ParserOpts = {
     /**
      * Whether or not parsing should continue while parsing a bad document. When true, this will
@@ -19,3 +22,21 @@ export type ParserOpts = {
      */
     endPositions?: boolean;
 };
+
+/** Something with an opening and a closing token. */
+export type Container = {
+    /** Used in error messages. */
+    name: string;
+    /** The token that ends it. */
+    close: TokenType;
+    /** The closing token in error messages. */
+    expected: string;
+    /** Tokens that recovery inside the container stops at. */
+    stop: ReadonlySet<TokenType>;
+};
+
+/** A container with separated items. */
+export type List = Container & { separator: TokenType };
+
+/** What comments can be attached to. */
+export type Commentable = Node | ResolverBranchNode | IndexKeyComponent;

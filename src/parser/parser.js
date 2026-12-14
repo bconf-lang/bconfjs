@@ -17,7 +17,6 @@
  *   BadExpression,
  *   BadStatement,
  *   BlockLiteralNode,
- *   CommentNode,
  *   DirectiveNode,
  *   DocumentNode,
  *   Expression,
@@ -33,9 +32,7 @@
  *   StringLiteralNode
  * } from "./ast.d.ts"
  * @import {
- *   Commentable,
  *   Container,
- *   InnerCommentableNode,
  *   List,
  *   NodeType,
  *   ParseResult,
@@ -205,7 +202,7 @@ export class Parser {
         const { filename, endPositions } = this.#opts;
         const { tokens, diagnostics } = new Lexer(this.#source, this.#opts).tokenize();
         const cursor = new TokenCursor(tokens, this.#source, this.#opts);
-        const { body, comments } = readStatements(cursor, DOCUMENT);
+        const body = readStatements(cursor, DOCUMENT);
         /** @type {DocumentNode} */
         const document = { type: "doc", body, source: this.#source, start: 0 };
 
@@ -215,11 +212,6 @@ export class Parser {
 
         if (filename !== undefined) {
             document.filename = String(filename);
-        }
-
-        const rest = comments.rest();
-        if (rest.length > 0) {
-            document.comments = rest;
         }
 
         return { document, tokens, diagnostics: [...diagnostics, ...cursor.diagnostics] };
@@ -270,7 +262,6 @@ class TokenCursor {
     /** @type {LineIndex} */ #lines;
     /** @type {string | undefined} */ #filename;
     /** @type {boolean} */ #endPositions;
-    /** @type {boolean} */ #comments;
     /** @type {boolean} */ #recover;
     /** @type {number} */ #pos = 0;
     /** @type {number} */ #end = 0;
@@ -290,7 +281,6 @@ class TokenCursor {
         this.#lines = new LineIndex(source);
         this.#recover = opts.recover ?? false;
         this.#endPositions = opts.endPositions ?? false;
-        this.#comments = opts.comments ?? false;
         this.maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
     }
@@ -309,12 +299,33 @@ class TokenCursor {
         if (token.type !== "EOF") {
             this.#pos++;
 
-            if (this.#endPositions && token.type !== "Newline") {
+            if (this.#endPositions && token.type !== "Newline" && token.type !== "Comment") {
                 this.#end = token.offset + token.literal.length;
             }
         }
 
         return token;
+    }
+
+    /**
+     * Skips newlines and comments.
+     *
+     * @returns {boolean} Whether there was a newline
+     */
+    skipLines() {
+        let newline = false;
+
+        while (true) {
+            const { type } = this.peek();
+
+            if (type === "Newline") {
+                newline = true;
+            } else if (type !== "Comment") {
+                return newline;
+            }
+
+            this.advance();
+        }
     }
 
     /** @returns {boolean} Whether whitespace comes before the current token. */
@@ -583,14 +594,6 @@ class TokenCursor {
                 break;
             }
 
-            if (type === "Comment") {
-                const comment = this.readComment();
-                if (comment !== null) {
-                    (bad.trailingComments ??= []).push(comment);
-                }
-                continue;
-            }
-
             const close = OPEN_TO_CLOSE.get(type);
             if (close !== undefined) {
                 if (expected.length === 0 && this.#startsStatement()) {
@@ -617,104 +620,6 @@ class TokenCursor {
 
         return this.finish(bad);
     }
-
-    /** @returns {CommentNode | null} The current comment, or `null` if comments are not kept */
-    readComment() {
-        const { offset, literal } = this.peek();
-        this.#pos++;
-
-        if (!this.#comments) {
-            return null;
-        }
-
-        /** @type {CommentNode} */
-        const comment = { type: "comment", text: literal, start: offset };
-        if (this.#endPositions) {
-            comment.end = offset + literal.length;
-        }
-        return comment;
-    }
-}
-
-/** Comments read between the parts of one construct, until it is known which node they belong to. */
-class Comments {
-    /** @type {CommentNode[]} */ #pending = [];
-    /** @type {CommentNode[]} */ #inner = [];
-    /** @type {number} */ #newlines = 0;
-
-    /**
-     * Skips newlines and comments. A comment on the same line as `previous` belongs to it.
-     *
-     * @param {TokenCursor} cursor
-     * @param {Commentable | null} previous
-     * @returns {boolean} Whether there was a newline
-     */
-    skip(cursor, previous) {
-        let newline = false;
-
-        while (true) {
-            const { type } = cursor.peek();
-
-            if (type === "Newline") {
-                newline = true;
-                cursor.advance();
-
-                if (this.#pending.length > 0 && ++this.#newlines > 1) {
-                    this.flush();
-                }
-            } else if (type === "Comment") {
-                const isTrailing = previous !== null && !cursor.isFirstOnLine();
-                const comment = cursor.readComment();
-
-                if (comment !== null && isTrailing) {
-                    (previous.trailingComments ??= []).push(comment);
-                } else if (comment !== null) {
-                    this.#pending.push(comment);
-                }
-                this.#newlines = 0;
-            } else {
-                return newline;
-            }
-        }
-    }
-
-    /** Gives up on finding a node after the pending comments. */
-    flush() {
-        if (this.#pending.length > 0) {
-            this.#inner.push(...this.#pending.splice(0));
-        }
-        this.#newlines = 0;
-    }
-
-    /** @param {Commentable} node Node after the pending comments */
-    attachTo(node) {
-        if (this.#pending.length > 0) {
-            node.leadingComments = this.#pending.splice(0);
-            this.#newlines = 0;
-        }
-    }
-
-    /** @param {BadExpression} bad Node for the end of a construct that is not closed */
-    attachAfter(bad) {
-        this.flush();
-        if (this.#inner.length > 0) {
-            (bad.trailingComments ??= []).push(...this.#inner.splice(0));
-        }
-    }
-
-    /** @returns {CommentNode[]} Comments that belong to no node inside the construct. */
-    rest() {
-        this.flush();
-        return this.#inner.splice(0);
-    }
-
-    /** @param {InnerCommentableNode} node The construct itself */
-    attachInside(node) {
-        this.flush();
-        if (this.#inner.length > 0) {
-            node.innerComments = this.#inner;
-        }
-    }
 }
 
 /**
@@ -724,7 +629,7 @@ class Comments {
 function readBlock(cursor) {
     const open = cursor.advance();
     cursor.enter(BLOCK);
-    const { body, comments } = readStatements(cursor, BLOCK);
+    const body = readStatements(cursor, BLOCK);
 
     if (cursor.peek().type === BLOCK.close) {
         cursor.advance();
@@ -734,9 +639,7 @@ function readBlock(cursor) {
     }
 
     cursor.leave();
-    const block = cursor.finish({ type: "block", body, start: open.offset });
-    comments.attachInside(block);
-    return block;
+    return cursor.finish({ type: "block", body, start: open.offset });
 }
 
 /**
@@ -744,17 +647,14 @@ function readBlock(cursor) {
  *
  * @param {TokenCursor} cursor
  * @param {Container} container
- * @returns {{ body: Statement[]; comments: Comments }}
+ * @returns {Statement[]}
  */
 function readStatements(cursor, { close }) {
-    const comments = new Comments();
     /** @type {Statement[]} */
     const body = [];
-    /** @type {Statement | null} */
-    let previous = null;
 
     while (true) {
-        comments.skip(cursor, previous);
+        cursor.skipLines();
         const token = cursor.peek();
 
         if (token.type === close || token.type === "EOF") {
@@ -762,7 +662,6 @@ function readStatements(cursor, { close }) {
         }
 
         if (token.type === "Semicolon") {
-            comments.flush();
             cursor.advance();
             continue;
         }
@@ -772,11 +671,9 @@ function readStatements(cursor, { close }) {
             break;
         }
 
-        previous = readStatement(cursor);
-        comments.attachTo(previous);
-        body.push(previous);
+        body.push(readStatement(cursor));
 
-        const isNextLine = comments.skip(cursor, previous) || cursor.isFirstOnLine();
+        const isNextLine = cursor.skipLines() || cursor.isFirstOnLine();
         const next = cursor.peek();
         const isEnd =
             isNextLine || next.type === close || next.type === "Semicolon" || next.type === "EOF";
@@ -800,7 +697,7 @@ function readStatements(cursor, { close }) {
         }
     }
 
-    return { body, comments };
+    return body;
 }
 
 /**
@@ -822,13 +719,8 @@ function readStatement(cursor) {
         return readDirective(cursor);
     }
 
-    const { trailingComments } = cursor.expected("syntax.expected-statement");
-    /** @type {BadStatement} */
-    const bad = cursor.finish({ type: "badStatement", start: offset });
-    if (trailingComments !== undefined) {
-        bad.trailingComments = trailingComments;
-    }
-    return bad;
+    cursor.expected("syntax.expected-statement");
+    return cursor.finish({ type: "badStatement", start: offset });
 }
 
 /**
@@ -946,9 +838,8 @@ function readKey(cursor) {
  */
 function readIndex(cursor) {
     const open = cursor.advance();
-    const comments = new Comments();
     cursor.enter(INDEX);
-    comments.skip(cursor, null);
+    cursor.skipLines();
 
     const token = cursor.peek();
     /** @type {KeyComponent} */
@@ -957,21 +848,14 @@ function readIndex(cursor) {
     if (token.type === "Integer") {
         cursor.advance();
         index = { type: "indexKey", index: parseNumericLiteral(token.literal), start: open.offset };
-        comments.attachTo(index);
-        comments.skip(cursor, index);
+        cursor.skipLines();
 
-        if (cursor.peek().type === INDEX.close) {
-            comments.attachInside(index);
-        } else {
+        if (cursor.peek().type !== INDEX.close) {
             index = cursor.failUnclosed(INDEX, open, { stop: AFTER_INDEX });
         }
     } else {
         const found = describeToken(token);
         index = cursor.fail("syntax.expected-token", { expected: "an integer array index", found });
-    }
-
-    if (index.type === "badExpression") {
-        comments.attachAfter(index);
     }
 
     if (cursor.peek().type === INDEX.close) {
@@ -1088,10 +972,8 @@ function readNumber(cursor) {
  */
 function readArray(cursor) {
     const { offset } = cursor.peek();
-    const { items, comments } = readList(cursor, ARRAY, readValueOrSpread, (bad) => bad);
-    const array = cursor.finish({ type: "array", values: items, start: offset });
-    comments.attachInside(array);
-    return array;
+    const values = readList(cursor, ARRAY, readValueOrSpread, (bad) => bad);
+    return cursor.finish({ type: "array", values, start: offset });
 }
 
 /**
@@ -1109,15 +991,8 @@ function readModifier(cursor) {
         });
     }
 
-    const { items, comments } = readList(cursor, ARGUMENTS, readValueOrSpread, (bad) => bad);
-    const modifier = cursor.finish({
-        type: "modifier",
-        name: name.literal,
-        args: items,
-        start: name.offset,
-    });
-    comments.attachInside(modifier);
-    return modifier;
+    const args = readList(cursor, ARGUMENTS, readValueOrSpread, (bad) => bad);
+    return cursor.finish({ type: "modifier", name: name.literal, args, start: name.offset });
 }
 
 /**
@@ -1126,16 +1001,14 @@ function readModifier(cursor) {
  */
 function readResolver(cursor) {
     const { offset } = cursor.peek();
-    const { items, comments } = readList(cursor, RESOLVER, readBranch, (bad) =>
+    const branches = readList(cursor, RESOLVER, readBranch, (bad) =>
         cursor.finish({
             type: "resolverBranch",
             value: bad,
             start: bad.start,
         }),
     );
-    const resolver = cursor.finish({ type: "resolver", branches: items, start: offset });
-    comments.attachInside(resolver);
-    return resolver;
+    return cursor.finish({ type: "resolver", branches, start: offset });
 }
 
 /**
@@ -1144,13 +1017,11 @@ function readResolver(cursor) {
  */
 function readBranch(cursor) {
     const first = cursor.peek();
-    const comments = new Comments();
     let value = readValue(cursor);
     /** @type {Expression | undefined} */
     let condition;
 
-    comments.skip(cursor, value);
-    comments.flush();
+    cursor.skipLines();
 
     if (cursor.peek().type === "Arrow") {
         condition = value;
@@ -1166,27 +1037,21 @@ function readBranch(cursor) {
             default: {
                 cursor.raise(first, "syntax.invalid-resolver-condition", {});
                 condition = cursor.finish({ type: "badExpression", start: value.start });
-                if (value.trailingComments) {
-                    condition.trailingComments = value.trailingComments;
-                }
             }
         }
 
         cursor.advance();
-        comments.skip(cursor, null);
+        cursor.skipLines();
         value = readValue(cursor);
-        comments.attachTo(value);
-        comments.skip(cursor, value);
+        cursor.skipLines();
     }
 
     const { offset: start } = first;
-    const branch = cursor.finish(
+    return cursor.finish(
         condition === undefined
             ? { type: "resolverBranch", value, start }
             : { type: "resolverBranch", condition, value, start },
     );
-    comments.attachInside(branch);
-    return branch;
 }
 
 /**
@@ -1225,30 +1090,26 @@ function readDirective(cursor) {
  * Reads the items of a list, up to and including its closing token. Arrays, modifier arguments and
  * resolver branches all use it, so they recover from errors in the same way.
  *
- * @template {Commentable} T
+ * @template T
  * @param {TokenCursor} cursor At the opening token
  * @param {List} list
  * @param {(cursor: TokenCursor) => T} readItem
  * @param {(bad: BadExpression) => T} badItem Turns a bad expression into an item
- * @returns {{ items: T[]; comments: Comments }}
+ * @returns {T[]}
  */
 function readList(cursor, list, readItem, badItem) {
     const open = cursor.advance();
-    const comments = new Comments();
     // Only lists with commas can be empty or end with a separator. The others can start with one.
     const hasCommas = list.separator === "Comma";
     /** @type {T[]} */
     const items = [];
-    /** @type {T | null} */
-    let previous = null;
 
     cursor.enter(list);
-    comments.skip(cursor, previous);
+    cursor.skipLines();
 
     if (!hasCommas && cursor.peek().type === list.separator) {
-        comments.flush();
         cursor.advance();
-        comments.skip(cursor, previous);
+        cursor.skipLines();
     }
 
     while (true) {
@@ -1257,17 +1118,13 @@ function readList(cursor, list, readItem, badItem) {
         }
 
         if (cursor.isOutside()) {
-            const bad = cursor.expected("syntax.expected-value");
-            comments.attachTo(bad);
-            items.push(badItem(bad));
+            items.push(badItem(cursor.expected("syntax.expected-value")));
             break;
         }
 
         if (cursor.peek().type !== "EOF") {
-            previous = readItem(cursor);
-            comments.attachTo(previous);
-            items.push(previous);
-            comments.skip(cursor, previous);
+            items.push(readItem(cursor));
+            cursor.skipLines();
         }
 
         const { type } = cursor.peek();
@@ -1279,28 +1136,23 @@ function readList(cursor, list, readItem, badItem) {
             }
 
             const separator = hasCommas ? "`,`" : "`|`";
-            const bad = cursor.failUnclosed(list, open, { separator });
-            comments.attachAfter(bad);
-            items.push(badItem(bad));
+            items.push(badItem(cursor.failUnclosed(list, open, { separator })));
         }
 
         if (cursor.peek().type !== list.separator) {
             break;
         }
 
-        comments.flush();
         cursor.advance();
-        previous = null;
-        comments.skip(cursor, previous);
+        cursor.skipLines();
     }
 
     if (cursor.peek().type === list.close) {
-        comments.flush();
         cursor.advance();
     }
 
     cursor.leave();
-    return { items, comments };
+    return items;
 }
 
 /**
@@ -1412,9 +1264,8 @@ function readString(cursor) {
  */
 function readEmbeddedValue(cursor) {
     const open = cursor.advance();
-    const comments = new Comments();
     cursor.enter(EMBEDDED);
-    comments.skip(cursor, null);
+    cursor.skipLines();
 
     const { type } = cursor.peek();
     const value =
@@ -1422,17 +1273,13 @@ function readEmbeddedValue(cursor) {
             ? cursor.fail("syntax.invalid-embedded-value", {})
             : readValue(cursor);
 
-    comments.attachTo(value);
-    comments.skip(cursor, value);
+    cursor.skipLines();
 
     /** @type {StringChunk} */
     let chunk = { type: "embeddedValueChunk", value, start: open.offset };
 
-    if (cursor.peek().type === EMBEDDED.close) {
-        comments.attachInside(chunk);
-    } else {
+    if (cursor.peek().type !== EMBEDDED.close) {
         chunk = cursor.failUnclosed(EMBEDDED, open);
-        comments.attachAfter(chunk);
     }
 
     if (cursor.peek().type === EMBEDDED.close) {

@@ -5,7 +5,6 @@ import type {
     BadStatement,
     BlockLiteralNode,
     BooleanLiteralNode,
-    CommentNode,
     DirectiveNode,
     DocumentNode,
     EmbeddedValueChunk,
@@ -33,10 +32,6 @@ import type {
 
 export function createDocumentNode(body: Statement[], source: string, start: number): DocumentNode {
     return { type: "doc", body, source, start };
-}
-
-export function createCommentNode(text: string, start: number): CommentNode {
-    return { type: "comment", text, start };
 }
 
 export function createKeyValueNode(

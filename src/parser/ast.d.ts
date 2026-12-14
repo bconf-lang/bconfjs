@@ -6,7 +6,6 @@
 export type DocumentNode = NodeRange & {
     type: "doc";
     body: Statement[];
-    comments?: CommentNode[];
     /** The source text the offsets refer to. */
     source: string;
     /** The filename the document was parsed with, when one was given. */
@@ -24,12 +23,6 @@ export type NodeRange = {
     start: number;
     end?: number;
 };
-
-/** The comments around a node. Only present with the `comments` parser option. */
-export type Commented = { leadingComments?: CommentNode[]; trailingComments?: CommentNode[] };
-
-/** Comments inside a node that belong to nothing else in it. */
-export type InnerCommented = { innerComments?: CommentNode[] };
 
 export type Node = Statement | Expression;
 
@@ -58,158 +51,127 @@ export type KeyComponent =
 
 export type StringChunk = TextChunk | EmbeddedValueChunk | EscapeSequenceChunk | BadExpression;
 
-export type CommentNode = NodeRange & {
-    type: "comment";
-    text: string;
-};
-
 export type AssignmentOperator = "=" | "?=" | "<<";
 
-export type KeyValueNode = NodeRange &
-    Commented & {
-        type: "keyValue";
-        path: KeyPathNode;
-        /**
-         * The written operator, or `null` when there is none: a standalone key (`a`) or block
-         * shorthand (`c { }`).
-         */
-        op: AssignmentOperator | null;
-        /** The assigned value. `null` only for a standalone key (`a`), which means `true`. */
-        value: Expression | null;
-    };
+export type KeyValueNode = NodeRange & {
+    type: "keyValue";
+    path: KeyPathNode;
+    /**
+     * The written operator, or `null` when there is none: a standalone key (`a`) or block shorthand
+     * (`c { }`).
+     */
+    op: AssignmentOperator | null;
+    /** The assigned value. `null` only for a standalone key (`a`), which means `true`. */
+    value: Expression | null;
+};
 
-export type DirectiveNode = NodeRange &
-    Commented & {
-        type: "directive";
-        name: string;
-        args: (IdentifierNode | Expression)[];
-    };
+export type DirectiveNode = NodeRange & {
+    type: "directive";
+    name: string;
+    args: (IdentifierNode | Expression)[];
+};
 
-export type SpreadNode = NodeRange &
-    Commented & {
-        type: "spread";
-        source: Expression;
-    };
+export type SpreadNode = NodeRange & {
+    type: "spread";
+    source: Expression;
+};
 
 export type KeyPathNode = NodeRange & {
     type: "keyPath";
     segments: KeyComponent[];
 };
 
-export type BlockLiteralNode = NodeRange &
-    Commented &
-    InnerCommented & {
-        type: "block";
-        body: Statement[];
-    };
+export type BlockLiteralNode = NodeRange & {
+    type: "block";
+    body: Statement[];
+};
 
-export type ArrayLiteralNode = NodeRange &
-    Commented &
-    InnerCommented & {
-        type: "array";
-        values: (Expression | SpreadNode)[];
-    };
+export type ArrayLiteralNode = NodeRange & {
+    type: "array";
+    values: (Expression | SpreadNode)[];
+};
 
-export type IntLiteralNode = NodeRange &
-    Commented & {
-        type: "int";
-        value: number;
-    };
+export type IntLiteralNode = NodeRange & {
+    type: "int";
+    value: number;
+};
 
-export type FloatLiteralNode = NodeRange &
-    Commented & {
-        type: "float";
-        value: number;
-    };
+export type FloatLiteralNode = NodeRange & {
+    type: "float";
+    value: number;
+};
 
-export type BooleanLiteralNode = NodeRange &
-    Commented & {
-        type: "boolean";
-        value: boolean;
-    };
+export type BooleanLiteralNode = NodeRange & {
+    type: "boolean";
+    value: boolean;
+};
 
-export type NullLiteralNode = NodeRange &
-    Commented & {
-        type: "null";
-    };
+export type NullLiteralNode = NodeRange & {
+    type: "null";
+};
 
-export type StringLiteralNode = NodeRange &
-    Commented & {
-        type: "string";
-        chunks: StringChunk[];
-        isMulti: boolean;
-    };
+export type StringLiteralNode = NodeRange & {
+    type: "string";
+    chunks: StringChunk[];
+    isMulti: boolean;
+};
 
 export type TextChunk = NodeRange & {
     type: "textChunk";
     text: string;
 };
 
-export type EmbeddedValueChunk = NodeRange &
-    InnerCommented & {
-        type: "embeddedValueChunk";
-        value: Expression;
-    };
+export type EmbeddedValueChunk = NodeRange & {
+    type: "embeddedValueChunk";
+    value: Expression;
+};
 
 export type EscapeSequenceChunk = NodeRange & {
     type: "escapeSequenceChunk";
     value: string;
 };
 
-export type VariablePathNode = NodeRange &
-    Commented & {
-        type: "variable";
-        segments: KeyComponent[];
-    };
+export type VariablePathNode = NodeRange & {
+    type: "variable";
+    segments: KeyComponent[];
+};
 
-export type ModifierNode = NodeRange &
-    Commented &
-    InnerCommented & {
-        type: "modifier";
-        name: string;
-        args: (Expression | SpreadNode)[];
-    };
+export type ModifierNode = NodeRange & {
+    type: "modifier";
+    name: string;
+    args: (Expression | SpreadNode)[];
+};
 
-export type ResolverNode = NodeRange &
-    Commented &
-    InnerCommented & {
-        type: "resolver";
-        branches: ResolverBranchNode[];
-    };
+export type ResolverNode = NodeRange & {
+    type: "resolver";
+    branches: ResolverBranchNode[];
+};
 
-export type ResolverBranchNode = NodeRange &
-    Commented &
-    InnerCommented & {
-        type: "resolverBranch";
-        condition?: Expression;
-        value: Expression;
-    };
+export type ResolverBranchNode = NodeRange & {
+    type: "resolverBranch";
+    condition?: Expression;
+    value: Expression;
+};
 
-export type IdentifierNode = NodeRange &
-    Commented & {
-        type: "identifier";
-        name: string;
-    };
+export type IdentifierNode = NodeRange & {
+    type: "identifier";
+    name: string;
+};
 
-export type VariableKeyComponent = NodeRange &
-    Commented & {
-        type: "variableKey";
-        name: string;
-    };
+export type VariableKeyComponent = NodeRange & {
+    type: "variableKey";
+    name: string;
+};
 
-export type IndexKeyComponent = NodeRange &
-    Commented &
-    InnerCommented & {
-        type: "indexKey";
-        index: number;
-    };
+export type IndexKeyComponent = NodeRange & {
+    type: "indexKey";
+    index: number;
+};
 
-export type BadStatement = NodeRange &
-    Commented & {
-        type: "badStatement";
-    };
+export type BadStatement = NodeRange & {
+    type: "badStatement";
+};
 
-export type BadExpression = NodeRange &
-    Commented & {
-        type: "badExpression";
-    };
+export type BadExpression = NodeRange & {
+    type: "badExpression";
+};

@@ -1,16 +1,9 @@
 import type {
-    ArrayLiteralNode,
-    BlockLiteralNode,
-    CommentNode,
     DocumentNode,
-    EmbeddedValueChunk,
-    IndexKeyComponent,
     KeyComponent,
     KeyPathNode,
-    ModifierNode,
     Node,
     ResolverBranchNode,
-    ResolverNode,
     StringChunk,
 } from "./ast.d.ts";
 import type { Diagnostic } from "../diagnostics/index.d.ts";
@@ -44,14 +37,6 @@ export type ParserOpts = {
      * @default 256
      */
     maxDepth?: number;
-
-    /**
-     * Whether or not nodes and the document should have the comments around them. This uses more
-     * memory, so only turn it on for tools that show or keep comments.
-     *
-     * @default false
-     */
-    comments?: boolean;
 };
 
 export type ParseResult = {
@@ -77,19 +62,6 @@ export type Container = {
 /** A container with separated items. */
 export type List = Container & { separator: TokenType };
 
-/** What comments can be attached to. */
-export type Commentable = Node | ResolverBranchNode | IndexKeyComponent;
-
-/** What can have comments inside it that belong to no other node. */
-export type InnerCommentableNode =
-    | BlockLiteralNode
-    | ArrayLiteralNode
-    | ModifierNode
-    | ResolverNode
-    | ResolverBranchNode
-    | IndexKeyComponent
-    | EmbeddedValueChunk;
-
 /** The `type` of everything the parser creates. */
 export type NodeType = (
     | Node
@@ -97,6 +69,5 @@ export type NodeType = (
     | StringChunk
     | KeyPathNode
     | ResolverBranchNode
-    | CommentNode
     | DocumentNode
 )["type"];

@@ -21,6 +21,13 @@ export type ParserOpts = {
      * @default false
      */
     endPositions?: boolean;
+
+    /**
+     * How many segments and key path can have and how deep values can nest
+     *
+     * @default 256
+     */
+    maxDepth?: number;
 };
 
 /** Something with an opening and a closing token. */

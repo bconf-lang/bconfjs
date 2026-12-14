@@ -78,7 +78,7 @@ import { parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
  * How many segments a key path can have, and how deep values can nest. Parsing and evaluation
  * recurse once per level, so without a limit deep input would overflow the stack.
  */
-const MAX_DEPTH = 256;
+const DEFAULT_MAX_DEPTH = 256;
 
 /** @type {Token} */
 const END = { type: TokenTypes.EOF, literal: "", offset: 0 };
@@ -320,6 +320,7 @@ class TokenCursor {
     /** @type {number} */ #end = 0;
     /** @type {Container[]} Open containers, the current one last */ #containers = [DOCUMENT];
     /** @type {number | null} */ #lastErrorOffset = null;
+    /** @type {number} */ maxDepth;
     /** @type {number} How many values the current one is nested in */ depth = 0;
     /** @type {Diagnostic[]} */ diagnostics = [];
 
@@ -333,6 +334,7 @@ class TokenCursor {
         this.#lines = new LineIndex(source);
         this.#recover = opts.recover ?? false;
         this.#endPositions = opts.endPositions ?? false;
+        this.maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
     }
 
@@ -917,8 +919,8 @@ function readSegments(cursor) {
             return segments;
         }
 
-        if (segments.length >= MAX_DEPTH) {
-            segments.push(cursor.fail("syntax.too-deep", { limit: MAX_DEPTH }));
+        if (segments.length >= cursor.maxDepth) {
+            segments.push(cursor.fail("syntax.too-deep", { limit: cursor.maxDepth }));
             return segments;
         }
 
@@ -1029,8 +1031,8 @@ function readIndex(cursor) {
  * @returns {Expression}
  */
 function readValue(cursor) {
-    if (cursor.depth >= MAX_DEPTH && NESTING.has(cursor.peek().type)) {
-        return cursor.fail("syntax.too-deep", { limit: MAX_DEPTH });
+    if (cursor.depth >= cursor.maxDepth && NESTING.has(cursor.peek().type)) {
+        return cursor.fail("syntax.too-deep", { limit: cursor.maxDepth });
     }
 
     cursor.depth++;

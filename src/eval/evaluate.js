@@ -57,6 +57,11 @@ export class Call {
         this.scope = scope;
     }
 
+    /** @returns {string} The function as it is written in error messages */
+    get name() {
+        return this.node.type === "modifier" ? `${this.node.name}()` : this.node.name;
+    }
+
     /** @returns {SourceLocation} */
     get loc() {
         return this.scope.at(this.node);

@@ -10,6 +10,7 @@
  * } from "../diagnostics/types.d.ts"
  * @import {Call} from "./evaluate.js"
  * @import {
+ *   ImportedFile,
  *   InternalDirectiveFn,
  *   InternalModifierFn,
  *   Value
@@ -35,10 +36,21 @@ import {
  * @param {Call} ctx
  * @param {C} code
  * @param {ErrorParams[C]} params
+ * @param {{ start: number }} [at]
  * @returns {never}
  */
-function fail(ctx, code, params) {
-    throw new BconfError(code, params, { loc: ctx.loc });
+function fail(ctx, code, params, at = ctx.node) {
+    throw new BconfError(code, params, { loc: ctx.scope.at(at) });
+}
+
+/**
+ * @param {Call} ctx
+ * @param {string} detail
+ * @param {{ start: number }} [at]
+ * @returns {never}
+ */
+function invalidArgument(ctx, detail, at) {
+    return fail(ctx, "eval.invalid-argument", { name: ctx.name, detail }, at);
 }
 
 /**
@@ -64,32 +76,36 @@ function compareNames([left], [right]) {
 }
 
 /**
- * @param {BlockValue} block
- * @returns {[string, Value][]}
+ * @param {Call} ctx
+ * @param {unknown[]} args
+ * @param {number} min
+ * @param {number} [max]
  */
-function sortedEntries(block) {
-    const entries = [...block.entries];
-    entries.sort(compareNames);
-    return entries;
+function expectArgs(ctx, args, min, max = min) {
+    if (args.length < min || args.length > max) {
+        const range = max === Number.POSITIVE_INFINITY ? `at least ${min}` : `${min}-${max}`;
+        fail(ctx, "eval.argument-count", {
+            name: ctx.name,
+            expected: min === max ? `${min}` : range,
+            actual: args.length,
+        });
+    }
 }
 
 /**
- * @param {Value[]} args
- * @param {number} min
- * @param {number} max
- * @param {string} name
  * @param {Call} ctx
+ * @param {number} index
+ * @param {string} expected
+ * @param {string} actual
+ * @returns {never}
  */
-function expectArgs(args, min, max, name, ctx) {
-    if (args.length < min || args.length > max) {
-        const expected =
-            min === max
-                ? `${min}`
-                : max === Number.POSITIVE_INFINITY
-                  ? `at least ${min}`
-                  : `${min}-${max}`;
-        fail(ctx, "eval.argument-count", { name: `${name}()`, expected, actual: args.length });
-    }
+function wrongType(ctx, index, expected, actual) {
+    return fail(ctx, "eval.argument-type", {
+        name: ctx.name,
+        position: index + 1,
+        expected,
+        actual,
+    });
 }
 
 /**
@@ -102,87 +118,83 @@ function arg(args, index) {
 }
 
 /**
- * @param {Value} value
- * @param {string} name
- * @param {number} position
  * @param {Call} ctx
+ * @param {Value[]} args
+ * @param {number} index
  * @returns {string}
  */
-function expectString(value, name, position, ctx) {
-    if (typeof value !== "string") {
-        fail(ctx, "eval.argument-type", {
-            name: `${name}()`,
-            position,
-            expected: "a string",
-            actual: describeValue(value),
-        });
-    }
-
-    return value;
+function stringArg(ctx, args, index) {
+    const value = arg(args, index);
+    return typeof value === "string"
+        ? value
+        : wrongType(ctx, index, "a string", describeValue(value));
 }
 
 /**
- * @param {Value} value
- * @param {string} name
- * @param {number} position
  * @param {Call} ctx
+ * @param {Value[]} args
+ * @param {number} index
  * @returns {number}
  */
-function expectNumber(value, name, position, ctx) {
-    if (typeof value === "number") {
-        return value;
-    }
-
-    if (value instanceof FloatValue) {
-        return value.value;
-    }
-
-    return fail(ctx, "eval.argument-type", {
-        name: `${name}()`,
-        position,
-        expected: "a number",
-        actual: describeValue(value),
-    });
+function numberArg(ctx, args, index) {
+    const value = arg(args, index);
+    const number = value instanceof FloatValue ? value.value : value;
+    return typeof number === "number"
+        ? number
+        : wrongType(ctx, index, "a number", describeValue(value));
 }
 
 /**
- * @param {Value} value
- * @param {string} name
- * @param {number} position
  * @param {Call} ctx
+ * @param {Value[]} args
+ * @param {number} index
  * @returns {boolean}
  */
-function expectBoolean(value, name, position, ctx) {
-    if (typeof value !== "boolean") {
-        fail(ctx, "eval.argument-type", {
-            name: `${name}()`,
-            position,
-            expected: "a boolean",
-            actual: describeValue(value),
-        });
-    }
-
-    return value;
+function booleanArg(ctx, args, index) {
+    const value = arg(args, index);
+    return typeof value === "boolean"
+        ? value
+        : wrongType(ctx, index, "a boolean", describeValue(value));
 }
 
 /**
- * @param {Value} value
- * @param {string} name
- * @param {number} position
+ * Entries of the block that is the only argument, in order of their names.
+ *
  * @param {Call} ctx
- * @returns {BlockValue}
+ * @param {Value[]} args
+ * @returns {[string, Value][]}
  */
-function expectBlock(value, name, position, ctx) {
+function sortedEntries(ctx, args) {
+    expectArgs(ctx, args, 1);
+    const value = arg(args, 0);
     if (!(value instanceof BlockValue)) {
-        fail(ctx, "eval.argument-type", {
-            name: `${name}()`,
-            position,
-            expected: "a block",
-            actual: describeValue(value),
-        });
+        return wrongType(ctx, 0, "a block", describeValue(value));
     }
 
-    return value;
+    const entries = [...value.entries];
+    entries.sort(compareNames);
+    return entries;
+}
+
+/**
+ * Finds the argument whose number wins against the others. The first one wins a tie.
+ *
+ * @param {Call} ctx
+ * @param {Value[]} args
+ * @param {(candidate: number, best: number) => boolean} wins
+ * @returns {Value}
+ */
+function pickNumber(ctx, args, wins) {
+    expectArgs(ctx, args, 1, Number.POSITIVE_INFINITY);
+    let best = 0;
+
+    for (let index = 0; index < args.length; index += 1) {
+        if (wins(numberArg(ctx, args, index), numberArg(ctx, args, best))) {
+            best = index;
+        }
+    }
+
+    return arg(args, best);
 }
 
 /**
@@ -222,14 +234,7 @@ function toNumber(value, ctx) {
     }
 
     if (typeof value === "string") {
-        if (!VALID_NUMBER_REGEX.test(value)) {
-            return fail(ctx, "eval.invalid-conversion", {
-                value: `string ${quoteLiteral(value)}`,
-                target: "a number",
-            });
-        }
-
-        const number = parseNumericLiteral(value);
+        const number = VALID_NUMBER_REGEX.test(value) ? parseNumericLiteral(value) : Number.NaN;
         if (!Number.isFinite(number)) {
             return fail(ctx, "eval.invalid-conversion", {
                 value: `string ${quoteLiteral(value)}`,
@@ -251,38 +256,29 @@ function toNumber(value, ctx) {
 /** @type {Record<string, InternalModifierFn>} */
 export const builtinModifiers = {
     async ref(args, ctx) {
-        expectArgs(args, 1, 1, "ref", ctx);
-        const path = expectString(arg(args, 0), "ref", 1, ctx);
+        expectArgs(ctx, args, 1);
+        const path = stringArg(ctx, args, 0);
         const value = await ctx.lookup(path);
 
         return value === undefined ? fail(ctx, "eval.undefined-key", { path }) : freeze(value);
     },
 
     async defined(args, ctx) {
-        expectArgs(args, 1, 1, "defined", ctx);
-        const path = expectString(arg(args, 0), "defined", 1, ctx);
+        expectArgs(ctx, args, 1);
+        const path = stringArg(ctx, args, 0);
         return (await ctx.lookup(path)) !== undefined;
     },
 
     env(args, ctx) {
-        expectArgs(args, 1, 2, "env", ctx);
-        const name = expectString(arg(args, 0), "env", 1, ctx);
-        const fallback = args[1] === undefined ? undefined : expectString(args[1], "env", 2, ctx);
+        expectArgs(ctx, args, 1, 2);
+        const name = stringArg(ctx, args, 0);
+        const fallback = args.length === 1 ? undefined : stringArg(ctx, args, 1);
         const value = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
-
-        if (value === undefined) {
-            if (fallback === undefined) {
-                return fail(ctx, "eval.missing-env", { name });
-            }
-
-            return fallback;
-        }
-
-        return value;
+        return value ?? fallback ?? fail(ctx, "eval.missing-env", { name });
     },
 
     string(args, ctx) {
-        expectArgs(args, 1, 1, "string", ctx);
+        expectArgs(ctx, args, 1);
         const value = arg(args, 0);
         const text = primitiveToString(value);
 
@@ -297,174 +293,111 @@ export const builtinModifiers = {
     },
 
     number(args, ctx) {
-        expectArgs(args, 1, 1, "number", ctx);
+        expectArgs(ctx, args, 1);
         const number = toNumber(arg(args, 0), ctx);
         return number.isFloat ? new FloatValue(number.value) : number.value;
     },
 
     int(args, ctx) {
-        expectArgs(args, 1, 1, "int", ctx);
+        expectArgs(ctx, args, 1);
         const number = Math.trunc(toNumber(arg(args, 0), ctx).value);
         // Integers have no negative zero.
         return number === 0 ? 0 : number;
     },
 
     float(args, ctx) {
-        expectArgs(args, 1, 1, "float", ctx);
+        expectArgs(ctx, args, 1);
         return new FloatValue(toNumber(arg(args, 0), ctx).value);
     },
 
     bool(args, ctx) {
-        expectArgs(args, 1, 1, "bool", ctx);
+        expectArgs(ctx, args, 1);
         const value = arg(args, 0);
+        const primitive = value instanceof FloatValue ? value.value : value;
 
-        if (typeof value === "boolean") {
-            return value;
-        }
-
-        if (value === null) {
-            return false;
-        }
-
-        if (typeof value === "string") {
-            return value.length > 0;
-        }
-
-        if (typeof value === "number") {
-            return value !== 0;
-        }
-
-        if (value instanceof FloatValue) {
-            return value.value !== 0;
-        }
-
-        return fail(ctx, "eval.invalid-conversion", {
-            value: describeValue(value),
-            target: "a boolean",
-        });
+        return typeof primitive === "object" && primitive !== null
+            ? fail(ctx, "eval.invalid-conversion", {
+                  value: describeValue(value),
+                  target: "a boolean",
+              })
+            : Boolean(primitive);
     },
 
     eq(args, ctx) {
-        expectArgs(args, 2, 2, "eq", ctx);
+        expectArgs(ctx, args, 2);
         return constrainedEqual(arg(args, 0), arg(args, 1));
     },
 
     lt(args, ctx) {
-        expectArgs(args, 2, 2, "lt", ctx);
-        return expectNumber(arg(args, 0), "lt", 1, ctx) < expectNumber(arg(args, 1), "lt", 2, ctx);
+        expectArgs(ctx, args, 2);
+        return numberArg(ctx, args, 0) < numberArg(ctx, args, 1);
     },
 
     gt(args, ctx) {
-        expectArgs(args, 2, 2, "gt", ctx);
-        return expectNumber(arg(args, 0), "gt", 1, ctx) > expectNumber(arg(args, 1), "gt", 2, ctx);
+        expectArgs(ctx, args, 2);
+        return numberArg(ctx, args, 0) > numberArg(ctx, args, 1);
     },
 
     not(args, ctx) {
-        expectArgs(args, 1, 1, "not", ctx);
-        return !expectBoolean(arg(args, 0), "not", 1, ctx);
+        expectArgs(ctx, args, 1);
+        return !booleanArg(ctx, args, 0);
     },
 
     all(args, ctx) {
-        expectArgs(args, 1, Number.POSITIVE_INFINITY, "all", ctx);
-        const values = args.map((value, index) => expectBoolean(value, "all", index + 1, ctx));
-        return values.every(Boolean);
+        expectArgs(ctx, args, 1, Number.POSITIVE_INFINITY);
+        return args.map((_, index) => booleanArg(ctx, args, index)).every(Boolean);
     },
 
     some(args, ctx) {
-        expectArgs(args, 1, Number.POSITIVE_INFINITY, "some", ctx);
-        const values = args.map((value, index) => expectBoolean(value, "some", index + 1, ctx));
-        return values.some(Boolean);
+        expectArgs(ctx, args, 1, Number.POSITIVE_INFINITY);
+        return args.map((_, index) => booleanArg(ctx, args, index)).some(Boolean);
     },
 
     coalesce(args, ctx) {
-        expectArgs(args, 1, Number.POSITIVE_INFINITY, "coalesce", ctx);
-
-        for (const value of args) {
-            if (value !== null) {
-                return value;
-            }
-        }
-
-        return fail(ctx, "eval.invalid-argument", {
-            name: "coalesce()",
-            detail: "requires at least one non-null argument",
-        });
+        expectArgs(ctx, args, 1, Number.POSITIVE_INFINITY);
+        return (
+            args.find((value) => value !== null) ??
+            invalidArgument(ctx, "requires at least one non-null argument")
+        );
     },
 
     contains(args, ctx) {
-        expectArgs(args, 2, 2, "contains", ctx);
+        expectArgs(ctx, args, 2);
         const source = arg(args, 0);
-        const value = arg(args, 1);
 
         if (typeof source === "string") {
-            if (typeof value !== "string") {
-                return fail(ctx, "eval.argument-type", {
-                    name: "contains()",
-                    position: 2,
-                    expected: "a string",
-                    actual: describeValue(value),
-                });
-            }
-
-            return source.includes(value);
+            return source.includes(stringArg(ctx, args, 1));
         }
 
-        if (source instanceof ArrayValue) {
-            return source.items.some((item) => constrainedEqual(item, value));
-        }
-
-        return fail(ctx, "eval.argument-type", {
-            name: "contains()",
-            position: 1,
-            expected: "a string or array",
-            actual: describeValue(source),
-        });
+        return source instanceof ArrayValue
+            ? source.items.some((item) => constrainedEqual(item, arg(args, 1)))
+            : wrongType(ctx, 0, "a string or array", describeValue(source));
     },
 
     len(args, ctx) {
-        expectArgs(args, 1, 1, "len", ctx);
+        expectArgs(ctx, args, 1);
         const value = arg(args, 0);
 
         if (typeof value === "string") {
             return Array.from(value).length;
         }
 
-        if (value instanceof ArrayValue) {
-            return value.items.length;
-        }
-
-        return fail(ctx, "eval.argument-type", {
-            name: "len()",
-            position: 1,
-            expected: "a string or array",
-            actual: describeValue(value),
-        });
+        return value instanceof ArrayValue
+            ? value.items.length
+            : wrongType(ctx, 0, "a string or array", describeValue(value));
     },
 
-    keys(args, ctx) {
-        expectArgs(args, 1, 1, "keys", ctx);
-        const block = expectBlock(arg(args, 0), "keys", 1, ctx);
-        return new ArrayValue(sortedEntries(block).map(([name]) => name));
-    },
+    keys: (args, ctx) => new ArrayValue(sortedEntries(ctx, args).map(([name]) => name)),
 
-    values(args, ctx) {
-        expectArgs(args, 1, 1, "values", ctx);
-        const block = expectBlock(arg(args, 0), "values", 1, ctx);
-        return new ArrayValue(sortedEntries(block).map(([, value]) => value));
-    },
+    values: (args, ctx) => new ArrayValue(sortedEntries(ctx, args).map(([, value]) => value)),
 
-    entries(args, ctx) {
-        expectArgs(args, 1, 1, "entries", ctx);
-        const block = expectBlock(arg(args, 0), "entries", 1, ctx);
-        return new ArrayValue(sortedEntries(block).map((entry) => new ArrayValue(entry)));
-    },
+    entries: (args, ctx) =>
+        new ArrayValue(sortedEntries(ctx, args).map((entry) => new ArrayValue(entry))),
 
     trim(args, ctx) {
-        expectArgs(args, 1, 2, "trim", ctx);
-        const source = expectString(arg(args, 0), "trim", 1, ctx);
-        const optionalSide = args[1];
-        const side =
-            optionalSide === undefined ? "both" : expectString(optionalSide, "trim", 2, ctx);
+        expectArgs(ctx, args, 1, 2);
+        const source = stringArg(ctx, args, 0);
+        const side = args.length === 1 ? "both" : stringArg(ctx, args, 1);
 
         switch (side) {
             case "start":
@@ -474,122 +407,40 @@ export const builtinModifiers = {
             case "both":
                 return source.replace(/^\p{White_Space}+/u, "").replace(/\p{White_Space}+$/u, "");
             default:
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "trim()",
-                    detail: `side must be "start", "end", or "both" but found ${quoteLiteral(side)}`,
-                });
+                return invalidArgument(
+                    ctx,
+                    `side must be "start", "end", or "both" but found ${quoteLiteral(side)}`,
+                );
         }
     },
 
     lower(args, ctx) {
-        expectArgs(args, 1, 1, "lower", ctx);
-        return expectString(arg(args, 0), "lower", 1, ctx).replace(/[A-Z]/g, (char) =>
-            char.toLowerCase(),
-        );
+        expectArgs(ctx, args, 1);
+        return stringArg(ctx, args, 0).replace(/[A-Z]/g, (char) => char.toLowerCase());
     },
 
     upper(args, ctx) {
-        expectArgs(args, 1, 1, "upper", ctx);
-        return expectString(arg(args, 0), "upper", 1, ctx).replace(/[a-z]/g, (char) =>
-            char.toUpperCase(),
-        );
+        expectArgs(ctx, args, 1);
+        return stringArg(ctx, args, 0).replace(/[a-z]/g, (char) => char.toUpperCase());
     },
 
-    min(args, ctx) {
-        expectArgs(args, 1, Number.POSITIVE_INFINITY, "min", ctx);
+    min: (args, ctx) => pickNumber(ctx, args, (candidate, best) => candidate < best),
 
-        let lowest = arg(args, 0);
-        let lowestValue = expectNumber(lowest, "min", 1, ctx);
-
-        for (let index = 1; index < args.length; index += 1) {
-            const candidate = arg(args, index);
-            const value = expectNumber(candidate, "min", index + 1, ctx);
-
-            if (value < lowestValue) {
-                lowest = candidate;
-                lowestValue = value;
-            }
-        }
-
-        return lowest;
-    },
-
-    max(args, ctx) {
-        expectArgs(args, 1, Number.POSITIVE_INFINITY, "max", ctx);
-
-        let highest = arg(args, 0);
-        let highestValue = expectNumber(highest, "max", 1, ctx);
-
-        for (let index = 1; index < args.length; index += 1) {
-            const candidate = arg(args, index);
-            const value = expectNumber(candidate, "max", index + 1, ctx);
-
-            if (value > highestValue) {
-                highest = candidate;
-                highestValue = value;
-            }
-        }
-
-        return highest;
-    },
+    max: (args, ctx) => pickNumber(ctx, args, (candidate, best) => candidate > best),
 
     clamp(args, ctx) {
-        expectArgs(args, 3, 3, "clamp", ctx);
-        const value = arg(args, 0);
-        const min = arg(args, 1);
-        const max = arg(args, 2);
-        const valueNumber = expectNumber(value, "clamp", 1, ctx);
-        const minNumber = expectNumber(min, "clamp", 2, ctx);
-        const maxNumber = expectNumber(max, "clamp", 3, ctx);
+        expectArgs(ctx, args, 3);
+        const value = numberArg(ctx, args, 0);
+        const min = numberArg(ctx, args, 1);
+        const max = numberArg(ctx, args, 2);
 
-        if (minNumber > maxNumber) {
-            return fail(ctx, "eval.invalid-argument", {
-                name: "clamp()",
-                detail: "min must be less than or equal to max",
-            });
+        if (min > max) {
+            return invalidArgument(ctx, "min must be less than or equal to max");
         }
 
-        if (valueNumber < minNumber) {
-            return min;
-        }
-
-        if (valueNumber > maxNumber) {
-            return max;
-        }
-
-        return value;
+        return arg(args, value < min ? 1 : value > max ? 2 : 0);
     },
 };
-
-/**
- * @param {Expression | IdentifierNode} argument
- * @param {Call} ctx
- * @param {string} name
- * @returns {Promise<string>}
- */
-async function directiveStringArg(argument, ctx, name) {
-    if (argument.type === "identifier") {
-        return fail(ctx, "eval.argument-type", {
-            name,
-            position: 1,
-            expected: "a string path",
-            actual: "an identifier",
-        });
-    }
-
-    const value = await ctx.evaluate(argument);
-
-    if (typeof value !== "string") {
-        return fail(ctx, "eval.argument-type", {
-            name,
-            position: 1,
-            expected: "a string path",
-            actual: describeValue(value),
-        });
-    }
-
-    return value;
-}
 
 /**
  * Evaluates an `@export` block. A standalone `$name` exports the variable visible where `@export`
@@ -597,37 +448,27 @@ async function directiveStringArg(argument, ctx, name) {
  * conflicts with one in the calling scope.
  *
  * @param {BlockLiteralNode} block
- * @param {Call} call
- * @returns {Promise<void>}
+ * @param {Call} ctx
+ * @returns {Promise<undefined>}
  */
-async function exportVariables(block, { node: call, scope }) {
+async function exportVariables(block, ctx) {
+    const { scope } = ctx;
     const { exports } = scope.source;
     const exportScope = new Scope(new BlockValue(), scope, scope.source);
 
-    /**
-     * @param {{ start: number }} at
-     * @param {string} detail
-     * @returns {BconfError}
-     */
-    const invalid = (at, detail) =>
-        new BconfError("eval.invalid-argument", { name: "@export", detail }, { loc: scope.at(at) });
-
     for (const statement of block.body) {
-        if (statement.type !== "keyValue") {
-            throw invalid(call, "only variables can be exported");
-        }
-
-        const { segments } = statement.path;
+        const segments = statement.type === "keyValue" ? statement.path.segments : [];
         const first = segments[0];
-        if (first?.type !== "variableKey") {
-            throw invalid(statement, "only variables can be exported");
+
+        if (statement.type !== "keyValue" || first?.type !== "variableKey") {
+            return invalidArgument(ctx, "only variables can be exported", statement);
         }
 
         if (statement.value !== null) {
             // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
             await evaluateStatements([statement], exportScope);
         } else if (segments.length > 1) {
-            throw invalid(statement, "a standalone export must be a single variable");
+            return invalidArgument(ctx, "a standalone export must be a single variable", statement);
         }
 
         const { name } = first;
@@ -637,27 +478,123 @@ async function exportVariables(block, { node: call, scope }) {
         }
 
         if (name.startsWith("$$") && exports.has(name)) {
-            throw new BconfError("eval.constant-assignment", { name }, { loc: scope.at(first) });
+            return fail(ctx, "eval.constant-assignment", { name }, first);
         }
 
         exports.set(name, freeze(value));
     }
+
+    return undefined;
+}
+
+/**
+ * Picks what the block in `@import "path" { ... }` names from the imported file. A `...$rest` at
+ * the end collects everything it does not name.
+ *
+ * @param {BlockLiteralNode} selection
+ * @param {ImportedFile} file
+ * @param {string} path
+ * @param {Call} ctx
+ * @returns {Promise<BlockValue>}
+ */
+async function selectImports(selection, { block, exports }, path, ctx) {
+    /** @type {Map<string, Value>} */
+    const entries = new Map();
+    /** @type {Map<string, Value>} */
+    const variables = new Map();
+
+    for (const [index, item] of selection.body.entries()) {
+        if (item.type === "spread") {
+            const segments = item.source.type === "variable" ? item.source.segments : [];
+            const name = segments[0];
+
+            if (segments.length !== 1 || name?.type !== "variableKey") {
+                return invalidArgument(ctx, "a rest binding must use a variable key");
+            }
+
+            if (index < selection.body.length - 1) {
+                return invalidArgument(ctx, "a rest binding must be the last item");
+            }
+
+            if (name.name.startsWith("$$") && variables.has(name.name)) {
+                return fail(ctx, "eval.constant-assignment", { name: name.name });
+            }
+
+            const rest = new BlockValue(
+                without(freeze(block).entries, entries),
+                without(exports, variables),
+            );
+            variables.set(name.name, rest);
+            break;
+        }
+
+        if (item.type !== "keyValue") {
+            return invalidArgument(ctx, "only keys, variables, and a rest binding are allowed");
+        }
+
+        const { segments } = item.path;
+        const key = segments[0];
+
+        if (segments.length !== 1 || key === undefined || item.value !== null) {
+            return invalidArgument(ctx, "a selected key must be a single name without a value");
+        }
+
+        if (key.type === "variableKey") {
+            const variable = exports.get(key.name);
+            if (variable === undefined) {
+                return fail(ctx, "eval.not-exported", { name: key.name, path });
+            }
+
+            variables.set(key.name, variable);
+            continue;
+        }
+
+        if (key.type !== "identifier" && key.type !== "string") {
+            return invalidArgument(ctx, "a selected key must be a name");
+        }
+
+        // oxlint-disable-next-line no-await-in-loop -- selection keys are evaluated in order
+        const name = key.type === "identifier" ? key.name : await ctx.evaluate(key);
+        if (typeof name !== "string" || name === "") {
+            return fail(ctx, "eval.empty-key", {});
+        }
+
+        const selected = block.entries.get(name);
+        if (selected === undefined) {
+            return fail(ctx, "eval.undefined-key", { path: name });
+        }
+
+        entries.set(name, freeze(selected));
+    }
+
+    return new BlockValue(entries, variables);
+}
+
+/**
+ * @param {ReadonlyMap<string, Value>} all
+ * @param {ReadonlyMap<string, Value>} taken
+ * @returns {Map<string, Value>}
+ */
+function without(all, taken) {
+    return new Map([...all].filter(([name]) => !taken.has(name)));
 }
 
 /** @type {Record<string, InternalDirectiveFn>} */
 export const builtinDirectives = {
     async import(args, ctx) {
-        const [pathArg, selection] = args;
+        expectArgs(ctx, args, 1, 2);
+        const [pathNode, selection] = /** @type {[Expression | IdentifierNode, Expression?]} */ (
+            args
+        );
 
-        if (args.length < 1 || args.length > 2 || pathArg === undefined) {
-            return fail(ctx, "eval.argument-count", {
-                name: "@import",
-                expected: "1-2",
-                actual: args.length,
-            });
+        if (pathNode.type === "identifier") {
+            return wrongType(ctx, 0, "a string path", "an identifier");
         }
 
-        const path = await directiveStringArg(pathArg, ctx, "@import");
+        const path = await ctx.evaluate(pathNode);
+        if (typeof path !== "string") {
+            return wrongType(ctx, 0, "a string path", describeValue(path));
+        }
 
         const url = URL.parse(path, "file:///");
         // The base lets paths parse too, so this sees a host or scheme wherever a browser would. A
@@ -671,169 +608,23 @@ export const builtinDirectives = {
         }
 
         if (selection !== undefined && selection.type !== "block") {
-            return fail(ctx, "eval.argument-type", {
-                name: "@import",
-                position: 2,
-                expected: "a block",
-                actual: describeNode(selection),
-            });
+            return wrongType(ctx, 1, "a block", describeNode(selection));
         }
 
-        const { block, exports } = await ctx.evaluateFile(path);
-
-        if (selection === undefined) {
-            return new BlockValue(new Map(freeze(block).entries), new Map(exports));
-        }
-
-        /** @type {Map<string, Value>} */
-        const entries = new Map();
-        /** @type {Map<string, Value>} */
-        const variables = new Map();
-        /** @type {string | null} */
-        let rest = null;
-
-        for (const item of selection.body) {
-            if (rest !== null) {
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "@import",
-                    detail: "a rest binding must be the last item",
-                });
-            }
-
-            if (item.type === "spread") {
-                const source = item.source;
-                const first = source.type === "variable" ? source.segments[0] : undefined;
-
-                if (
-                    source.type !== "variable" ||
-                    source.segments.length !== 1 ||
-                    first?.type !== "variableKey"
-                ) {
-                    return fail(ctx, "eval.invalid-argument", {
-                        name: "@import",
-                        detail: "a rest binding must use a variable key",
-                    });
-                }
-
-                rest = first.name;
-                continue;
-            }
-
-            if (item.type !== "keyValue") {
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "@import",
-                    detail: "only keys, variables, and a rest binding are allowed",
-                });
-            }
-
-            const segments = item.path.segments;
-            const first = segments[0];
-
-            if (segments.length !== 1 || first === undefined || item.value !== null) {
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "@import",
-                    detail: "a selected key must be a single name without a value",
-                });
-            }
-
-            if (first.type === "variableKey") {
-                const variable = exports.get(first.name);
-
-                if (variable === undefined) {
-                    return fail(ctx, "eval.not-exported", { name: first.name, path });
-                }
-
-                variables.set(first.name, variable);
-                continue;
-            }
-
-            if (first.type !== "identifier" && first.type !== "string") {
-                return fail(ctx, "eval.invalid-argument", {
-                    name: "@import",
-                    detail: "a selected key must be a name",
-                });
-            }
-
-            let name;
-            if (first.type === "identifier") {
-                name = first.name;
-            } else {
-                // oxlint-disable-next-line no-await-in-loop -- selection keys are evaluated in order
-                const value = await ctx.evaluate(first);
-
-                if (typeof value !== "string") {
-                    return fail(ctx, "eval.invalid-argument", {
-                        name: "@import",
-                        detail: "a selected key must resolve to a string",
-                    });
-                }
-
-                name = value;
-
-                if (name.length === 0) {
-                    return fail(ctx, "eval.empty-key", {});
-                }
-            }
-
-            const selected = block.entries.get(name);
-
-            if (selected === undefined) {
-                return fail(ctx, "eval.undefined-key", { path: name });
-            }
-
-            entries.set(name, freeze(selected));
-        }
-
-        if (rest !== null) {
-            /** @type {Map<string, Value>} */
-            const restEntries = new Map();
-
-            for (const [name, value] of block.entries) {
-                if (!entries.has(name)) {
-                    restEntries.set(name, freeze(value));
-                }
-            }
-
-            /** @type {Map<string, Value>} */
-            const restVariables = new Map();
-
-            for (const [name, value] of exports) {
-                if (!variables.has(name)) {
-                    restVariables.set(name, value);
-                }
-            }
-
-            if (rest.startsWith("$$") && variables.has(rest)) {
-                return fail(ctx, "eval.constant-assignment", { name: rest });
-            }
-
-            variables.set(rest, new BlockValue(restEntries, restVariables));
-        }
-
-        return new BlockValue(entries, variables);
+        const file = await ctx.evaluateFile(path);
+        return selection === undefined
+            ? new BlockValue(new Map(freeze(file.block).entries), new Map(file.exports))
+            : selectImports(selection, file, path, ctx);
     },
 
     async export(args, ctx) {
+        expectArgs(ctx, args, 1);
         const block = args[0];
 
-        if (args.length !== 1) {
-            return fail(ctx, "eval.argument-count", {
-                name: "@export",
-                expected: "1",
-                actual: args.length,
-            });
+        if (block?.type !== "block") {
+            return wrongType(ctx, 0, "a block", describeNode(block));
         }
 
-        if (block === undefined || block.type !== "block") {
-            return fail(ctx, "eval.argument-type", {
-                name: "@export",
-                position: 1,
-                expected: "a block",
-                actual: describeNode(block),
-            });
-        }
-
-        await exportVariables(block, ctx);
-        return undefined;
+        return exportVariables(block, ctx);
     },
 };

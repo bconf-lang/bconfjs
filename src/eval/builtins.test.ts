@@ -1525,12 +1525,12 @@ describe("Built-in directives", () => {
             },
         );
 
-        test("locates invalid items at the item or the call", async () => {
+        test("locates invalid items at the item", async () => {
             const simple = await getRejection(evalSource("@export { key = 1 }"));
             expect(simple.loc?.offset).toBe(10);
 
             const complex = await getRejection(evalSource("@export { ...$rest }"));
-            expect(complex.loc?.offset).toBe(0);
+            expect(complex.loc?.offset).toBe(10);
         });
 
         test("rejects invalid @export arguments", async () => {

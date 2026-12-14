@@ -29,7 +29,7 @@ export function quoteLiteral(value) {
                 break;
             default: {
                 const codePoint = char.codePointAt(0) ?? 0;
-                if (codePoint < 0x20 || codePoint === 0x7f) {
+                if (codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f)) {
                     escaped += `\\u${codePoint.toString(16).padStart(4, "0")}`;
                 } else {
                     escaped += char;

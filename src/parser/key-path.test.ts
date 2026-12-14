@@ -1,27 +1,16 @@
 import { describe, expect, test } from "vitest";
-import { BconfError } from "../diagnostics/index.js";
-import {
-    createEmbeddedValueChunk as embedded,
-    createIdentifierNode as identifier,
-    createIndexKeyComponent as index,
-    createKeyPathNode as keyPath,
-    createStringLiteralNode as string,
-    createTextChunk as text,
-    createVariableKeyComponent as varKey,
-    createVariablePathNode as variable,
-} from "../../test/nodes.ts";
 import { parseKeyPath } from "./parser.js";
-
-function getThrown(run: () => unknown): BconfError {
-    try {
-        run();
-    } catch (error) {
-        expect(error).toBeInstanceOf(BconfError);
-        return error as BconfError;
-    }
-
-    throw new Error("Expected the callback to throw");
-}
+import { getThrown } from "../../test/helpers.ts";
+import {
+    embedded,
+    identifier,
+    index,
+    keyPath,
+    string,
+    text,
+    varKey,
+    variable,
+} from "../../test/nodes.ts";
 
 describe("Key paths", () => {
     test("parses a bare key", () => {

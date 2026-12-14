@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import bconf from "bconfjs";
+import { stubFetch } from "../../../test/helpers.ts";
 import type { LoadedFile } from "../types.d.ts";
 import { defaultFileLoader } from "./default.node.js";
 
@@ -156,21 +157,6 @@ describe("remote files", () => {
         );
     });
 });
-
-/**
- * @param {(url: string) => Response} handler
- * @returns {string[]}
- */
-function stubFetch(handler: (url: string) => Response): string[] {
-    const requested: string[] = [];
-    vi.stubGlobal("fetch", async (input: string | URL | Request): Promise<Response> => {
-        const url =
-            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        requested.push(url);
-        return handler(url);
-    });
-    return requested;
-}
 
 // The browser loader reads globals that only exist in a browser. Its location handling runs in
 // Node because `location` cannot be replaced in a browser window.

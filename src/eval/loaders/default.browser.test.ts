@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import bconf from "bconfjs";
+import { stubFetch } from "../../../test/helpers.ts";
 import type { LoadedFile } from "../types.d.ts";
 
 // default.browser.js reads browser globals, which only the browser tsconfig declares. It is loaded
@@ -9,17 +10,6 @@ const { defaultFileLoader } = (await import(
 )) as {
     defaultFileLoader: (specifier: string, from?: string) => Promise<LoadedFile>;
 };
-
-function stubFetch(handler: (url: string) => Response): string[] {
-    const requested: string[] = [];
-    vi.stubGlobal("fetch", async (input: string | URL | Request): Promise<Response> => {
-        const url =
-            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        requested.push(url);
-        return handler(url);
-    });
-    return requested;
-}
 
 function pageUrl(): string {
     return (globalThis as unknown as { location: { href: string } }).location.href;

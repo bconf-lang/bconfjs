@@ -1,18 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { BconfError } from "../diagnostics/index.js";
 import { Lexer } from "./lexer.js";
-import type { LexerOpts, Token, TokenType } from "./types.d.ts";
-
-function getThrown(run: () => unknown): BconfError {
-    try {
-        run();
-    } catch (error) {
-        expect(error).toBeInstanceOf(BconfError);
-        return error as BconfError;
-    }
-
-    throw new Error("Expected the callback to throw");
-}
+import { getThrown } from "../../test/helpers.ts";
+import type { LexerOpts, Token, TokenType } from "./index.d.ts";
 
 type ExpectedToken = {
     type: TokenType;
@@ -2144,8 +2133,6 @@ describe("Lexer diagnostics", () => {
         const lexer = new Lexer("\x00", { filename: "main.bconf" });
 
         const error = getThrown(() => lexer.nextToken());
-        expect(error).toBeDefined();
-        expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("syntax.unexpected");
         expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
         expect(error.reason).toBe("Unexpected character `\\u0000`");

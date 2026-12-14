@@ -4,6 +4,7 @@ name: Publish
 #
 # `pnpm release <patch|minor|major>` opens the PR that bumps the version, and
 # merging it is the sign-off. Every other push to main stops after the first job.
+# Closing the PR cancels the release. If a job fails, use "Re-run failed jobs".
 
 on:
     push:

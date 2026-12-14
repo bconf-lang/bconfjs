@@ -160,7 +160,7 @@ describe("subpath exports", () => {
         );
         const opts: EvaluatorOpts = { filename: "test.bconf" };
         const evaluator = new Evaluator(opts);
-        const { value, exports } = await evaluator.evaluate(document);
+        const { result: value, exports } = await evaluator.evaluate(document);
 
         expect(value).toStrictEqual({ a: 1 });
         expect(exports.size).toBe(0);

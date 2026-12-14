@@ -85,7 +85,7 @@ export type DirectiveContext = FunctionContext & {
 
 /** What a document evaluates to. */
 export type Evaluation<T extends object = ResolvedObject> = {
-    value: T;
+    result: T;
     /** Variables the document exports. */
     exports: ReadonlyMap<string, ResolvedValue>;
 };

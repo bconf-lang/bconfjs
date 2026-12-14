@@ -1,7 +1,6 @@
 /**
  * @import {DocumentNode} from "./ast/index.d.ts"
  * @import {
- *   Evaluation,
  *   EvaluatorOpts,
  *   ResolvedObject
  * } from "./eval/index.d.ts"
@@ -28,9 +27,8 @@ function parse(source, opts) {
  * @returns {Promise<T>}
  */
 async function evaluate(document, opts) {
-    /** @type {Evaluation<T>} */
-    const { value } = await new Evaluator(opts).evaluate(document);
-    return value;
+    const { result } = await new Evaluator(opts).evaluate(document);
+    return result;
 }
 
 /**
@@ -40,9 +38,8 @@ async function evaluate(document, opts) {
  * @returns {Promise<T>}
  */
 async function load(specifier, opts) {
-    /** @type {Evaluation<T>} */
-    const { value } = await new Evaluator(opts).load(specifier);
-    return value;
+    const { result } = await new Evaluator(opts).load(specifier);
+    return result;
 }
 
 export default Object.freeze({ parse, evaluate, load });

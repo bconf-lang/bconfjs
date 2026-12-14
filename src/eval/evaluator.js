@@ -164,7 +164,7 @@ async function evaluateDocument(document, source) {
  */
 function plain({ block, exports }) {
     return {
-        value: /** @type {T} */ (/** @type {unknown} */ (toPlain(block))),
+        result: /** @type {T} */ (/** @type {unknown} */ (toPlain(block))),
         exports: new Map(Array.from(exports, ([name, value]) => [name, toPlain(value)])),
     };
 }

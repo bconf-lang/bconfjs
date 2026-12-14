@@ -4203,7 +4203,7 @@ describe("Nesting limits", () => {
 
     test.each(kinds)("parses $name at the limit", ({ build }) => {
         expect(() => parse(build(limit), { maxDepth: limit })).not.toThrow();
-        expect(parseRecovering(build(limit)).diagnostics).toStrictEqual([]);
+        expect(parseRecovering(build(limit), { maxDepth: limit }).diagnostics).toStrictEqual([]);
     });
 
     test.each(kinds)("rejects $name one level past the limit", ({ build, overOffset }) => {

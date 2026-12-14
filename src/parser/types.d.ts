@@ -23,7 +23,8 @@ export type ParserOpts = {
     endPositions?: boolean;
 
     /**
-     * How many segments and key path can have and how deep values can nest
+     * How many segments a key path can have, and how deep values can nest. A very high limit lets
+     * deep input overflow the call stack, which throws a `RangeError` instead of a `BconfError`.
      *
      * @default 256
      */

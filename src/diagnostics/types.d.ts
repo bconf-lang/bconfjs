@@ -27,7 +27,8 @@ export type ErrorCode =
     | "eval.missing-env"
     | "eval.constant-assignment"
     | "eval.not-exported"
-    | "eval.remote-import"
+    /** A URL that cannot be imported, or a local file that a remote one imports. */
+    | "eval.invalid-import"
     | "eval.unknown-modifier"
     | "eval.unknown-directive"
     | "eval.resolver-no-match"

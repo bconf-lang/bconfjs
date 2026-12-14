@@ -36,11 +36,19 @@ export type ResolvedValue =
     | ResolvedObject;
 
 export type LoadedFile = {
+    /**
+     * Absolute path or URL of the file. Imports in the file resolve from it, and an `http:` or
+     * `https:` URL makes the file remote, so that it cannot import local files.
+     */
     id: string;
     /** Text or UTF-8 bytes. Bytes are decoded strictly, so invalid UTF-8 is an error. */
     source: string | Uint8Array;
 };
 
+/**
+ * `specifier` is the path or `file:` URL as written in the `@import`, or the full URL of a remote
+ * file. `from` is the filename of the document that contains it.
+ */
 export type FileLoader = (specifier: string, from: string | undefined) => MaybePromise<LoadedFile>;
 
 export type EvaluationState = Record<string, unknown>;

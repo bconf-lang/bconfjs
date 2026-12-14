@@ -65,12 +65,24 @@ describe("browser loader", () => {
         expect(requested).toStrictEqual([new URL("./b.bconf", base).href]);
     });
 
-    test("treats a file: specifier as its path", async () => {
+    test("uses the URL that a redirect led to as the id", async () => {
+        stubFetch(() => {
+            const response = new Response("");
+            Object.defineProperty(response, "url", { value: "https://example.org/new.bconf" });
+            return response;
+        });
+
+        const file = await defaultFileLoader("https://example.com/old.bconf");
+
+        expect(file.id).toBe("https://example.org/new.bconf");
+    });
+
+    test("does not turn a file: specifier into a path on the server", async () => {
         const requested = stubFetch(() => new Response(""));
 
         await defaultFileLoader("file:///etc/app.bconf", "https://example.com/app/main.bconf");
 
-        expect(requested).toStrictEqual(["https://example.com/etc/app.bconf"]);
+        expect(requested).toStrictEqual(["file:///etc/app.bconf"]);
     });
 
     test("loads through the real default loader", async () => {

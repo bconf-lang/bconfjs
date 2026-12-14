@@ -1,8 +1,10 @@
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import bconf from "bconfjs";
 import type { LoadedFile } from "../types.d.ts";
 import { defaultFileLoader } from "./default.node.js";
 
@@ -65,6 +67,93 @@ describe("node loader", () => {
         ).rejects.toMatchObject({
             code: "ENOENT",
         });
+    });
+});
+
+describe("remote files", () => {
+    const files: Record<string, string> = {
+        "/config/main.bconf": '@import "./shared/base.bconf"\n@import "/root.bconf"',
+        "/config/shared/base.bconf": '@import "../colors.bconf"\nbase = true',
+        "/config/colors.bconf": 'color = "red"',
+        "/root.bconf": "root = true",
+        "/loop.bconf": '@import "/old-loop.bconf"',
+        "/local.bconf": `@import ${JSON.stringify(import.meta.url)}`,
+    };
+    const redirects: Record<string, string> = {
+        "/old/main.bconf": "/config/main.bconf",
+        "/old-loop.bconf": "/loop.bconf",
+    };
+    const server = createServer((request, response) => {
+        const path = request.url ?? "";
+        const target = redirects[path];
+        const source = files[path];
+
+        if (target !== undefined) {
+            response.writeHead(302, { location: target }).end();
+        } else {
+            // The body of an error must never be read as a config.
+            response.writeHead(source === undefined ? 404 : 200).end(source ?? "body = 1");
+        }
+    });
+    let origin = "";
+
+    beforeAll(async () => {
+        await new Promise<void>((done) => {
+            server.listen(0, "127.0.0.1", done);
+        });
+        const address = server.address();
+        origin = `http://127.0.0.1:${typeof address === "object" ? address?.port : ""}`;
+    });
+
+    afterAll(() => {
+        server.close();
+    });
+
+    test("a local document imports a remote file, which imports others", async () => {
+        const source = `@import "${origin}/config/main.bconf"`;
+
+        await expect(bconf.parse(source)).resolves.toStrictEqual({
+            color: "red",
+            base: true,
+            root: true,
+        });
+    });
+
+    test("loads a URL directly", async () => {
+        const url = new URL("/root.bconf", origin);
+
+        await expect(bconf.load(url)).resolves.toStrictEqual({ root: true });
+        await expect(defaultFileLoader("./root.bconf", `${origin}/main.bconf`)).resolves.toEqual({
+            id: url.href,
+            source: new TextEncoder().encode("root = true"),
+        });
+    });
+
+    test("imports resolve from the URL a redirect led to", async () => {
+        await expect(bconf.load(`${origin}/old/main.bconf`)).resolves.toStrictEqual({
+            color: "red",
+            base: true,
+            root: true,
+        });
+    });
+
+    test("detects a file that imports itself through a redirect", async () => {
+        await expect(bconf.load(`${origin}/loop.bconf`)).rejects.toMatchObject({
+            code: "eval.circular-file",
+        });
+    });
+
+    test("rejects error responses", async () => {
+        await expect(bconf.load(`${origin}/missing.bconf`)).rejects.toThrow(/status 404/);
+    });
+
+    test("a remote file cannot read from disk", async () => {
+        await expect(bconf.load(`${origin}/local.bconf`)).rejects.toMatchObject({
+            code: "eval.invalid-import",
+        });
+        await expect(defaultFileLoader(import.meta.url, `${origin}/main.bconf`)).rejects.toThrow(
+            /fetch failed/,
+        );
     });
 });
 

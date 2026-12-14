@@ -1744,12 +1744,11 @@ describe("Built-in directives", () => {
             });
         });
 
-        test("only allows paths and file: URLs in @import", async () => {
+        test("only allows paths and file:, http: and https: URLs in @import", async () => {
             const rejected = [
-                "https://x/y",
-                " https://x/y",
-                "HTTP:x",
+                "ftp://x/y",
                 "data:text/plain,x",
+                "blob:https://x/y",
                 "//host/x",
                 "\\\\server\\share",
                 "file://host/x",
@@ -1777,9 +1776,9 @@ describe("Built-in directives", () => {
                     }),
                 );
 
-                expect(error.code).toBe("eval.remote-import");
+                expect(error.code).toBe("eval.invalid-import");
                 expect(error.reason).toBe(
-                    `Cannot import ${quoteLiteral(specifier)}: only paths and file: URLs can be imported`,
+                    `Cannot import ${quoteLiteral(specifier)}: only paths and file:, http: and https: URLs can be imported`,
                 );
                 expect(calls).toStrictEqual([]);
             }
@@ -1799,6 +1798,71 @@ describe("Built-in directives", () => {
                 expect(calls).toStrictEqual([specifier]);
             }
         });
+
+        test.each([
+            ["/app/main.bconf", "https://example.com/app.bconf", "https://example.com/app.bconf"],
+            ["/app/main.bconf", " HTTP://Example.com/a b.bconf", "http://example.com/a%20b.bconf"],
+            [undefined, "https://example.com/app.bconf", "https://example.com/app.bconf"],
+            [
+                "https://example.com/config/main.bconf",
+                "./b.bconf",
+                "https://example.com/config/b.bconf",
+            ],
+            ["https://example.com/config/main.bconf", "../b.bconf", "https://example.com/b.bconf"],
+            ["https://example.com/config/main.bconf", "/b.bconf", "https://example.com/b.bconf"],
+            [
+                "https://example.com/config/main.bconf",
+                "b.bconf?v=1",
+                "https://example.com/config/b.bconf?v=1",
+            ],
+            [
+                "https://example.com/main.bconf",
+                "//example.org/b.bconf",
+                "https://example.org/b.bconf",
+            ],
+            [
+                "https://example.com/main.bconf",
+                "http://example.org/b.bconf",
+                "http://example.org/b.bconf",
+            ],
+        ])("in %s, @import %j loads %s", async (filename, path, expected) => {
+            const calls: [string, string | undefined][] = [];
+
+            const value = await evalSource(`@import ${JSON.stringify(path)}`, {
+                ...(filename === undefined ? {} : { filename }),
+                loadFile: (specifier, from) => {
+                    calls.push([specifier, from]);
+                    return { id: specifier, source: "a = 1" };
+                },
+            });
+
+            expect(value).toStrictEqual({ a: 1 });
+            expect(calls).toStrictEqual([[expected, filename]]);
+        });
+
+        test.each(["file:///etc/a.bconf", " FILE:/etc/a.bconf", "C:/a.bconf"])(
+            "a remote file cannot import %j",
+            async (path) => {
+                const calls: string[] = [];
+
+                const error = await getRejection(
+                    evalSource('@import "https://example.com/main.bconf"', {
+                        filename: "/main.bconf",
+                        loadFile: (specifier) => {
+                            calls.push(specifier);
+                            return { id: specifier, source: `@import ${JSON.stringify(path)}` };
+                        },
+                    }),
+                );
+
+                expect(error.code).toBe("eval.invalid-import");
+                expect(error.reason).toBe(
+                    `Cannot import ${quoteLiteral(path)}: a remote file cannot import local files`,
+                );
+                expect(error.filename).toBe("https://example.com/main.bconf");
+                expect(calls).toStrictEqual(["https://example.com/main.bconf"]);
+            },
+        );
     });
 });
 

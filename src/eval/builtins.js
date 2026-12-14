@@ -24,6 +24,7 @@ import {
     VALID_NUMBER_REGEX,
 } from "../lexer/utils.js";
 import { evaluate, evaluateStatements, lookup, undefinedVariable } from "./evaluate.js";
+import { isRemote } from "./loaders/remote.js";
 import { Scope } from "./scope.js";
 import {
     ArrayValue,
@@ -650,18 +651,30 @@ export const builtinDirectives = {
             return wrongType(ctx, 0, "a string path", describeValue(path));
         }
 
-        const url = URL.parse(path, "file:///");
-        // The base lets paths parse too, so this sees a host or scheme wherever a browser would. A
-        // two-character protocol is a Windows drive letter, such as `c:`.
+        const { node, scope } = ctx;
+        const { filename } = scope.source;
+        const fromRemote = isRemote(filename);
+        const url = URL.parse(path, fromRemote ? filename : "file:///");
+        const toRemote = isRemote(url?.href);
+
+        // A two-character protocol is a Windows drive letter, such as `c:`.
         if (
             url === null ||
-            url.host !== "" ||
-            (url.protocol !== "file:" && url.protocol.length !== 2)
+            (!toRemote &&
+                (url.host !== "" || (url.protocol !== "file:" && url.protocol.length !== 2)))
         ) {
             return fail(
                 ctx,
-                "eval.remote-import",
-                `Cannot import ${quoteLiteral(path)}: only paths and file: URLs can be imported`,
+                "eval.invalid-import",
+                `Cannot import ${quoteLiteral(path)}: only paths and file:, http: and https: URLs can be imported`,
+            );
+        }
+
+        if (fromRemote && !toRemote) {
+            return fail(
+                ctx,
+                "eval.invalid-import",
+                `Cannot import ${quoteLiteral(path)}: a remote file cannot import local files`,
             );
         }
 
@@ -669,8 +682,11 @@ export const builtinDirectives = {
             return wrongType(ctx, 1, "a block", describeNode(selection));
         }
 
-        const { node, scope } = ctx;
-        const file = await scope.source.evaluator.run(path, scope.source, () => scope.at(node));
+        // Loaders get the full URL of a remote file, so they never have to resolve one to check it.
+        const specifier = toRemote ? url.href : path;
+        const file = await scope.source.evaluator.run(specifier, scope.source, () =>
+            scope.at(node),
+        );
         return selection === undefined
             ? new BlockValue(new Map(freeze(file.block).entries), new Map(file.exports))
             : selectImports(selection, file, path, ctx);

@@ -9,20 +9,24 @@ Requires Node.js 22.18 or newer.
 ```js
 import bconf from "bconfjs";
 
+// From a file
 const config = await bconf.load("./config.bconf");
+
+// From text
+const inline = await bconf.parse("port = 8080");
 ```
 
 ### API
 
-The default export has three functions:
+The default export has two functions. Both return a promise of a plain JavaScript object, which
+rejects with a `BconfError` on the first error:
 
-- `bconf.parse(source, opts?)` parses source text into a document. It throws a `BconfError` on the
-  first syntax error. `opts.filename` is attached to error locations and remembered by the
-  document.
-- `bconf.evaluate(document, opts?)` evaluates a parsed document and returns a plain JavaScript
-  value.
-- `bconf.load(specifier, opts?)` reads a bconf file through the file loader, then parses and
-  evaluates it. `specifier` may be a path or a `URL`.
+- `bconf.parse(source, opts?)` parses and evaluates source text.
+- `bconf.load(specifier, opts?)` does the same for a file, which it reads through the file loader.
+  `specifier` may be a path or a `URL`.
+
+To work with the syntax tree, or to evaluate one document several times, use the
+[subpath API](#subpath-api).
 
 Ints can be as large as 64 bits. One that a JavaScript number cannot hold exactly, above
 `Number.MAX_SAFE_INTEGER` or below `Number.MIN_SAFE_INTEGER`, is a `bigint` in the result.
@@ -38,12 +42,12 @@ Named exports:
 
 ### Options
 
-`evaluate` and `load` accept these options:
+`parse` and `load` accept these options:
 
 - `env`: environment values available to the `env()` modifier.
 - `state`: a mutable object shared with custom modifiers and directives.
-- `filename`: the path or `file:` URL of the document being evaluated, used to resolve relative
-  imports. It may be a `URL` object. `evaluate` uses the document's filename when this is omitted.
+- `filename`: the path or URL of the document being evaluated. Errors name it, and relative imports
+  resolve from it. It may be a `URL` object.
 - `loadFile`: the loader for bconf files (see below).
 - `maxImportDepth`: how deep imports can nest, 20 by default. It does not limit how many files one
   document imports.
@@ -54,25 +58,45 @@ Named exports:
 `@import` and `bconf.load` read bconf files through a loader. The loader is only used for bconf
 files. Files must be UTF-8.
 
-- A relative import path is joined to the base directory of the document containing the `@import`.
-  For a document loaded from a file, or one with a `filename`, that is the file's directory. A
-  relative `filename` is resolved against the working directory in Node.js, and against the page or
-  worker URL in browsers. Without a `filename`, relative imports resolve against those directly.
-- `@import` may only name a path or a `file:` URL, and a `file:` URL is treated as the path it
-  contains. Any other URL, such as `https://example.com/app.bconf`, is an error, because a document
-  cannot import remote files. This check does not apply to `bconf.load`.
-- Omit `loadFile` to use the default loader for your environment. In Node.js it reads from disk; in
-  browsers it fetches URLs.
+- `@import` takes a path, a `file:` URL, which is treated as the path it contains, or an `http:` or
+  `https:` URL. Any other URL is an error.
+- A relative import path resolves from the document containing the `@import`: from the directory of a
+  local file, or from the URL of a remote one. For a document that was not loaded from a file, that
+  is its `filename`. A relative `filename` is resolved against the working directory in Node.js, and
+  against the page or worker URL in browsers. Without a `filename`, imports resolve against those
+  directly.
+- A remote file cannot import local files. Its paths always resolve to a URL, and a `file:` URL is an
+  error.
+- Omit `loadFile` to use the default loader for your environment. In Node.js it reads paths from disk
+  and fetches `http:` and `https:` URLs; in browsers it fetches everything.
 - Pass `loadFile: null` to disable file access. Any import then fails with
   `"eval.no-file-loader"`, while the document's own variables and values still work.
-- Pass a function to use your own loader. It receives the import path as written, including a
-  `file:` URL, and the base filename as its second argument:
+- Pass a function to use your own loader. Its first argument is the import path as written, or the
+  full URL of a remote file. The second is the filename of the document containing the `@import`. The
+  `id` it returns is the absolute path or URL of the file, which imports in that file resolve from:
 
 ```js
 const config = await bconf.load("config.bconf", {
     loadFile: (specifier, from) => ({ id: specifier, source: lookUp(specifier) }),
 });
 ```
+
+Wrap the default loader to restrict remote files, or to fetch them with your own headers or timeout:
+
+```js
+import { defaultFileLoader } from "bconfjs/eval";
+
+const config = await bconf.load("./config.bconf", {
+    loadFile: (specifier, from) => {
+        if (/^https?:/i.test(specifier)) {
+            throw new Error("Remote files are not allowed");
+        }
+        return defaultFileLoader(specifier, from);
+    },
+});
+```
+
+The default loader follows redirects, so a server you allow can still send it to another one.
 
 `source` can be a string or a `Uint8Array`. Prefer bytes when you read from a file or a response:
 they are decoded as strict UTF-8, while `readFile(path, "utf8")` and `response.text()` silently
@@ -86,7 +110,7 @@ per import. Only parsing is cached.
 Custom modifiers take and return plain JavaScript values:
 
 ```js
-const config = await bconf.evaluate(document, {
+const config = await bconf.parse(source, {
     modifiers: {
         double: ([value]) => value * 2,
         server: ([host], ctx) => ({ host, debug: ctx.env.DEBUG === "1" }),
@@ -102,7 +126,7 @@ Custom directives receive raw argument nodes and return nodes. Use `resolve` for
 `toNode` to convert a plain value back to a node:
 
 ```js
-const config = await bconf.evaluate(document, {
+const config = await bconf.parse(source, {
     directives: {
         // `@retry 3` adds a `retry` block to the document.
         retry: async ([limit], ctx) => ctx.toNode({ retry: { limit: await ctx.resolve(limit) } }),
@@ -115,8 +139,9 @@ document counts as a block. The node can contain variables, modifiers and other 
 which are resolved where the directive was called, but it cannot be one itself. Resolve those with
 `evaluate` first.
 
-Parse a document you return with a `filename`, so that its errors show positions in that file and
-its relative imports resolve from it. Without one, its errors point at the directive call.
+To return a document, parse it with `Parser` from `bconfjs/parser`. Give it a `filename`, so that its
+errors show positions in that file and its relative imports resolve from it. Without one, its errors
+point at the directive call.
 
 - Used as a statement, a returned block is merged into the surrounding block. Other nodes are errors.
 - Used as a value, the node is the value, and returning nothing means `null`.
@@ -136,7 +161,7 @@ Contexts have these members:
 
 Each stage of the pipeline is exposed on its own subpath:
 
-- `bconfjs`: the default export with `parse`, `evaluate` and `load`, plus `BconfError`.
+- `bconfjs`: the default export with `parse` and `load`, plus `BconfError`.
 - `bconfjs/diagnostics`: `BconfError`, `LineIndex`, error codes and diagnostic types.
 - `bconfjs/eval`: `Evaluator`, `defaultFileLoader` and types.
 - `bconfjs/lexer`: `Lexer` and token types.
@@ -201,7 +226,8 @@ import { Evaluator } from "bconfjs/eval";
 const { result, exports } = await new Evaluator().evaluate(document);
 ```
 
-`evaluator.load(path)` returns the same for a file.
+`Evaluator` takes the same options as `bconf.parse`. Without a `filename`, it uses the one the
+document was parsed with. `evaluator.load(path)` returns the same for a file.
 
 Read tokens one at a time:
 

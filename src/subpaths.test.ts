@@ -14,12 +14,10 @@ import {
 import {
     Evaluator,
     defaultFileLoader,
-    type DirectiveContext,
     type EvaluatorOpts,
     type FileLoader,
     type FunctionContext,
     type LoadedFile,
-    type ModifierContext,
 } from "bconfjs/eval";
 import {
     Lexer,
@@ -145,13 +143,10 @@ describe("subpath exports", () => {
     test("root exports remain available alongside subpaths", async () => {
         const value: ResolvedValue = await bconf.parse("a = 1", { filename: "test.bconf" });
         const modifiers: Record<string, ModifierFn> = {
-            one: (args, ctx: ModifierContext) => {
-                const shared: FunctionContext = ctx;
-                return args.length + (shared.loc.col > 0 ? 1 : 0);
-            },
+            one: (args, ctx: FunctionContext) => args.length + (ctx.loc.col > 0 ? 1 : 0),
         };
         const directives: Record<string, DirectiveFn> = {
-            skip: (_args, _ctx: DirectiveContext) => undefined,
+            skip: (_args, _ctx: FunctionContext) => undefined,
         };
 
         expect(value).toStrictEqual({ a: 1 });

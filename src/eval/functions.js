@@ -13,12 +13,9 @@
  * } from "./internal.d.ts"
  * @import {Scope} from "./scope.js"
  * @import {
- *   DirectiveContext,
  *   DirectiveFn,
- *   EvaluatedValue,
  *   FunctionContext,
  *   MaybePromise,
- *   ModifierContext,
  *   ModifierFn
  * } from "./types.d.ts"
  */
@@ -37,7 +34,7 @@ import { fromPlain, toNode, toPlain } from "./values.js";
 export function adaptModifier(modifier) {
     return async (args, { node, scope }) => {
         const result = await callCustom(node, scope, () =>
-            modifier(args.map(toPlain), modifierContext(node, scope, args)),
+            modifier(args.map(toPlain), functionContext(node, scope)),
         );
 
         return fromPlain(result, (actual) => invalidResult(node, "a plain value", actual, scope));
@@ -55,7 +52,7 @@ export function adaptDirective(directive) {
     return async (args, { node, scope }) => {
         // Custom directives are plain JavaScript, so they can return anything.
         const returned = /** @type {Statement | Expression | DocumentNode | null | undefined} */ (
-            await callCustom(node, scope, () => directive(args, directiveContext(node, scope)))
+            await callCustom(node, scope, () => directive(args, functionContext(node, scope)))
         );
 
         switch (returned?.type) {
@@ -114,17 +111,18 @@ async function callCustom(node, scope, call) {
 }
 
 /**
- * Context members shared by custom modifiers and directives, except for `loc`. That one is a
- * getter, so calls that never read it compute no location, and copying it would run it.
- *
  * @param {ModifierNode | DirectiveNode} node
  * @param {Scope} scope
- * @returns {Omit<FunctionContext, "loc">}
+ * @returns {FunctionContext}
  */
 function functionContext(node, scope) {
     const { evaluator, filename } = scope.source;
 
     return {
+        // A getter, so that calls which never read it compute no location.
+        get loc() {
+            return scope.at(node);
+        },
         env: evaluator.env,
         state: evaluator.state,
         filename,
@@ -135,41 +133,6 @@ function functionContext(node, scope) {
             const value = await lookup(path, { node, scope });
             return value === undefined ? undefined : toPlain(value);
         },
-    };
-}
-
-/**
- * @param {ModifierNode | DirectiveNode} node
- * @param {Scope} scope
- * @param {Value[]} args
- * @returns {ModifierContext}
- */
-function modifierContext(node, scope, args) {
-    /** @type {EvaluatedValue[] | undefined} */
-    let nodes;
-
-    return {
-        get loc() {
-            return scope.at(node);
-        },
-        ...functionContext(node, scope),
-        get args() {
-            return (nodes ??= args.map((value) => toNode(value, node.start)));
-        },
-    };
-}
-
-/**
- * @param {ModifierNode | DirectiveNode} node
- * @param {Scope} scope
- * @returns {DirectiveContext}
- */
-function directiveContext(node, scope) {
-    return {
-        get loc() {
-            return scope.at(node);
-        },
-        ...functionContext(node, scope),
         evaluate: async (expression) => toNode(await evaluate(expression, scope), node.start),
         resolve: async (expression) => toPlain(await evaluate(expression, scope)),
         toNode: (value) =>

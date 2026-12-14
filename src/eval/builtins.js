@@ -34,6 +34,13 @@ import {
     primitiveToString,
 } from "./values.js";
 
+const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
+// `trim()` in JavaScript keeps U+0085 and removes U+FEFF, which is not what `White_Space` says.
+const LEADING_SPACE = /^\p{White_Space}+/u;
+// The lookbehind only lets a match start where the spaces do. Without it, a long run of spaces
+// before other text takes quadratic time.
+const TRAILING_SPACE = /(?<!\p{White_Space})\p{White_Space}+$/u;
+
 /**
  * @param {Call} ctx
  * @param {ErrorCode} code
@@ -412,7 +419,8 @@ export const builtinModifiers = {
         const value = arg(args, 0);
 
         if (typeof value === "string") {
-            return Array.from(value).length;
+            // Strings count UTF-16 code units, and a code point above U+FFFF has two.
+            return value.length - (value.match(SURROGATE_PAIRS)?.length ?? 0);
         }
 
         return value instanceof ArrayValue
@@ -434,11 +442,11 @@ export const builtinModifiers = {
 
         switch (side) {
             case "start":
-                return source.replace(/^\p{White_Space}+/u, "");
+                return source.replace(LEADING_SPACE, "");
             case "end":
-                return source.replace(/\p{White_Space}+$/u, "");
+                return source.replace(TRAILING_SPACE, "");
             case "both":
-                return source.replace(/^\p{White_Space}+/u, "").replace(/\p{White_Space}+$/u, "");
+                return source.replace(LEADING_SPACE, "").replace(TRAILING_SPACE, "");
             default:
                 return invalidArgument(
                     ctx,

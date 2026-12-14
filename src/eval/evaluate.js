@@ -34,7 +34,7 @@ import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { toInteger } from "../lexer/utils.js";
 import { parseKeyPath } from "../parser/parser.js";
-import { isBconfError, Scope, Source } from "./scope.js";
+import { Scope, Source } from "./scope.js";
 import {
     ArrayValue,
     BlockValue,
@@ -162,7 +162,7 @@ function evaluateNumber(node, scope) {
 
     throw new BconfError(
         "eval.invalid-node",
-        { detail: `\`${node.value}\` is not a valid ${node.type}` },
+        `Invalid node: \`${node.value}\` is not a valid ${node.type}`,
         { loc: scope.at(node) },
     );
 }
@@ -271,7 +271,9 @@ async function evaluateModifier(node, scope) {
     const { name } = node;
     const modifier = scope.source.evaluator.modifiers.get(name);
     if (modifier === undefined) {
-        throw new BconfError("eval.unknown-modifier", { name }, { loc: scope.at(node) });
+        throw new BconfError("eval.unknown-modifier", `Unknown modifier ${quoteLiteral(name)}`, {
+            loc: scope.at(node),
+        });
     }
 
     return modifier(await evaluateList(node.args, scope), { node, scope });
@@ -298,7 +300,9 @@ async function evaluateResolver(node, scope) {
         return evaluate(value, scope);
     }
 
-    throw new BconfError("eval.resolver-no-match", {}, { loc: scope.at(node) });
+    throw new BconfError("eval.resolver-no-match", "Resolver did not match any branch", {
+        loc: scope.at(node),
+    });
 }
 
 /**
@@ -310,7 +314,9 @@ function callDirective(node, scope) {
     const { name } = node;
     const directive = scope.source.evaluator.directives.get(name.replace(/^@/, ""));
     if (directive === undefined) {
-        throw new BconfError("eval.unknown-directive", { name }, { loc: scope.at(node) });
+        throw new BconfError("eval.unknown-directive", `Unknown directive ${quoteLiteral(name)}`, {
+            loc: scope.at(node),
+        });
     }
 
     return directive(node.args, { node, scope });
@@ -429,7 +435,7 @@ function resolvePath(segments, scope) {
  */
 async function resolveQuotedKeys(segments, scope) {
     if (segments.length === 0) {
-        throw new BconfError("eval.invalid-node", { detail: "empty key path" });
+        throw new BconfError("eval.invalid-node", "Invalid node: empty key path");
     }
 
     /** @type {PathSegment[]} */
@@ -451,7 +457,9 @@ async function resolveQuotedKeys(segments, scope) {
 
         const name = await evaluateString(segment, scope);
         if (name === "") {
-            throw new BconfError("eval.empty-key", {}, { loc: scope.at(segment) });
+            throw new BconfError("eval.empty-key", "Quoted key cannot resolve to an empty string", {
+                loc: scope.at(segment),
+            });
         }
 
         path.push({ type: "identifier", name, start: segment.start });
@@ -487,7 +495,7 @@ function assign(scope, path, op, value) {
             if (existing !== undefined && name.startsWith("$$")) {
                 throw new BconfError(
                     "eval.constant-assignment",
-                    { name },
+                    `Cannot modify constant ${quoteLiteral(name)}`,
                     { loc: scope.at(segment) },
                 );
             }
@@ -504,7 +512,7 @@ function assign(scope, path, op, value) {
         } else {
             throw new BconfError(
                 "eval.invalid-node",
-                { detail: "a key path cannot start with an index" },
+                "Invalid node: a key path cannot start with an index",
                 { loc: scope.at(segment) },
             );
         }
@@ -599,11 +607,9 @@ function evaluateVariable(node, scope) {
 function readVariable(node, path, scope) {
     const first = path[0];
     if (first?.type !== "variableKey") {
-        throw new BconfError(
-            "eval.invalid-node",
-            { detail: "invalid variable path" },
-            { loc: scope.at(node) },
-        );
+        throw new BconfError("eval.invalid-node", "Invalid node: invalid variable path", {
+            loc: scope.at(node),
+        });
     }
 
     let value = scope.get(first.name);
@@ -636,7 +642,7 @@ function missingSegment(value, segment, scope) {
         return value instanceof ArrayValue
             ? new BconfError(
                   "eval.index-out-of-bounds",
-                  { index, length: value.items.length },
+                  `Array index ${index} is out of bounds for an array of length ${value.items.length}`,
                   { loc: scope.at(segment) },
               )
             : typeMismatch(segment, `Value indexed with \`${index}\``, "an array", value, scope);
@@ -649,7 +655,9 @@ function missingSegment(value, segment, scope) {
 
     return segment.type === "variableKey"
         ? undefinedVariable(segment, scope)
-        : new BconfError("eval.undefined-key", { path: name }, { loc: scope.at(segment) });
+        : new BconfError("eval.undefined-key", `Undefined key ${quoteLiteral(name)}`, {
+              loc: scope.at(segment),
+          });
 }
 
 /**
@@ -674,10 +682,11 @@ export async function lookup(text, { node, scope }, written) {
     try {
         ({ segments } = parseKeyPath(text));
     } catch (error) {
-        const known = isBconfError(error) ? error : undefined;
+        const known = error instanceof BconfError ? error : undefined;
+        const detail = known?.reason ?? String(error);
         throw new BconfError(
             "eval.invalid-key-path",
-            { path: text, detail: known?.reason ?? String(error) },
+            `Invalid key path ${quoteLiteral(text)}${detail ? `: ${detail}` : ""}`,
             { loc: locateInPath(known?.loc?.offset ?? 0), cause: error },
         );
     }
@@ -740,7 +749,7 @@ function isPathSegment(segment) {
 function typeMismatch(node, subject, expected, actual, scope) {
     return new BconfError(
         "eval.type-mismatch",
-        { subject, expected, actual: describeValue(actual) },
+        `${subject} must be ${expected} but found ${describeValue(actual)}`,
         { loc: scope.at(node) },
     );
 }
@@ -751,7 +760,11 @@ function typeMismatch(node, subject, expected, actual, scope) {
  * @returns {BconfError}
  */
 function invalidSyntax(node, scope) {
-    return new BconfError("eval.invalid-syntax", {}, { loc: scope.at(node) });
+    return new BconfError(
+        "eval.invalid-syntax",
+        "Cannot evaluate a document containing invalid syntax",
+        { loc: scope.at(node) },
+    );
 }
 
 /**
@@ -765,7 +778,7 @@ function invalidSyntax(node, scope) {
 function unsupportedType(problem, node, scope) {
     return new BconfError(
         "eval.invalid-node",
-        { detail: `${problem} ${quoteLiteral(node.type)}` },
+        `Invalid node: ${problem} ${quoteLiteral(node.type)}`,
         { loc: scope.at(node) },
     );
 }
@@ -778,7 +791,7 @@ function unsupportedType(problem, node, scope) {
 export function undefinedVariable(segment, scope) {
     return new BconfError(
         "eval.undefined-variable",
-        { name: segment.name },
+        `Undefined variable ${quoteLiteral(segment.name)}`,
         { loc: scope.at(segment) },
     );
 }
@@ -791,9 +804,10 @@ export function undefinedVariable(segment, scope) {
  * @returns {BconfError}
  */
 export function invalidResult(node, expected, actual, scope) {
+    const kind = node.type === "modifier" ? "Modifier" : "Directive";
     return new BconfError(
         "eval.invalid-result",
-        { kind: node.type, name: node.name, expected, actual },
+        `${kind} ${quoteLiteral(node.name)} must return ${expected} but returned ${actual}`,
         { loc: scope.at(node) },
     );
 }

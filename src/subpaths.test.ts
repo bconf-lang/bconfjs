@@ -50,11 +50,11 @@ describe("subpath exports", () => {
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {
         const code: ErrorCode = "syntax.unexpected-character";
-        const error = new BconfError(code, { character: "x" }, { loc: errorLoc });
+        const error = new BconfError(code, "Unexpected character `x`", { loc: errorLoc });
         const diagnostic: Diagnostic = error.toDiagnostic();
 
         expect(diagnostic.code).toBe(code);
-        expect(diagnostic.params).toStrictEqual({ character: "x" });
+        expect(diagnostic.reason).toBe("Unexpected character `x`");
         expect(error).toBeInstanceOf(BconfError);
     });
 
@@ -138,6 +138,8 @@ describe("subpath exports", () => {
 
         expect(value).toStrictEqual({ a: 1 });
         expect(await bconf.evaluate(custom, { modifiers, directives })).toStrictEqual({ a: 1 });
-        expect(new RootBconfError("eval.internal", { message: "boom" }).code).toBe("eval.internal");
+        expect(new RootBconfError("eval.internal", "Internal evaluation error: boom").code).toBe(
+            "eval.internal",
+        );
     });
 });

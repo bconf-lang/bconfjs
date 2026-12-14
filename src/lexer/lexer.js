@@ -1,8 +1,7 @@
 /**
  * @import {
  *   Diagnostic,
- *   ErrorCode,
- *   ErrorParams
+ *   ErrorCode
  * } from "../diagnostics/index.js"
  * @import {
  *   LexerOpts,
@@ -14,6 +13,7 @@
 
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
 import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
 
 const EOF = -1;
@@ -114,16 +114,15 @@ export class Lexer {
     }
 
     /**
-     * @template {ErrorCode} C
      * @param {string} literal
      * @param {number} offset
-     * @param {C} code
-     * @param {ErrorParams[C]} params
+     * @param {ErrorCode} code
+     * @param {string} reason Location-free description of the problem
      * @returns {Token}
      */
-    #illegal(literal, offset, code, params) {
+    #illegal(literal, offset, code, reason) {
         const loc = this.#lines.locationAt(offset);
-        const error = new BconfError(code, params, { loc, filename: this.#filename });
+        const error = new BconfError(code, reason, { loc, filename: this.#filename });
 
         if (!this.#recover) {
             throw error;
@@ -140,10 +139,14 @@ export class Lexer {
      * @returns {Token}
      */
     #unexpected(character, offset, context) {
-        return this.#illegal(character, offset, "syntax.unexpected-character", {
+        const place = context === undefined ? "" : ` in a ${context}`;
+
+        return this.#illegal(
             character,
-            context,
-        });
+            offset,
+            "syntax.unexpected-character",
+            `Unexpected character ${quoteLiteral(character)}${place}`,
+        );
     }
 
     /** @param {Quote | null} quote */
@@ -446,7 +449,12 @@ export class Lexer {
 
                 return isIdentifierChar(this.#peek())
                     ? { type: "Variable", literal: sigil + this.#readIdentifier(), offset }
-                    : this.#illegal(sigil, offset, "syntax.missing-name", { sigil: "$" });
+                    : this.#illegal(
+                          sigil,
+                          offset,
+                          "syntax.missing-name",
+                          "Expected a name after `$`",
+                      );
             }
 
             case Char.At:
@@ -455,7 +463,12 @@ export class Lexer {
                     return { type: "Directive", literal: `@${ident}`, offset };
                 }
 
-                return this.#illegal("@", offset, "syntax.missing-name", { sigil: "@" });
+                return this.#illegal(
+                    "@",
+                    offset,
+                    "syntax.missing-name",
+                    "Expected a name after `@`",
+                );
 
             case Char.Dot:
                 if (this.#peek() === Char.Dot && this.#peek(1) === Char.Dot) {

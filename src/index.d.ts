@@ -5,7 +5,6 @@ export { BconfError } from "./diagnostics/index.js";
 export type {
     Diagnostic,
     ErrorCode,
-    ErrorParams,
     RelatedInformation,
     SourceLocation,
 } from "./diagnostics/index.js";

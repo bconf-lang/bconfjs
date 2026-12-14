@@ -1,8 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { BconfError, attachFilename, formatReason } from "./errors.js";
 import { describeToken, describeNode, quoteLiteral } from "./utils.js";
-import { ErrorMessages } from "./messages.js";
-import type { ErrorCode, ErrorParams } from "./types.d.ts";
 import type { Token, TokenType } from "../lexer/index.d.ts";
 
 function loc(
@@ -17,92 +15,15 @@ function token(type: TokenType, literal: string, offset: number): Token {
     return { type, literal, offset };
 }
 
-const sampleParams: { [C in ErrorCode]: ErrorParams[C] } = {
-    "syntax.unexpected-character": { character: "x", context: "string" },
-    "syntax.missing-name": { sigil: "$" },
-    "syntax.expected-statement": { found: "identifier `a`" },
-    "syntax.expected-statement-terminator": { found: "identifier `a`" },
-    "syntax.expected-key": { found: "`.`" },
-    "syntax.expected-value": { found: "end of input" },
-    "syntax.expected-token": { expected: "`,` or `]`", found: "end of input" },
-    "syntax.unexpected-whitespace": { position: "before `.`" },
-    "syntax.missing-whitespace": {},
-    "syntax.unclosed": { construct: "block", expected: "`}`" },
-    "syntax.invalid-escape": { sequence: "\\q", detail: "unknown escape sequence" },
-    "syntax.number-out-of-range": { literal: "1e999" },
-    "syntax.empty-key": {},
-    "syntax.invalid-embedded-value": {},
-    "syntax.invalid-resolver-condition": {},
-    "syntax.too-deep": { limit: 256 },
-    "eval.invalid-syntax": {},
-    "eval.invalid-node": { detail: "unexpected spread" },
-    "eval.empty-key": {},
-    "eval.undefined-variable": { name: "$missing" },
-    "eval.undefined-key": { path: "a.b" },
-    "eval.index-out-of-bounds": { index: 4, length: 2 },
-    "eval.invalid-key-path": { path: "a..b", detail: "expected a key" },
-    "eval.type-mismatch": { subject: "Assignment target", expected: "a block", actual: "an array" },
-    "eval.argument-count": { name: "len()", expected: "1", actual: 2 },
-    "eval.argument-type": {
-        name: "len()",
-        position: 1,
-        expected: "a string",
-        actual: "an array",
-    },
-    "eval.invalid-argument": { name: "clamp()", detail: "min must be less than or equal to max" },
-    "eval.invalid-conversion": { value: "string `abc`", target: "a number" },
-    "eval.missing-env": { name: "HOME" },
-    "eval.constant-assignment": { name: "$$x" },
-    "eval.not-exported": { name: "host", path: "./config.bconf" },
-    "eval.remote-import": { specifier: "https://example.com/app.bconf" },
-    "eval.unknown-modifier": { name: "nope" },
-    "eval.unknown-directive": { name: "@nope" },
-    "eval.invalid-result": {
-        kind: "modifier",
-        name: "nope",
-        expected: "a value",
-        actual: "no value",
-    },
-    "eval.function-threw": { kind: "directive", name: "@nope", message: "boom" },
-    "eval.resolver-no-match": {},
-    "eval.circular-file": { chain: ["/a", "/b", "/a"] },
-    "eval.no-file-loader": { specifier: "./base.bconf" },
-    "eval.file-load-failed": {
-        specifier: "./base.bconf",
-        from: "/main.bconf",
-        message: "disk failure",
-    },
-    "eval.custom": { message: "custom failure" },
-    "eval.too-deep": {},
-    "eval.internal": { message: "boom" },
-};
-
-const messages = ErrorMessages as unknown as Record<string, (params: never) => string>;
-
-describe("ErrorMessages", () => {
-    test("is frozen", () => {
-        expect(Object.isFrozen(ErrorMessages)).toBe(true);
-    });
-
-    test("formats every code with representative params", () => {
-        const codes = Object.keys(ErrorMessages) as ErrorCode[];
-
-        expect(codes.length).toBe(Object.keys(sampleParams).length);
-
-        for (const code of codes) {
-            const text = messages[code]?.(sampleParams[code] as never) ?? "";
-            expect(text.length, `empty message for ${code}`).toBeGreaterThan(0);
-            expect(text, `undefined in message for ${code}: ${text}`).not.toContain("undefined");
-        }
-    });
-});
-
 describe("BconfError", () => {
     test("builds message, reason, and structured fields", () => {
         const error = new BconfError(
             "syntax.expected-value",
-            { found: "end of input" },
-            { loc: loc(8), filename: "main.bconf" },
+            "Expected a value but found end of input",
+            {
+                loc: loc(8),
+                filename: "main.bconf",
+            },
         );
 
         expect(error.name).toBe("BconfError");
@@ -116,7 +37,7 @@ describe("BconfError", () => {
     test("omits the filename when none is provided", () => {
         const error = new BconfError(
             "syntax.expected-value",
-            { found: "end of input" },
+            "Expected a value but found end of input",
             {
                 loc: loc(4),
             },
@@ -127,16 +48,16 @@ describe("BconfError", () => {
 
     test("preserves the cause", () => {
         const cause = new Error("root cause");
-        const error = new BconfError("eval.internal", { message: "boom" }, { cause });
+        const error = new BconfError("eval.internal", "Internal evaluation error: boom", { cause });
 
         expect(error.cause).toBe(cause);
     });
 
-    test("toDiagnostic returns serializable diagnostic fields including params", () => {
+    test("toDiagnostic returns serializable diagnostic fields", () => {
         const related = [{ reason: "opened here", loc: loc(1) }];
         const error = new BconfError(
             "syntax.unclosed",
-            { construct: "block", expected: "`}`" },
+            "Unclosed block: expected `}` before end of input",
             {
                 loc: loc(5),
                 filename: "main.bconf",
@@ -149,7 +70,6 @@ describe("BconfError", () => {
         expect(diagnostic).toStrictEqual({
             severity: "error",
             code: "syntax.unclosed",
-            params: { construct: "block", expected: "`}`" },
             reason: "Unclosed block: expected `}` before end of input",
             loc: loc(5),
             filename: "main.bconf",
@@ -161,7 +81,7 @@ describe("BconfError", () => {
     test("attachFilename adds the filename once", () => {
         const error = new BconfError(
             "syntax.expected-value",
-            { found: "end of input" },
+            "Expected a value but found end of input",
             {
                 loc: loc(2),
             },
@@ -180,7 +100,7 @@ describe("BconfError", () => {
     test("attachFilename is a no-op when filename is undefined", () => {
         const error = new BconfError(
             "syntax.expected-value",
-            { found: "end of input" },
+            "Expected a value but found end of input",
             {
                 loc: loc(2),
             },
@@ -190,27 +110,28 @@ describe("BconfError", () => {
         expect(error.filename).toBe(undefined);
     });
 
-    test("formats unknown runtime codes without failing to construct the error", () => {
-        const error = new BconfError("missing.code" as ErrorCode, {});
-
-        expect(error.message).toBe("missing.code");
-    });
-
     test("the code identifies the phase for all errors", () => {
         const lexical = new BconfError(
             "syntax.unexpected-character",
-            { character: "\x00" },
-            { loc: loc(0) },
+            "Unexpected character `\\u0000`",
+            {
+                loc: loc(0),
+            },
         );
         const parse = new BconfError(
             "syntax.expected-value",
-            { found: "identifier `bad`" },
-            { loc: loc(4) },
+            "Expected a value but found identifier `bad`",
+            {
+                loc: loc(4),
+            },
         );
         const evaluation = new BconfError(
             "eval.undefined-variable",
-            { name: "$missing" },
-            { loc: loc(8), filename: "main.bconf" },
+            "Undefined variable `$missing`",
+            {
+                loc: loc(8),
+                filename: "main.bconf",
+            },
         );
 
         expect(lexical).toBeInstanceOf(BconfError);
@@ -220,7 +141,7 @@ describe("BconfError", () => {
         expect(parse.name).toBe("BconfError");
         expect(evaluation.name).toBe("BconfError");
         expect(lexical.code).toBe("syntax.unexpected-character");
-        expect(parse.params.found).toBe("identifier `bad`");
+        expect(parse.reason).toBe("Expected a value but found identifier `bad`");
         expect(evaluation.code).toBe("eval.undefined-variable");
         expect(evaluation.message).toBe("Undefined variable `$missing` at main.bconf:1:9");
     });

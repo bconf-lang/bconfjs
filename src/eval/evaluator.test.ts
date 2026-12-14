@@ -1,10 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-    BconfError,
-    type Diagnostic,
-    type ErrorCode,
-    type ErrorParams,
-} from "../diagnostics/index.js";
+import { BconfError, type Diagnostic, type ErrorCode } from "../diagnostics/index.js";
 import { Parser } from "../parser/parser.js";
 import { Evaluator } from "./index.js";
 import {
@@ -136,14 +131,14 @@ async function getRejection(promise: Promise<unknown>): Promise<BconfError> {
 
 /**
  * @param {unknown} error
- * @param {C} code
- * @returns {ErrorParams[C]}
+ * @param {ErrorCode} code
+ * @returns {string} The reason of the error
  */
-function expectParams<C extends ErrorCode>(error: unknown, code: C): ErrorParams[C] {
-    const failure = error as BconfError<C>;
+function expectReason(error: unknown, code: ErrorCode): string {
+    const failure = error as BconfError;
     expect(failure).toBeInstanceOf(BconfError);
     expect(failure.code).toBe(code);
-    return failure.params;
+    return failure.reason;
 }
 
 function makeString(value: string, start: number): EvaluatedValue {
@@ -557,12 +552,9 @@ describe("Malformed nodes from custom functions", () => {
                 directives: { custom: () => unknownNode as unknown as DirectiveResult },
             }),
         );
-        expect(expectParams(error, "eval.invalid-result")).toStrictEqual({
-            kind: "directive",
-            name: "@custom",
-            expected: "a primitive, block, array, document, or nothing",
-            actual: "unknown",
-        });
+        expect(expectReason(error, "eval.invalid-result")).toBe(
+            "Directive `@custom` must return a primitive, block, array, document, or nothing but returned unknown",
+        );
         expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
     });
 
@@ -1727,12 +1719,9 @@ describe("Modifiers", () => {
                     expect(error, label).toBeDefined();
                     expect(error, label).toBeInstanceOf(BconfError);
                     expect(error.code, label).toBe("eval.invalid-result");
-                    expect(error.params, label).toStrictEqual({
-                        kind: "modifier",
-                        name: "echo",
-                        expected: "a plain value",
-                        actual,
-                    });
+                    expect(error.reason, label).toBe(
+                        `Modifier \`echo\` must return a plain value but returned ${actual}`,
+                    );
                     expect(error.message, label).toBe(
                         `Modifier \`echo\` must return a plain value but returned ${actual} at 1:9`,
                     );
@@ -1904,7 +1893,9 @@ describe("Modifiers", () => {
             await Promise.all(
                 inherited.map(async ({ source, name }) => {
                     const error = await getRejection(evalSource(source));
-                    expect(expectParams(error, "eval.unknown-modifier")).toStrictEqual({ name });
+                    expect(expectReason(error, "eval.unknown-modifier")).toBe(
+                        `Unknown modifier \`${name}\``,
+                    );
                 }),
             );
 
@@ -1913,7 +1904,9 @@ describe("Modifiers", () => {
                     modifiers: { nope: 42 as unknown as ModifierFn },
                 }),
             );
-            expect(expectParams(notAFunction, "eval.function-threw").name).toBe("nope");
+            expect(expectReason(notAFunction, "eval.function-threw")).toMatch(
+                /^Modifier `nope` threw during evaluation: /,
+            );
         });
 
         test("round-trips an own __proto__ key returned by a modifier", async () => {
@@ -2085,10 +2078,7 @@ describe("Evaluation context lookup", () => {
         expect(error).toBeDefined();
         expect(error).toBeInstanceOf(BconfError);
         expect(error.code).toBe("eval.invalid-key-path");
-        expect(error.params).toStrictEqual({
-            path: "x..y",
-            detail: "Expected a key but found `.`",
-        });
+        expect(error.reason).toBe("Invalid key path `x..y`: Expected a key but found `.`");
     });
 
     test("works from a directive", async () => {
@@ -2457,9 +2447,9 @@ describe("Directives", () => {
             await Promise.all(
                 ["toString", "constructor"].map(async (name) => {
                     const error = await getRejection(evalSource(`@${name}`));
-                    expect(expectParams(error, "eval.unknown-directive")).toStrictEqual({
-                        name: `@${name}`,
-                    });
+                    expect(expectReason(error, "eval.unknown-directive")).toBe(
+                        `Unknown directive \`@${name}\``,
+                    );
                 }),
             );
         });
@@ -2494,12 +2484,9 @@ describe("Directives", () => {
                                 directives: { probe: () => result as DirectiveResult },
                             }),
                         );
-                        expect(expectParams(error, "eval.invalid-result"), label).toStrictEqual({
-                            kind: "directive",
-                            name: "@probe",
-                            expected: "a primitive, block, array, document, or nothing",
-                            actual,
-                        });
+                        expect(expectReason(error, "eval.invalid-result"), label).toBe(
+                            `Directive \`@probe\` must return a primitive, block, array, document, or nothing but returned ${actual}`,
+                        );
                     }),
                 ),
             );
@@ -2525,12 +2512,9 @@ describe("Directives", () => {
                     const error = await getRejection(
                         evalSource("@probe", { directives: { probe: () => result } }),
                     );
-                    expect(expectParams(error, "eval.invalid-result"), label).toStrictEqual({
-                        kind: "directive",
-                        name: "@probe",
-                        expected: "a block or nothing",
-                        actual,
-                    });
+                    expect(expectReason(error, "eval.invalid-result"), label).toBe(
+                        `Directive \`@probe\` must return a block or nothing but returned ${actual}`,
+                    );
                 }),
             );
         });
@@ -2750,9 +2734,9 @@ describe("Directives", () => {
                             },
                         }),
                     );
-                    expect(expectParams(error, "eval.invalid-node")).toStrictEqual({
-                        detail: `\`${String(number)}\` is not a valid ${type}`,
-                    });
+                    expect(expectReason(error, "eval.invalid-node")).toBe(
+                        `Invalid node: \`${String(number)}\` is not a valid ${type}`,
+                    );
                 }),
             );
         });
@@ -2767,12 +2751,9 @@ describe("Directives", () => {
             );
             expect(error).toBeDefined();
             expect(error).toBeInstanceOf(BconfError);
-            expect(expectParams(error, "eval.invalid-result")).toStrictEqual({
-                kind: "directive",
-                name: "@bad",
-                expected: "a plain value",
-                actual: "a function",
-            });
+            expect(expectReason(error, "eval.invalid-result")).toBe(
+                "Directive `@bad` must return a plain value but returned a function",
+            );
             expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
         });
     });
@@ -3130,7 +3111,7 @@ describe("Error handling", () => {
                 const error = await getRejection(run());
                 expect(error).toBeDefined();
                 expect(error.code).toBe("eval.too-deep");
-                expect(error.params).toStrictEqual({});
+                expect(error.reason).toBe("Value is nested too deeply");
             }),
         );
     });
@@ -3185,31 +3166,31 @@ describe("Error handling", () => {
     test("reports undefined keys for missing block entries", async () => {
         const error = await getRejection(evalSource("$cfg = { a = 1 }\nvalue = $cfg.missing"));
         expect(error).toBeDefined();
-        expect(expectParams(error, "eval.undefined-key")).toStrictEqual({ path: "missing" });
+        expect(expectReason(error, "eval.undefined-key")).toBe("Undefined key `missing`");
     });
 
     test("reports type mismatches for indexed and accessed values", async () => {
         {
             const error = await getRejection(evalSource("$x = 1\nvalue = $x[0]"));
             expect(error).toBeDefined();
-            const params = expectParams(error, "eval.type-mismatch");
-            expect(params.subject).toBe("Value indexed with `0`");
-            expect(params.expected).toBe("an array");
+            expect(expectReason(error, "eval.type-mismatch")).toBe(
+                "Value indexed with `0` must be an array but found int (1)",
+            );
         }
 
         {
             const error = await getRejection(evalSource("$x = 1\nvalue = $x.a"));
             expect(error).toBeDefined();
-            const params = expectParams(error, "eval.type-mismatch");
-            expect(params.subject).toBe("Value accessed with `a`");
-            expect(params.expected).toBe("a block");
+            expect(expectReason(error, "eval.type-mismatch")).toBe(
+                "Value accessed with `a` must be a block but found int (1)",
+            );
         }
     });
 
     test("reports unknown directives with their name", async () => {
         const error = await getRejection(evalSource("@nope"));
         expect(error).toBeDefined();
-        expect(expectParams(error, "eval.unknown-directive")).toStrictEqual({ name: "@nope" });
+        expect(expectReason(error, "eval.unknown-directive")).toBe("Unknown directive `@nope`");
     });
 
     test("wraps directive throws with the directive name", async () => {
@@ -3223,10 +3204,8 @@ describe("Error handling", () => {
             }),
         );
         expect(error).toBeDefined();
-        expect(expectParams(error, "eval.function-threw")).toStrictEqual({
-            kind: "directive",
-            name: "@boom",
-            message: "kaboom",
-        });
+        expect(expectReason(error, "eval.function-threw")).toBe(
+            "Directive `@boom` threw during evaluation: kaboom",
+        );
     });
 });

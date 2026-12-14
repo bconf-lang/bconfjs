@@ -221,3 +221,18 @@ The first lookup collects the line starts; later lookups are binary searches.
 `pnpm bench` measures parsing and evaluation for several document shapes in Node.js, and
 `pnpm bench:browser` does the same in Chromium. Pass `-t` to run only some of them, such as
 `pnpm bench -t evaluate`. `pnpm test` also checks that both stages scale linearly with document size.
+
+## Releasing
+
+```sh
+pnpm release minor   # or patch, major
+```
+
+Run it on an up-to-date `main`. It bumps the version in `package.json`, pushes a `release/vX.Y.Z`
+branch and prints a link that opens the PR, with the changes since the last release filled in. Add
+`--pr` to open the PR from the terminal instead, which needs the
+[GitHub CLI](https://cli.github.com/). Merging the PR publishes it; closing the PR cancels it.
+
+On every push to `main`, the [publish workflow](.github/workflows/publish.yml) checks whether the
+version in `package.json` has a tag. If not, it runs the CI checks, publishes to npm, then creates
+the tag and GitHub release. If a step fails, use **Re-run failed jobs** on the workflow run.

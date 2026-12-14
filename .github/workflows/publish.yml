@@ -1,19 +1,64 @@
 name: Publish
 
+# The rule: if the version in package.json on main has no tag yet, publish it.
+#
+# `pnpm release <patch|minor|major>` opens the PR that bumps the version, and
+# merging it is the sign-off. Every other push to main stops after the first job.
+
 on:
-    release:
-        types: [published]
+    push:
+        branches: [main]
 
 permissions:
     contents: read
-    id-token: write
+
+# One release at a time, and never cancel one halfway.
+concurrency:
+    group: publish
+    cancel-in-progress: false
 
 jobs:
-    publish:
+    version:
+        name: Check version
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            version: ${{ steps.check.outputs.version }}
+            release: ${{ steps.check.outputs.release }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Check whether this version is released
+              id: check
+              run: |
+                  version=$(node -p "require('./package.json').version")
+                  # Empty when there is no such tag. A network error fails the job
+                  # instead of looking like a new version.
+                  tag=$(git ls-remote origin "refs/tags/v$version")
+                  if [ -n "$tag" ]; then release=false; else release=true; fi
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
+                  echo "release=$release" >> "$GITHUB_OUTPUT"
+                  echo "v$version: release=$release" >> "$GITHUB_STEP_SUMMARY"
+
+    checks:
+        name: Checks
+        needs: version
+        if: needs.version.outputs.release == 'true'
+        uses: ./.github/workflows/ci.yml
+
+    # npm trusts this file name and the `npm` environment (OIDC), so there is no
+    # token to store. Renaming either one breaks publishing. Nothing is installed
+    # here, so no dependency runs in the job that can publish.
+    npm:
         name: Publish to npm
+        needs: checks
         runs-on: ubuntu-latest
         timeout-minutes: 10
         environment: npm
+        permissions:
+            contents: read
+            id-token: write
         steps:
             - name: Checkout
               uses: actions/checkout@v7
@@ -25,27 +70,24 @@ jobs:
               uses: actions/setup-node@v7
               with:
                   node-version-file: package.json
-                  cache: pnpm
 
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
-
-            - name: Run tests
-              run: pnpm test
-
-            - name: Typecheck
-              run: pnpm typecheck
-
-            - name: Verify release tag matches package version
-              env:
-                  RELEASE_TAG: ${{ github.event.release.tag_name }}
-              run: |
-                  version="$(node -p "require('./package.json').version")"
-                  if [ "${RELEASE_TAG#v}" != "$version" ]; then
-                      echo "::error::Release tag '${RELEASE_TAG}' does not match package.json version '${version}'"
-                      exit 1
-                  fi
-
-            # Authentication is handled by npm trusted publishing (OIDC).
             - name: Publish to npm
               run: pnpm publish --access public --provenance --no-git-checks
+
+    # The only job that can write to the repository. It runs no project code.
+    github:
+        name: Create GitHub release
+        needs: [version, npm]
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: write
+        steps:
+            - name: Create tag and GitHub release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  VERSION: ${{ needs.version.outputs.version }}
+              run: >-
+                  gh release create "v$VERSION"
+                  --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+                  --title "v$VERSION" --generate-notes

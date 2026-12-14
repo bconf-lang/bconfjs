@@ -61,7 +61,8 @@
         "bench": "vitest bench --run --project \"node*\"",
         "bench:browser": "vitest bench --run --project \"browser*\"",
         "lint": "oxlint",
-        "format": "oxfmt"
+        "format": "oxfmt",
+        "release": "node scripts/release.js"
     },
     "devDependencies": {
         "@types/node": "^26.6.11",

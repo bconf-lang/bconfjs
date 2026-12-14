@@ -66,6 +66,17 @@ describe("scaling", () => {
         expect(evaluate, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
     });
 
+    test("trimming text with many spaces in it is linear", async () => {
+        const small = bconf.parse(`a = trim("x${" ".repeat(SMALL)}x")`);
+        const large = bconf.parse(`a = trim("x${" ".repeat(SMALL * GROWTH)}x")`);
+        const ratio = await slowdown(
+            () => bconf.evaluate(small),
+            () => bconf.evaluate(large),
+        );
+
+        expect(ratio, `trim slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
+    });
+
     /** @type {{ name: string; source: (size: number) => string }[]} */
     const broken = [
         { name: "many errors on one line", source: (size) => "]; ".repeat(size) },

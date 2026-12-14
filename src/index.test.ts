@@ -1,17 +1,23 @@
 import { describe, expect, test } from "vitest";
 import bconf, { type ResolvedValue } from "bconfjs";
-import type { DocumentNode } from "./parser/ast.d.ts";
 
 describe("default export", () => {
-    test("parse returns a document", () => {
-        const document: DocumentNode = bconf.parse("a = 1");
-        expect(document.type).toBe("doc");
-        expect(document.body.length).toBe(1);
+    test("parse returns a plain value", async () => {
+        const value: ResolvedValue = await bconf.parse('a = env("NAME")', { env: { NAME: "x" } });
+        expect(value).toStrictEqual({ a: "x" });
     });
 
-    test("evaluate returns a plain value", async () => {
-        const value: ResolvedValue = await bconf.evaluate(bconf.parse("a = 1"));
-        expect(value).toStrictEqual({ a: 1 });
+    test("parse rejects syntax and evaluation errors", async () => {
+        const opts = { filename: "main.bconf" };
+
+        await expect(bconf.parse("a = ]", opts)).rejects.toMatchObject({
+            code: "syntax.unexpected",
+            filename: "main.bconf",
+        });
+        await expect(bconf.parse("a = $b", opts)).rejects.toMatchObject({
+            code: "eval.undefined-variable",
+            filename: "main.bconf",
+        });
     });
 
     test("load returns a plain value", async () => {
@@ -21,19 +27,18 @@ describe("default export", () => {
         expect(value).toStrictEqual({ a: 1 });
     });
 
-    test("parse remembers a URL filename for evaluate", async () => {
+    test("parse resolves imports from a URL filename", async () => {
         const filename = new URL("file:///etc/main.bconf");
-        const document = bconf.parse('@import "./base.bconf"', { filename });
         const calls: [string, string | undefined][] = [];
 
-        const value = await bconf.evaluate(document, {
+        const value = await bconf.parse('@import "./base.bconf"', {
+            filename,
             loadFile: (specifier, from) => {
                 calls.push([specifier, from]);
                 return { id: "base", source: "a = 1" };
             },
         });
 
-        expect(document.filename).toBe(filename.href);
         expect(calls).toStrictEqual([["./base.bconf", filename.href]]);
         expect(value).toStrictEqual({ a: 1 });
     });

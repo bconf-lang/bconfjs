@@ -1,5 +1,7 @@
+/** @import {DocumentNode} from "../src/parser/ast.d.ts" */
+
 import { describe, expect, test } from "vitest";
-import bconf from "../src/index.js";
+import { Evaluator } from "../src/eval/evaluator.js";
 import { Parser } from "../src/parser/parser.js";
 import { cases } from "./cases.js";
 
@@ -11,6 +13,18 @@ const GROWTH = 8;
  * limit sits between the two.
  */
 const LIMIT = GROWTH * 3;
+
+/**
+ * @param {string} source
+ * @returns {DocumentNode}
+ */
+const parse = (source) => new Parser(source).parse().document;
+
+/**
+ * @param {DocumentNode} document
+ * @returns {Promise<unknown>}
+ */
+const evaluate = (document) => new Evaluator().evaluate(document);
 
 /**
  * Runs `run` until it takes less than `target` milliseconds. A busy machine only ever makes a run
@@ -50,28 +64,28 @@ describe("scaling", () => {
     test.each(cases)("$name parse and evaluate in linear time", async ({ source }) => {
         const small = source(SMALL);
         const large = source(SMALL * GROWTH);
-        const smallDocument = bconf.parse(small);
-        const largeDocument = bconf.parse(large);
+        const smallDocument = parse(small);
+        const largeDocument = parse(large);
 
-        const parse = await slowdown(
-            () => bconf.parse(small),
-            () => bconf.parse(large),
+        const parseSlowdown = await slowdown(
+            () => parse(small),
+            () => parse(large),
         );
-        const evaluate = await slowdown(
-            () => bconf.evaluate(smallDocument),
-            () => bconf.evaluate(largeDocument),
+        const evaluateSlowdown = await slowdown(
+            () => evaluate(smallDocument),
+            () => evaluate(largeDocument),
         );
 
-        expect(parse, `parse slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
-        expect(evaluate, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
+        expect(parseSlowdown, `parse slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
+        expect(evaluateSlowdown, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
     });
 
     test("trimming text with many spaces in it is linear", async () => {
-        const small = bconf.parse(`a = trim("x${" ".repeat(SMALL)}x")`);
-        const large = bconf.parse(`a = trim("x${" ".repeat(SMALL * GROWTH)}x")`);
+        const small = parse(`a = trim("x${" ".repeat(SMALL)}x")`);
+        const large = parse(`a = trim("x${" ".repeat(SMALL * GROWTH)}x")`);
         const ratio = await slowdown(
-            () => bconf.evaluate(small),
-            () => bconf.evaluate(large),
+            () => evaluate(small),
+            () => evaluate(large),
         );
 
         expect(ratio, `trim slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);

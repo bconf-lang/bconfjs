@@ -143,8 +143,7 @@ describe("subpath exports", () => {
     });
 
     test("root exports remain available alongside subpaths", async () => {
-        const document = bconf.parse("a = 1", { filename: "test.bconf" });
-        const value: ResolvedValue = await bconf.evaluate(document, { filename: "test.bconf" });
+        const value: ResolvedValue = await bconf.parse("a = 1", { filename: "test.bconf" });
         const modifiers: Record<string, ModifierFn> = {
             one: (args, ctx: ModifierContext) => {
                 const shared: FunctionContext = ctx;
@@ -154,10 +153,11 @@ describe("subpath exports", () => {
         const directives: Record<string, DirectiveFn> = {
             skip: (_args, _ctx: DirectiveContext) => undefined,
         };
-        const custom = bconf.parse("@skip\na = one()");
 
         expect(value).toStrictEqual({ a: 1 });
-        expect(await bconf.evaluate(custom, { modifiers, directives })).toStrictEqual({ a: 1 });
+        expect(await bconf.parse("@skip\na = one()", { modifiers, directives })).toStrictEqual({
+            a: 1,
+        });
         expect(new RootBconfError("eval.internal", "Internal evaluation error: boom").code).toBe(
             "eval.internal",
         );

@@ -9,7 +9,7 @@ import type {
     IntLiteralNode,
     NullLiteralNode,
     StringLiteralNode,
-} from "../ast/index.d.ts";
+} from "../parser/ast.d.ts";
 import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
 
 export type MaybePromise<T> = T | Promise<T>;

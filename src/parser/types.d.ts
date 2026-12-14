@@ -1,4 +1,11 @@
-import type { DocumentNode, IndexKeyComponent, Node, ResolverBranchNode } from "../ast/index.d.ts";
+import type {
+    DocumentNode,
+    KeyComponent,
+    KeyPathNode,
+    Node,
+    ResolverBranchNode,
+    StringChunk,
+} from "./ast.d.ts";
 import type { Diagnostic } from "../diagnostics/index.d.ts";
 import type { Token, TokenType } from "../lexer/index.d.ts";
 
@@ -30,20 +37,11 @@ export type ParserOpts = {
      * @default 256
      */
     maxDepth?: number;
-
-    /**
-     * Whether or not nodes and the document should have the comments around them, and the tokens
-     * should include them. This uses more memory, so only turn it on for tools that show or keep
-     * comments. Errors are the same either way.
-     *
-     * @default false
-     */
-    comments?: boolean;
 };
 
 export type ParseResult = {
     document: DocumentNode;
-    /** The tokens of the source, in order. Those of comments need the `comments` option. */
+    /** The tokens of the source, in order. */
     tokens: Token[];
     /** Lexer diagnostics followed by parser diagnostics. Empty unless `recover` is set. */
     diagnostics: Diagnostic[];
@@ -64,5 +62,12 @@ export type Container = {
 /** A container with separated items. */
 export type List = Container & { separator: TokenType };
 
-/** What comments can be attached to. */
-export type Commentable = Node | ResolverBranchNode | IndexKeyComponent;
+/** The `type` of everything the parser creates. */
+export type NodeType = (
+    | Node
+    | KeyComponent
+    | StringChunk
+    | KeyPathNode
+    | ResolverBranchNode
+    | DocumentNode
+)["type"];

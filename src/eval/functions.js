@@ -5,7 +5,7 @@
  *   Expression,
  *   ModifierNode,
  *   Statement
- * } from "../ast/index.d.ts"
+ * } from "../parser/ast.d.ts"
  * @import {
  *   InternalDirectiveFn,
  *   InternalModifierFn,
@@ -24,7 +24,6 @@
  */
 
 import { BconfError } from "../diagnostics/errors.js";
-import { describeValue as describeNode } from "../diagnostics/utils.js";
 import { evaluate, invalidResult, lookup } from "./evaluate.js";
 import { isBconfError } from "./scope.js";
 import { fromPlain, toNode, toPlain } from "./values.js";
@@ -77,7 +76,9 @@ export function adaptDirective(directive) {
                 throw invalidResult(
                     node,
                     "a primitive, block, array, document, or nothing",
-                    typeof returned?.type === "string" ? returned.type : describeNode(returned),
+                    returned === null
+                        ? "null"
+                        : (returned.type ?? `a value of type \`${typeof returned}\``),
                     scope,
                 );
         }
@@ -130,7 +131,7 @@ function functionContext(node, scope) {
             throw new BconfError("eval.custom", { message }, { loc: scope.at(node), ...opts });
         },
         lookup: async (path) => {
-            const value = await lookup(path, node, scope);
+            const value = await lookup(path, { node, scope });
             return value === undefined ? undefined : toPlain(value);
         },
     };

@@ -1,6 +1,6 @@
 /**
- * @import {BlockLiteralNode} from "../ast/index.d.ts"
  * @import {BconfError} from "../diagnostics/errors.js"
+ * @import {BlockLiteralNode} from "../parser/ast.d.ts"
  * @import {Value} from "./internal.d.ts"
  * @import {
  *   EvaluatedValue,
@@ -8,20 +8,7 @@
  * } from "./types.d.ts"
  */
 
-import {
-    createArrayLiteralNode,
-    createBlockLiteralNode,
-    createBooleanLiteralNode,
-    createFloatLiteralNode,
-    createIdentifierNode,
-    createIntLiteralNode,
-    createKeyPathNode,
-    createKeyValueNode,
-    createNullLiteralNode,
-    createStringLiteralNode,
-    createTextChunk,
-} from "../ast/builders.js";
-import { quoteLiteral } from "../diagnostics/utils.js";
+import { describeNode } from "../diagnostics/utils.js";
 
 export class FloatValue {
     /** @type {number} */ value;
@@ -291,7 +278,7 @@ function convert(value, path, stack, invalid) {
         return new BlockValue(entries);
     }
 
-    throw invalid(describeAt(describeRaw(value), path));
+    throw invalid(describeAt(value === undefined ? "nothing" : `a ${typeof value}`, path));
 }
 
 /**
@@ -307,25 +294,6 @@ function enter(value, path, stack, invalid) {
     }
 
     stack.add(value);
-}
-
-/**
- * @param {unknown} value
- * @returns {string}
- */
-function describeRaw(value) {
-    switch (typeof value) {
-        case "undefined":
-            return "nothing";
-        case "function":
-            return "a function";
-        case "symbol":
-            return "a symbol";
-        case "bigint":
-            return "a bigint";
-        default:
-            return `a value of type ${quoteLiteral(typeof value)}`;
-    }
 }
 
 /**
@@ -362,14 +330,11 @@ function describeAt(description, path) {
  */
 export function toNode(value, start) {
     if (value instanceof FloatValue) {
-        return createFloatLiteralNode(value.value, start);
+        return { type: "float", value: value.value, start };
     }
 
     if (value instanceof ArrayValue) {
-        return createArrayLiteralNode(
-            value.items.map((item) => toNode(item, start)),
-            start,
-        );
+        return { type: "array", values: value.items.map((item) => toNode(item, start)), start };
     }
 
     if (value instanceof BlockValue) {
@@ -377,32 +342,36 @@ export function toNode(value, start) {
         const body = [];
 
         for (const [name, entry] of value.entries) {
-            body.push(
-                createKeyValueNode(
-                    createKeyPathNode([createIdentifierNode(name, start)], start),
-                    "=",
-                    toNode(entry, start),
-                    start,
-                ),
-            );
+            body.push({
+                type: "keyValue",
+                path: { type: "keyPath", segments: [{ type: "identifier", name, start }], start },
+                op: "=",
+                value: toNode(entry, start),
+                start,
+            });
         }
 
-        return createBlockLiteralNode(body, start);
+        return { type: "block", body, start };
     }
 
     if (typeof value === "string") {
-        return createStringLiteralNode([createTextChunk(value, start)], false, start);
+        return {
+            type: "string",
+            chunks: [{ type: "textChunk", text: value, start }],
+            isMulti: false,
+            start,
+        };
     }
 
     if (typeof value === "boolean") {
-        return createBooleanLiteralNode(value, start);
+        return { type: "boolean", value, start };
     }
 
     if (typeof value === "number") {
-        return createIntLiteralNode(value, start);
+        return { type: "int", value, start };
     }
 
-    return createNullLiteralNode(start);
+    return { type: "null", start };
 }
 
 /**
@@ -413,16 +382,8 @@ export function toNode(value, start) {
  * @returns {string | undefined}
  */
 export function primitiveToString(value) {
-    if (typeof value === "string") {
-        return value;
-    }
-
-    if (typeof value === "boolean") {
-        return value ? "true" : "false";
-    }
-
-    if (value === null) {
-        return "null";
+    if (typeof value === "string" || typeof value === "boolean" || value === null) {
+        return String(value);
     }
 
     if (typeof value === "number") {
@@ -431,48 +392,20 @@ export function primitiveToString(value) {
     }
 
     if (value instanceof FloatValue) {
-        if (Object.is(value.value, -0)) {
-            return "-0.0";
-        }
-
-        const text = String(value.value);
-        if (text.includes(".") || /[eE]/.test(text)) {
-            return text;
-        }
-
-        return `${text}.0`;
+        const text = Object.is(value.value, -0) ? "-0" : String(value.value);
+        return /[.e]/.test(text) ? text : `${text}.0`;
     }
 
     return undefined;
 }
 
 /**
- * Describes a value for an error message, with the same wording as plain AST nodes.
+ * Describes a value for an error message, with the same wording as AST nodes.
  *
  * @param {Value} value
  * @returns {string}
  */
 export function describeValue(value) {
-    if (value === null) {
-        return "null";
-    }
-
-    if (typeof value === "string") {
-        return "a string";
-    }
-
-    if (typeof value === "boolean") {
-        return `boolean (${String(value)})`;
-    }
-
-    if (typeof value === "number") {
-        return `int (${String(value)})`;
-    }
-
-    if (value instanceof FloatValue) {
-        return `float (${String(value.value)})`;
-    }
-
     if (value instanceof ArrayValue) {
         return "an array";
     }
@@ -481,5 +414,5 @@ export function describeValue(value) {
         return "a block";
     }
 
-    return `a value of type ${quoteLiteral(typeof value)}`;
+    return describeNode(toNode(value, 0));
 }

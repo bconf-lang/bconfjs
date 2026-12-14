@@ -13,7 +13,6 @@ import {
     createBadStatement,
     createBlockLiteralNode,
     createBooleanLiteralNode,
-    createCommentNode,
     createDirectiveNode,
     createDocumentNode,
     createEmbeddedValueChunk,
@@ -30,7 +29,7 @@ import {
     createTextChunk,
     createVariableKeyComponent,
     createVariablePathNode,
-} from "../ast/builders.js";
+} from "../../test/nodes.ts";
 import type {
     DirectiveContext,
     DirectiveResult,
@@ -41,7 +40,7 @@ import type {
     ModifierFn,
     ResolvedValue,
 } from "./types.d.ts";
-import type { DocumentNode, Expression, KeyValueNode, VariablePathNode } from "../ast/index.d.ts";
+import type { DocumentNode, Expression, KeyValueNode, VariablePathNode } from "../parser/ast.d.ts";
 
 function delay(milliseconds: number): Promise<void> {
     return new Promise((resolve) => {
@@ -176,7 +175,7 @@ function makeEntry(name: string, value: Expression, start: number): KeyValueNode
 }
 
 function makeVariable(name: string, start: number): VariablePathNode {
-    return createVariablePathNode([createVariableKeyComponent(name, false, start)], start);
+    return createVariablePathNode([createVariableKeyComponent(name, start)], start);
 }
 
 describe("Documents", () => {
@@ -2379,7 +2378,6 @@ describe("Directives", () => {
                                                 [
                                                     createVariableKeyComponent(
                                                         "local",
-                                                        false,
                                                         ctx.loc.offset,
                                                     ),
                                                 ],
@@ -2469,7 +2467,6 @@ describe("Directives", () => {
                 ],
                 ["a spread", createSpreadNode(createIntLiteralNode(1, start), start), "spread"],
                 ["an identifier", createIdentifierNode("key", start), "identifier"],
-                ["a comment", createCommentNode("note", start), "comment"],
                 ["a bad expression", createBadExpression(start), "badExpression"],
                 ["a bad statement", createBadStatement(start), "badStatement"],
                 ["a number", 42, "a value of type `number`"],
@@ -2556,7 +2553,6 @@ describe("Directives", () => {
                                                 [
                                                     createVariableKeyComponent(
                                                         "$fromDirective",
-                                                        false,
                                                         ctx.loc.offset,
                                                     ),
                                                 ],
@@ -2592,7 +2588,6 @@ describe("Directives", () => {
                                                 [
                                                     createVariableKeyComponent(
                                                         "$fromDirective",
-                                                        false,
                                                         ctx.loc.offset,
                                                     ),
                                                 ],
@@ -2629,7 +2624,6 @@ describe("Directives", () => {
                                             [
                                                 createVariableKeyComponent(
                                                     "$fromDirective",
-                                                    false,
                                                     ctx.loc.offset,
                                                 ),
                                             ],

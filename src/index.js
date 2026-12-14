@@ -1,9 +1,9 @@
 /**
- * @import {DocumentNode} from "./ast/index.d.ts"
  * @import {
  *   EvaluatorOpts,
  *   ResolvedObject
  * } from "./eval/index.d.ts"
+ * @import {DocumentNode} from "./parser/ast.d.ts"
  */
 
 import { Evaluator } from "./eval/evaluator.js";

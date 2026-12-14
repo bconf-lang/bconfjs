@@ -1,4 +1,4 @@
-import type { DocumentNode } from "./ast/index.d.ts";
+import type { DocumentNode } from "./parser/ast.d.ts";
 import type { EvaluatorOpts, ResolvedObject } from "./eval/index.d.ts";
 
 export { BconfError } from "./diagnostics/index.js";

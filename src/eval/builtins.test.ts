@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { Parser } from "../parser/parser.js";
 import { Evaluator } from "./index.js";
-import type { Expression } from "../ast/index.d.ts";
+import type { Expression } from "../parser/ast.d.ts";
 import type { FileLoader, EvaluatorOpts } from "./types.d.ts";
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {

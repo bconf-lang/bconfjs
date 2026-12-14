@@ -1,5 +1,6 @@
 /* oxlint-disable no-await-in-loop -- evaluation is intentionally sequential to preserve document order */
 /**
+ * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {
  *   ArrayLiteralNode,
  *   AssignmentOperator,
@@ -16,10 +17,9 @@
  *   StringLiteralNode,
  *   VariableKeyComponent,
  *   VariablePathNode
- * } from "../ast/index.d.ts"
- * @import {SourceLocation} from "../diagnostics/index.d.ts"
+ * } from "../parser/ast.d.ts"
  * @import {
- *   ImportedFile,
+ *   Call,
  *   InternalDirectiveFn,
  *   PathSegment,
  *   Value
@@ -27,7 +27,6 @@
  * @import {MaybePromise} from "./types.d.ts"
  */
 
-import { createIdentifierNode, createVariableKeyComponent } from "../ast/builders.js";
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
@@ -42,63 +41,6 @@ import {
     own,
     primitiveToString,
 } from "./values.js";
-
-/** One call of a modifier or directive, and what it can do to the document it is in. */
-export class Call {
-    /** @type {ModifierNode | DirectiveNode} */ node;
-    /** @type {Scope} */ scope;
-
-    /**
-     * @param {ModifierNode | DirectiveNode} node
-     * @param {Scope} scope
-     */
-    constructor(node, scope) {
-        this.node = node;
-        this.scope = scope;
-    }
-
-    /** @returns {string} The function as it is written in error messages */
-    get name() {
-        return this.node.type === "modifier" ? `${this.node.name}()` : this.node.name;
-    }
-
-    /** @returns {SourceLocation} */
-    get loc() {
-        return this.scope.at(this.node);
-    }
-
-    /** @returns {Record<string, string | undefined>} */
-    get env() {
-        return this.scope.source.evaluator.env;
-    }
-
-    /**
-     * @param {Expression} expression
-     * @returns {MaybePromise<Value>}
-     */
-    evaluate(expression) {
-        return evaluate(expression, this.scope);
-    }
-
-    /**
-     * @param {string} specifier
-     * @returns {Promise<ImportedFile>}
-     */
-    evaluateFile(specifier) {
-        const { source } = this.scope;
-        return source.evaluator.run(specifier, source, () => this.loc);
-    }
-
-    /**
-     * Reads a key path from the document root, or returns `undefined` when it does not exist.
-     *
-     * @param {string} path
-     * @returns {Promise<Value | undefined>}
-     */
-    lookup(path) {
-        return lookup(path, this.node, this.scope, this.node.args[0]);
-    }
-}
 
 /**
  * @param {Statement[]} statements
@@ -305,7 +247,7 @@ async function evaluateModifier(node, scope) {
         throw new BconfError("eval.unknown-modifier", { name }, { loc: scope.at(node) });
     }
 
-    return modifier(await evaluateList(node.args, scope), new Call(node, scope));
+    return modifier(await evaluateList(node.args, scope), { node, scope });
 }
 
 /**
@@ -344,7 +286,7 @@ function callDirective(node, scope) {
         throw new BconfError("eval.unknown-directive", { name }, { loc: scope.at(node) });
     }
 
-    return directive(node.args, new Call(node, scope));
+    return directive(node.args, { node, scope });
 }
 
 /**
@@ -392,7 +334,7 @@ async function evaluateDirectiveStatement(node, scope) {
         }
 
         for (const [name, value] of result.variables ?? []) {
-            assign(scope, [createVariableKeyComponent(name, false, node.start)], "=", value);
+            assign(scope, [{ type: "variableKey", name, start: node.start }], "=", value);
         }
 
         return undefined;
@@ -485,7 +427,7 @@ async function resolveQuotedKeys(segments, scope) {
             throw new BconfError("eval.empty-key", {}, { loc: scope.at(segment) });
         }
 
-        path.push(createIdentifierNode(name, segment.start));
+        path.push({ type: "identifier", name, start: segment.start });
     }
 
     return path;
@@ -687,20 +629,19 @@ function missingSegment(value, segment, scope) {
  * Finds a key path from the document root. Returns `undefined` when it does not exist.
  *
  * @param {string} text
- * @param {{ start: number }} call Where to report an invalid path
- * @param {Scope} scope
+ * @param {Call} call
  * @param {Expression | SpreadNode | IdentifierNode} [written] Argument the path came from. If it is
  *   a string literal, an error points at the invalid character in it.
  * @returns {Promise<Value | undefined>}
  */
-export async function lookup(text, call, scope, written) {
+export async function lookup(text, { node, scope }, written) {
     const { evaluator, filename, locate, chain, root } = scope.source;
     /**
      * @param {number} offset Offset in the path
      * @returns {SourceLocation}
      */
     const locateInPath = (offset) =>
-        locate((written?.type === "string" ? sourceOffset(written, offset) : null) ?? call.start);
+        locate((written?.type === "string" ? sourceOffset(written, offset) : null) ?? node.start);
 
     let segments;
     try {

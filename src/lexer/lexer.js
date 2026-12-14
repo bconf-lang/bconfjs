@@ -1,10 +1,14 @@
 /**
- * @import {Diagnostic} from "../diagnostics/index.js"
+ * @import {
+ *   Diagnostic,
+ *   ErrorCode,
+ *   ErrorParams
+ * } from "../diagnostics/index.js"
  * @import {
  *   LexerOpts,
+ *   Quote,
  *   Token,
- *   TokenizeResult,
- *   TokenType
+ *   TokenizeResult
  * } from "./types.d.ts"
  */
 
@@ -13,51 +17,13 @@ import { LineIndex } from "../diagnostics/lines.js";
 import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
 
 const EOF = -1;
-const UNICODE_SHORT_ESCAPE_LENGTH = 4;
-const UNICODE_LONG_ESCAPE_LENGTH = 8;
-
-/** @satisfies {Record<TokenType, TokenType>} */
-export const TokenTypes = {
-    Illegal: "Illegal",
-    EOF: "EOF",
-    Text: "Text",
-    Boolean: "Boolean",
-    Null: "Null",
-    Integer: "Integer",
-    Float: "Float",
-    Identifier: "Identifier",
-    MutableVar: "MutableVar", // $mutable
-    ConstantVar: "ConstantVar", // $$constant
-    Directive: "Directive", // @directive
-    AssignOp: "AssignOp", // =
-    AppendOp: "AppendOp", // <<
-    ConditionalAssignmentOp: "ConditionalAssignmentOp", // ?=
-    Dot: "Dot", // .
-    Comma: "Comma", // ,
-    DollarLeftCurlyBrace: "DollarLeftCurlyBrace", // ${
-    LeftCurlyBrace: "LeftCurlyBrace", // {
-    RightCurlyBrace: "RightCurlyBrace", // }
-    LeftSquareBracket: "LeftSquareBracket", // [
-    RightSquareBracket: "RightSquareBracket", // ]
-    LeftParen: "LeftParen", // (
-    RightParen: "RightParen", // )
-    Newline: "Newline", // LF or CRLF
-    Semicolon: "Semicolon", // ;
-    Spread: "Spread", // ...
-    Pipe: "Pipe", // |
-    Arrow: "Arrow", // =>
-    Comment: "Comment", // //
-    DoubleQuote: "DoubleQuote", // "
-    TripleQuote: "TripleQuote", // """
-    EscapeSequence: "EscapeSequence", // \n, \t, \uXXXX, \UXXXXXXXX, etc.
-};
 
 /**
  * @param {string} s
  * @returns {number}
  */
 const cp = (s) => /** @type {number} */ (s.codePointAt(0));
-export const Char = Object.freeze({
+const Char = Object.freeze({
     Tab: cp("\t"),
     LF: cp("\n"),
     CR: cp("\r"),
@@ -91,20 +57,15 @@ export const Char = Object.freeze({
     UppercaseU: cp("U"),
 });
 
-const Keyword = Object.freeze({
-    True: "true",
-    False: "false",
-    Null: "null",
-});
-
 export class Lexer {
     /** @type {string} */ #input;
     /** @type {boolean} */ #recover;
-    /** @type {boolean} */ #comments;
     /** @type {string | undefined} */ #filename;
     /** @type {LineIndex} */ #lines;
-    /** @type {number} */ #offset = 0;
-    /** @type {ContextStack} */ #contextStack = new ContextStack();
+    /** @type {number} */ #offset;
+    /** @type {Quote | null} Opening quote of the string being read */ #quote = null;
+    /** @type {(Quote | null)[]} What `#quote` was around each open `{`, `${` and string */ #outer =
+        [];
     /** @type {Diagnostic[]} */ #diagnostics = [];
 
     /**
@@ -115,9 +76,9 @@ export class Lexer {
         this.#input = input;
         this.#lines = new LineIndex(input);
         this.#recover = opts.recover ?? false;
-        this.#comments = opts.comments ?? false;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
-        this.#skipByteOrderMark();
+        // Tokens keep offsets in the original text, so the mark is skipped instead of removed.
+        this.#offset = input.startsWith("\ufeff") ? 1 : 0;
     }
 
     /** @returns {Diagnostic[]} */
@@ -125,24 +86,12 @@ export class Lexer {
         return [...this.#diagnostics];
     }
 
-    /** Skips a single leading byte order mark without changing the original offsets. */
-    #skipByteOrderMark() {
-        if (this.#input.codePointAt(0) === 0xfeff) {
-            this.#offset = 1;
-        }
-    }
-
     /**
      * @param {number} offset
      * @returns {number}
      */
     #peek(offset = 0) {
-        const codepoint = this.#input.codePointAt(this.#offset + offset);
-        if (codepoint === undefined) {
-            return EOF;
-        }
-
-        return codepoint;
+        return this.#input.codePointAt(this.#offset + offset) ?? EOF;
     }
 
     /** @returns {number} */
@@ -165,19 +114,23 @@ export class Lexer {
     }
 
     /**
-     * @param {BconfError} error
+     * @template {ErrorCode} C
      * @param {string} literal
      * @param {number} offset
+     * @param {C} code
+     * @param {ErrorParams[C]} params
      * @returns {Token}
-     * @throws {BconfError}
      */
-    #illegalToken(error, literal, offset) {
+    #illegal(literal, offset, code, params) {
+        const loc = this.#lines.locationAt(offset);
+        const error = new BconfError(code, params, { loc, filename: this.#filename });
+
         if (!this.#recover) {
             throw error;
         }
 
         this.#diagnostics.push(error.toDiagnostic());
-        return this.#createToken(TokenTypes.Illegal, literal, offset);
+        return { type: "Illegal", literal, offset };
     }
 
     /**
@@ -185,56 +138,31 @@ export class Lexer {
      * @param {number} offset
      * @param {"string" | "comment"} [context]
      * @returns {Token}
-     * @throws {BconfError}
      */
-    #createIllegalToken(character, offset, context) {
-        return this.#illegalToken(
-            new BconfError(
-                "syntax.unexpected-character",
-                { character, context },
-                { loc: this.#lines.locationAt(offset), filename: this.#filename },
-            ),
+    #unexpected(character, offset, context) {
+        return this.#illegal(character, offset, "syntax.unexpected-character", {
             character,
-            offset,
-        );
+            context,
+        });
     }
 
-    /**
-     * @param {string} literal
-     * @param {string} sigil
-     * @param {number} offset
-     * @returns {Token}
-     * @throws {BconfError}
-     */
-    #createMissingNameToken(literal, sigil, offset) {
-        return this.#illegalToken(
-            new BconfError(
-                "syntax.missing-name",
-                { sigil },
-                { loc: this.#lines.locationAt(offset), filename: this.#filename },
-            ),
-            literal,
-            offset,
-        );
+    /** @param {Quote | null} quote */
+    #enter(quote) {
+        this.#outer.push(this.#quote);
+        this.#quote = quote;
     }
 
-    /**
-     * @param {TokenType} type
-     * @param {string} literal
-     * @param {number} offset
-     * @returns {Token}
-     */
-    #createToken(type, literal, offset) {
-        return { type, literal, offset };
+    #leave() {
+        this.#quote = this.#outer.pop() ?? null;
     }
 
     /**
      * @param {number} codepoint
-     * @param {LexerContext['stringDelim']} delim
+     * @param {Quote} delim
      * @returns {boolean}
      */
     #atStringDelimiter(codepoint, delim) {
-        if (delim === StringTypes.MultiLine) {
+        if (delim === "TripleQuote") {
             return (
                 codepoint === Char.DQuote &&
                 this.#peek(1) === Char.DQuote &&
@@ -263,11 +191,11 @@ export class Lexer {
         switch (this.#peek()) {
             case Char.LowercaseU:
                 this.#advance();
-                this.#readHexDigits(UNICODE_SHORT_ESCAPE_LENGTH);
+                this.#readHexDigits(4);
                 break;
             case Char.UppercaseU:
                 this.#advance();
-                this.#readHexDigits(UNICODE_LONG_ESCAPE_LENGTH);
+                this.#readHexDigits(8);
                 break;
             case EOF:
                 // Nothing left to consume so leave the token as just `\`.
@@ -278,20 +206,20 @@ export class Lexer {
         }
 
         const lit = this.#input.slice(offset, this.#offset);
-        return this.#createToken(TokenTypes.EscapeSequence, lit, offset);
+        return { type: "EscapeSequence", literal: lit, offset };
     }
 
-    /** @returns {Token} */
-    #readString() {
+    /**
+     * @param {Quote} delim
+     * @returns {Token}
+     */
+    #readString(delim) {
         const offset = this.#offset;
-        const delim = this.#contextStack.current.stringDelim;
 
         while (true) {
             const char = this.#peek();
             if (this.#atStringDelimiter(char, delim) || char === EOF) {
-                // Prevent creating an additional empty TokenText token when reaching the end
-                // of the comment, otherwise if there was text before reaching the end, it will
-                // be returned properly
+                // There is no text left before the end, so there is no empty text token either.
                 if (this.#offset === offset) {
                     return this.#readToken();
                 }
@@ -313,13 +241,13 @@ export class Lexer {
                     break;
                 }
 
-                this.#contextStack.push(LexerMode.Default, StringTypes.None);
+                this.#enter(null);
                 this.#advance();
                 this.#advance();
-                return this.#createToken(TokenTypes.DollarLeftCurlyBrace, "${", offset);
+                return { type: "DollarLeftCurlyBrace", literal: "${", offset };
             }
 
-            if (delim === StringTypes.MultiLine && char === Char.CR && this.#peek(1) === Char.LF) {
+            if (delim === "TripleQuote" && char === Char.CR && this.#peek(1) === Char.LF) {
                 this.#advance();
                 continue;
             }
@@ -331,14 +259,14 @@ export class Lexer {
 
                 this.#advance();
                 const lit = this.#input.slice(offset, this.#offset);
-                return this.#createIllegalToken(lit, offset, "string");
+                return this.#unexpected(lit, offset, "string");
             }
 
             this.#advance();
         }
 
         const lit = this.#input.slice(offset, this.#offset);
-        return this.#createToken(TokenTypes.Text, lit, offset);
+        return { type: "Text", literal: lit, offset };
     }
 
     /**
@@ -357,56 +285,26 @@ export class Lexer {
         return false;
     }
 
-    /** @returns {Token} */
-    #readComment() {
-        const offset = this.#offset;
-
-        while (true) {
-            const char = this.#peek();
-            if (this.#isNewline(char) || char === EOF) {
-                this.#contextStack.pop();
-                // Prevent creating an additional empty TokenText token when reaching the end
-                // of the comment, otherwise if there was text before reaching the end, it will
-                // be returned properly
-                if (this.#offset === offset) {
-                    return this.#readToken();
-                }
-
-                break;
-            }
-
-            if (!isAllowedCommentChar(char)) {
-                if (this.#offset > offset) {
-                    break;
-                }
-
-                this.#advance();
-                const lit = this.#input.slice(offset, this.#offset);
-                return this.#createIllegalToken(lit, offset, "comment");
-            }
-
-            this.#advance();
-        }
-
-        const lit = this.#input.slice(offset, this.#offset);
-        return this.#createToken(TokenTypes.Text, lit, offset);
-    }
-
-    /** Reads a comment without creating tokens. Invalid characters in it are still errors. */
-    #skipComment() {
+    /**
+     * @param {number} offset
+     * @returns {Token}
+     */
+    #readComment(offset) {
         let char = this.#peek();
 
         while (char !== EOF && !this.#isNewline(char)) {
-            const offset = this.#offset;
+            const start = this.#offset;
             this.#advance();
 
             if (!isAllowedCommentChar(char)) {
-                const literal = this.#input.slice(offset, this.#offset);
-                this.#createIllegalToken(literal, offset, "comment");
+                const literal = this.#input.slice(start, this.#offset);
+                this.#unexpected(literal, start, "comment");
             }
 
             char = this.#peek();
         }
+
+        return { type: "Comment", literal: this.#input.slice(offset, this.#offset), offset };
     }
 
     /** @returns {string} */
@@ -440,67 +338,62 @@ export class Lexer {
         if (isIdentifierChar(this.#peek())) {
             const ident = this.#readIdentifier();
 
-            if (ident === Keyword.True || ident === Keyword.False) {
-                return this.#createToken(TokenTypes.Boolean, ident, offset);
+            if (ident === "true" || ident === "false") {
+                return { type: "Boolean", literal: ident, offset };
             }
 
-            if (ident === Keyword.Null) {
-                return this.#createToken(TokenTypes.Null, ident, offset);
+            if (ident === "null") {
+                return { type: "Null", literal: ident, offset };
             }
 
             // Numbers start with a sign or digit, so most identifiers skip the slower regex.
             if (ident.charCodeAt(0) <= 0x39 && VALID_NUMBER_REGEX.test(ident)) {
-                /** @type {TokenType} */
-                let numTokenType = TokenTypes.Integer;
-                if (isFloatNumberSource(ident)) {
-                    numTokenType = TokenTypes.Float;
-                }
-
-                return this.#createToken(numTokenType, ident, offset);
+                const type = isFloatNumberSource(ident) ? "Float" : "Integer";
+                return { type, literal: ident, offset };
             }
 
-            return this.#createToken(TokenTypes.Identifier, ident, offset);
+            return { type: "Identifier", literal: ident, offset };
         }
 
         const char = this.#advance();
 
         switch (char) {
             case EOF:
-                return this.#createToken(TokenTypes.EOF, "", offset);
+                return { type: "EOF", literal: "", offset };
 
             // Operators
             case Char.Equals:
                 if (this.#peek() === Char.GreaterThan) {
                     this.#advance();
-                    return this.#createToken(TokenTypes.Arrow, "=>", offset);
+                    return { type: "Arrow", literal: "=>", offset };
                 }
-                return this.#createToken(TokenTypes.AssignOp, "=", offset);
+                return { type: "AssignOp", literal: "=", offset };
             case Char.Question:
                 if (this.#peek() === Char.Equals) {
                     this.#advance();
-                    return this.#createToken(TokenTypes.ConditionalAssignmentOp, "?=", offset);
+                    return { type: "ConditionalAssignmentOp", literal: "?=", offset };
                 }
-                return this.#createIllegalToken("?", offset);
+                return this.#unexpected("?", offset);
             case Char.LessThan:
                 if (this.#peek() === Char.LessThan) {
                     this.#advance();
-                    return this.#createToken(TokenTypes.AppendOp, "<<", offset);
+                    return { type: "AppendOp", literal: "<<", offset };
                 }
-                return this.#createIllegalToken("<", offset);
+                return this.#unexpected("<", offset);
 
             // Delimiters
             case Char.LF:
-                return this.#createToken(
-                    TokenTypes.Newline,
-                    this.#input.slice(offset, this.#offset),
+                return {
+                    type: "Newline",
+                    literal: this.#input.slice(offset, this.#offset),
                     offset,
-                );
+                };
             case Char.Semicolon:
-                return this.#createToken(TokenTypes.Semicolon, ";", offset);
+                return { type: "Semicolon", literal: ";", offset };
             case Char.Comma:
-                return this.#createToken(TokenTypes.Comma, ",", offset);
+                return { type: "Comma", literal: ",", offset };
             case Char.Pipe:
-                return this.#createToken(TokenTypes.Pipe, "|", offset);
+                return { type: "Pipe", literal: "|", offset };
 
             case Char.LCurlyBrace:
                 // Always pushing a default context when encountering blocks to account for deeply
@@ -512,105 +405,73 @@ export class Lexer {
                 // eg. `"${mod({ foo = bar })} string` this has a modifier which has a block as the argument. Without
                 // this additional context, the closing brace for the block is treated as the closing brace
                 // as the embedded value, so `)} string` becomes the remaining string content and not ` string`
-                this.#contextStack.push(LexerMode.Default, StringTypes.None);
-                return this.#createToken(TokenTypes.LeftCurlyBrace, "{", offset);
+                this.#enter(null);
+                return { type: "LeftCurlyBrace", literal: "{", offset };
             case Char.RCurlyBrace:
                 // Always popping here to account for the end of embedded values in strings and blocks
-                this.#contextStack.pop();
-                return this.#createToken(TokenTypes.RightCurlyBrace, "}", offset);
+                this.#leave();
+                return { type: "RightCurlyBrace", literal: "}", offset };
             case Char.LSquareBracket:
-                return this.#createToken(TokenTypes.LeftSquareBracket, "[", offset);
+                return { type: "LeftSquareBracket", literal: "[", offset };
             case Char.RSquareBracket:
-                return this.#createToken(TokenTypes.RightSquareBracket, "]", offset);
+                return { type: "RightSquareBracket", literal: "]", offset };
             case Char.LParen:
-                return this.#createToken(TokenTypes.LeftParen, "(", offset);
+                return { type: "LeftParen", literal: "(", offset };
             case Char.RParen:
-                return this.#createToken(TokenTypes.RightParen, ")", offset);
+                return { type: "RightParen", literal: ")", offset };
             case Char.ForwardSlash:
                 if (this.#peek() === Char.ForwardSlash) {
-                    this.#advance();
-                    if (!this.#comments) {
-                        this.#skipComment();
-                        return this.#readToken();
-                    }
-                    this.#contextStack.push(LexerMode.Comment, StringTypes.None);
-                    return this.#createToken(TokenTypes.Comment, "//", offset);
+                    return this.#readComment(offset);
                 }
-                return this.#createIllegalToken("/", offset);
+                return this.#unexpected("/", offset);
 
             case Char.DQuote:
-                /** @type {TokenType} */
-                let tokenType = TokenTypes.DoubleQuote;
-                /** @type {LexerContext['stringDelim']} */
-                let delim = StringTypes.SingleLine;
-                if (this.#peek() === Char.DQuote && this.#peek(1) === Char.DQuote) {
-                    this.#advance();
-                    this.#advance();
-                    tokenType = TokenTypes.TripleQuote;
-                    delim = StringTypes.MultiLine;
+                const isTriple = this.#peek() === Char.DQuote && this.#peek(1) === Char.DQuote;
+                const type = isTriple ? "TripleQuote" : "DoubleQuote";
+                if (isTriple) {
+                    this.#offset += 2;
                 }
 
-                const currContext = this.#contextStack.current;
-                if (currContext.mode === LexerMode.String && currContext.stringDelim === delim) {
-                    this.#contextStack.pop();
+                if (this.#quote === type) {
+                    this.#leave();
                 } else {
-                    this.#contextStack.push(LexerMode.String, delim);
+                    this.#enter(type);
                 }
 
-                return this.#createToken(
-                    tokenType,
-                    tokenType === TokenTypes.DoubleQuote ? `"` : `"""`,
-                    offset,
-                );
+                return { type, literal: isTriple ? `"""` : `"`, offset };
 
-            case Char.Dollar:
-                if (this.#peek() === Char.Dollar) {
-                    this.#advance();
-                    if (isIdentifierChar(this.#peek())) {
-                        const ident = this.#readIdentifier();
-                        return this.#createToken(TokenTypes.ConstantVar, `$$${ident}`, offset);
-                    }
+            case Char.Dollar: {
+                const sigil = this.#peek() === Char.Dollar ? "$$" : "$";
+                this.#offset = offset + sigil.length;
 
-                    return this.#createMissingNameToken("$$", "$", offset);
-                }
-
-                if (isIdentifierChar(this.#peek())) {
-                    const ident = this.#readIdentifier();
-                    return this.#createToken(TokenTypes.MutableVar, `$${ident}`, offset);
-                }
-
-                return this.#createMissingNameToken("$", "$", offset);
+                return isIdentifierChar(this.#peek())
+                    ? { type: "Variable", literal: sigil + this.#readIdentifier(), offset }
+                    : this.#illegal(sigil, offset, "syntax.missing-name", { sigil: "$" });
+            }
 
             case Char.At:
                 if (isIdentifierChar(this.#peek())) {
                     const ident = this.#readIdentifier();
-                    return this.#createToken(TokenTypes.Directive, `@${ident}`, offset);
+                    return { type: "Directive", literal: `@${ident}`, offset };
                 }
 
-                return this.#createMissingNameToken("@", "@", offset);
+                return this.#illegal("@", offset, "syntax.missing-name", { sigil: "@" });
 
             case Char.Dot:
                 if (this.#peek() === Char.Dot && this.#peek(1) === Char.Dot) {
                     this.#advance();
                     this.#advance();
-                    return this.#createToken(TokenTypes.Spread, "...", offset);
+                    return { type: "Spread", literal: "...", offset };
                 }
-                return this.#createToken(TokenTypes.Dot, ".", offset);
+                return { type: "Dot", literal: ".", offset };
         }
 
-        return this.#createIllegalToken(String.fromCodePoint(char), offset);
+        return this.#unexpected(String.fromCodePoint(char), offset);
     }
 
     /** @returns {Token} */
     nextToken() {
-        switch (this.#contextStack.current.mode) {
-            case LexerMode.String:
-                return this.#readString();
-            case LexerMode.Comment:
-                return this.#readComment();
-            default:
-                return this.#readToken();
-        }
+        return this.#quote === null ? this.#readToken() : this.#readString(this.#quote);
     }
 
     /** @returns {TokenizeResult} */
@@ -627,46 +488,6 @@ export class Lexer {
         }
 
         return { tokens, diagnostics: this.diagnostics };
-    }
-}
-
-const StringTypes = Object.freeze({
-    None: -1,
-    SingleLine: 0,
-    MultiLine: 1,
-});
-
-const LexerMode = Object.freeze({
-    Default: 0,
-    String: 1,
-    Comment: 2,
-});
-
-/**
- * @typedef {{
- *     mode: (typeof LexerMode)[keyof typeof LexerMode];
- *     stringDelim: (typeof StringTypes)[keyof typeof StringTypes];
- * }} LexerContext
- */
-
-/** @type {Readonly<LexerContext>} */
-const DEFAULT_CONTEXT = { mode: LexerMode.Default, stringDelim: StringTypes.None };
-
-class ContextStack {
-    /** @type {Readonly<LexerContext>} */ current = DEFAULT_CONTEXT;
-    /** @type {Readonly<LexerContext>[]} Contexts around the current one */ #outer = [];
-
-    /**
-     * @param {LexerContext["mode"]} mode
-     * @param {LexerContext["stringDelim"]} delim
-     */
-    push(mode, delim) {
-        this.#outer.push(this.current);
-        this.current = { mode, stringDelim: delim };
-    }
-
-    pop() {
-        this.current = this.#outer.pop() ?? DEFAULT_CONTEXT;
     }
 }
 
@@ -714,12 +535,12 @@ function isIdentifierChar(codepoint) {
 
 /**
  * @param {number} codepoint
- * @param {number} type
+ * @param {Quote} type
  * @returns {boolean}
  */
 function isAllowedStringChar(codepoint, type) {
     return (
-        (type === StringTypes.MultiLine && (codepoint === Char.Tab || codepoint === Char.LF)) ||
+        (type === "TripleQuote" && (codepoint === Char.Tab || codepoint === Char.LF)) ||
         codepoint === 0x20 ||
         codepoint === 0x21 ||
         (codepoint >= 0x23 && codepoint <= 0x5b) ||

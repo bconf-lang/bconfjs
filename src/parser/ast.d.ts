@@ -1,7 +1,11 @@
+/*
+ * Nodes are written as object literals. Keep their properties in the order they have here, with
+ * `start` after them, so that V8 gives every node of a type the same shape.
+ */
+
 export type DocumentNode = NodeRange & {
     type: "doc";
     body: Statement[];
-    comments?: CommentNode[];
     /** The source text the offsets refer to. */
     source: string;
     /** The filename the document was parsed with, when one was given. */
@@ -45,23 +49,7 @@ export type KeyComponent =
     | StringLiteralNode
     | BadExpression;
 
-export type InnerCommentableNode =
-    | BlockLiteralNode
-    | ArrayLiteralNode
-    | ModifierNode
-    | ResolverNode
-    | ResolverBranchNode
-    | IndexKeyComponent
-    | EmbeddedValueChunk;
-
 export type StringChunk = TextChunk | EmbeddedValueChunk | EscapeSequenceChunk | BadExpression;
-
-export type CommentNode = NodeRange & {
-    type: "comment";
-    text: string;
-    /** Whether the comment contained characters that are not allowed in comments. */
-    invalid?: boolean;
-};
 
 export type AssignmentOperator = "=" | "?=" | "<<";
 
@@ -75,23 +63,17 @@ export type KeyValueNode = NodeRange & {
     op: AssignmentOperator | null;
     /** The assigned value. `null` only for a standalone key (`a`), which means `true`. */
     value: Expression | null;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type DirectiveNode = NodeRange & {
     type: "directive";
     name: string;
     args: (IdentifierNode | Expression)[];
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type SpreadNode = NodeRange & {
     type: "spread";
     source: Expression;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type KeyPathNode = NodeRange & {
@@ -102,52 +84,36 @@ export type KeyPathNode = NodeRange & {
 export type BlockLiteralNode = NodeRange & {
     type: "block";
     body: Statement[];
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
-    innerComments?: CommentNode[];
 };
 
 export type ArrayLiteralNode = NodeRange & {
     type: "array";
     values: (Expression | SpreadNode)[];
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
-    innerComments?: CommentNode[];
 };
 
 export type IntLiteralNode = NodeRange & {
     type: "int";
     value: number;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type FloatLiteralNode = NodeRange & {
     type: "float";
     value: number;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type BooleanLiteralNode = NodeRange & {
     type: "boolean";
     value: boolean;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type NullLiteralNode = NodeRange & {
     type: "null";
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type StringLiteralNode = NodeRange & {
     type: "string";
     chunks: StringChunk[];
     isMulti: boolean;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type TextChunk = NodeRange & {
@@ -158,7 +124,6 @@ export type TextChunk = NodeRange & {
 export type EmbeddedValueChunk = NodeRange & {
     type: "embeddedValueChunk";
     value: Expression;
-    innerComments?: CommentNode[];
 };
 
 export type EscapeSequenceChunk = NodeRange & {
@@ -169,67 +134,44 @@ export type EscapeSequenceChunk = NodeRange & {
 export type VariablePathNode = NodeRange & {
     type: "variable";
     segments: KeyComponent[];
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type ModifierNode = NodeRange & {
     type: "modifier";
     name: string;
     args: (Expression | SpreadNode)[];
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
-    innerComments?: CommentNode[];
 };
 
 export type ResolverNode = NodeRange & {
     type: "resolver";
     branches: ResolverBranchNode[];
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
-    innerComments?: CommentNode[];
 };
 
 export type ResolverBranchNode = NodeRange & {
     type: "resolverBranch";
     condition?: Expression;
     value: Expression;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
-    innerComments?: CommentNode[];
 };
 
 export type IdentifierNode = NodeRange & {
     type: "identifier";
     name: string;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type VariableKeyComponent = NodeRange & {
     type: "variableKey";
     name: string;
-    isConstant: boolean;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type IndexKeyComponent = NodeRange & {
     type: "indexKey";
     index: number;
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
-    innerComments?: CommentNode[];
 };
 
 export type BadStatement = NodeRange & {
     type: "badStatement";
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };
 
 export type BadExpression = NodeRange & {
     type: "badExpression";
-    leadingComments?: CommentNode[];
-    trailingComments?: CommentNode[];
 };

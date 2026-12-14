@@ -17,7 +17,7 @@ export { BconfError } from "./diagnostics/errors.js";
  * @returns {DocumentNode}
  */
 function parse(source, opts) {
-    return new Parser(source, { filename: opts?.filename }).parseDocument();
+    return new Parser(source, { filename: opts?.filename }).parse().document;
 }
 
 /**
@@ -27,7 +27,8 @@ function parse(source, opts) {
  * @returns {Promise<T>}
  */
 async function evaluate(document, opts) {
-    return new Evaluator(opts).evaluate(document);
+    const { result } = await new Evaluator(opts).evaluate(document);
+    return result;
 }
 
 /**
@@ -37,7 +38,8 @@ async function evaluate(document, opts) {
  * @returns {Promise<T>}
  */
 async function load(specifier, opts) {
-    return new Evaluator(opts).load(specifier);
+    const { result } = await new Evaluator(opts).load(specifier);
+    return result;
 }
 
 export default Object.freeze({ parse, evaluate, load });

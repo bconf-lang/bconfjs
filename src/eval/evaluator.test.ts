@@ -50,12 +50,13 @@ function delay(milliseconds: number): Promise<void> {
 }
 
 function parse(source: string): DocumentNode {
-    return new Parser(source).parseDocument();
+    return new Parser(source).parse().document;
 }
 
 async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
     const document = parse(source);
-    return new Evaluator(opts).evaluate(document);
+    const { result } = await new Evaluator(opts).evaluate(document);
+    return result;
 }
 
 // Parses source text with both stages recovering, the way the old recovering `parse` did.
@@ -64,8 +65,7 @@ function parseRecovering(input: string): {
     diagnostics: Diagnostic[];
 } {
     const parser = new Parser(input, { recover: true });
-    const document = parser.parseDocument();
-    const diagnostics = parser.diagnostics;
+    const { document, diagnostics } = parser.parse();
     diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
     return { document, diagnostics };
 }
@@ -86,7 +86,8 @@ function makeLoader(files: Record<string, string>): FileLoader {
 
 // Options with an `@part` directive that returns `source` parsed as a document.
 function returningDocument(source: string, filename?: string): EvaluatorOpts {
-    const document = new Parser(source, filename === undefined ? {} : { filename }).parseDocument();
+    const document = new Parser(source, filename === undefined ? {} : { filename }).parse()
+        .document;
     return { filename: "/main.bconf", directives: { part: () => document } };
 }
 
@@ -190,8 +191,8 @@ describe("File evaluation", () => {
     test("reparses a file when the loader returns different source", async () => {
         const evaluator = new Evaluator({ loadFile: makeSequenceLoader(["v = 1", "v = 2"]) });
 
-        expect(await evaluator.load("config")).toStrictEqual({ v: 1 });
-        expect(await evaluator.load("config")).toStrictEqual({ v: 2 });
+        expect((await evaluator.load("config")).result).toStrictEqual({ v: 1 });
+        expect((await evaluator.load("config")).result).toStrictEqual({ v: 2 });
     });
 
     test("decodes bytes from a loader as strict UTF-8", async () => {
@@ -205,8 +206,8 @@ describe("File evaluation", () => {
             loadFile: (id): LoadedFile => ({ id, source: files[id] ?? "" }),
         });
 
-        expect(await evaluator.load("text")).toStrictEqual({ name: "é😀" });
-        expect(await evaluator.load("bom")).toStrictEqual({ a: 1 });
+        expect((await evaluator.load("text")).result).toStrictEqual({ name: "é😀" });
+        expect((await evaluator.load("bom")).result).toStrictEqual({ a: 1 });
 
         // Only one BOM is allowed, so the second one must reach the lexer.
         const doubleBom = await getRejection(evaluator.load("doubleBom"));
@@ -221,7 +222,7 @@ describe("File evaluation", () => {
         const document = parse('first = @import "/v"\nsecond = @import "/v"');
         const loadFile = makeSequenceLoader(["v = 1", "v = 2"]);
 
-        expect(await new Evaluator({ loadFile }).evaluate(document)).toStrictEqual({
+        expect((await new Evaluator({ loadFile }).evaluate(document)).result).toStrictEqual({
             first: { v: 1 },
             second: { v: 2 },
         });
@@ -245,10 +246,10 @@ describe("File evaluation", () => {
             },
         });
 
-        expect(await evaluator.load("/main")).toStrictEqual({ value: 3 });
+        expect((await evaluator.load("/main")).result).toStrictEqual({ value: 3 });
         expect(calls).toBe(3);
 
-        expect(await evaluator.load("/main")).toStrictEqual({ value: 6 });
+        expect((await evaluator.load("/main")).result).toStrictEqual({ value: 6 });
         expect(calls).toBe(6);
     });
 
@@ -265,10 +266,10 @@ describe("File evaluation", () => {
             },
         });
 
-        expect(await evaluator.load("file")).toStrictEqual({ value: 1 });
+        expect((await evaluator.load("file")).result).toStrictEqual({ value: 1 });
 
         source = "value = 7";
-        expect(await evaluator.load("file")).toStrictEqual({ value: 7 });
+        expect((await evaluator.load("file")).result).toStrictEqual({ value: 7 });
         expect(calls).toBe(1);
     });
 
@@ -282,7 +283,9 @@ describe("File evaluation", () => {
             loadFile: makeLoader({ "/many": source }),
         });
 
-        const result = await evaluator.evaluate<Record<string, number>>(parse('@import "/many"'));
+        const { result } = await evaluator.evaluate<Record<string, number>>(
+            parse('@import "/many"'),
+        );
 
         expect(Object.keys(result)).toHaveLength(keys);
         expect(result.key0).toBe(0);
@@ -321,8 +324,8 @@ describe("File evaluation", () => {
 
         const [first, second] = await Promise.all([evaluator.load("a"), evaluator.load("b")]);
 
-        expect(first).toStrictEqual({ shared: true, a: 1 });
-        expect(second).toStrictEqual({ shared: true, b: 1 });
+        expect(first.result).toStrictEqual({ shared: true, a: 1 });
+        expect(second.result).toStrictEqual({ shared: true, b: 1 });
     });
 
     test("evaluates the same file concurrently from a directive", async () => {
@@ -351,7 +354,7 @@ describe("File evaluation", () => {
             },
         };
 
-        expect(await new Evaluator(opts).evaluate(parse("value = @twice"))).toStrictEqual({
+        expect((await new Evaluator(opts).evaluate(parse("value = @twice"))).result).toStrictEqual({
             value: 2,
         });
     });
@@ -362,14 +365,14 @@ describe("File evaluation", () => {
             loadFile: makeLoader({ "/a": "a = 1" }),
         });
 
-        expect(await evaluator.load("/a")).toStrictEqual({ a: 1 });
+        expect((await evaluator.load("/a")).result).toStrictEqual({ a: 1 });
     });
 
     test("uses the filename remembered by the parsed document", async () => {
         const froms: (string | undefined)[] = [];
         const document = new Parser('@import "./child.bconf"\nwho = name()', {
             filename: "/dir/main.bconf",
-        }).parseDocument();
+        }).parse().document;
         const evaluator = new Evaluator({
             loadFile: (specifier, from): LoadedFile => {
                 froms.push(from);
@@ -380,7 +383,7 @@ describe("File evaluation", () => {
             },
         });
 
-        expect(await evaluator.evaluate(document)).toStrictEqual({
+        expect((await evaluator.evaluate(document)).result).toStrictEqual({
             a: 1,
             who: "/dir/main.bconf",
         });
@@ -391,7 +394,7 @@ describe("File evaluation", () => {
         const froms: (string | undefined)[] = [];
         const document = new Parser('@import "./child.bconf"', {
             filename: "/dir/main.bconf",
-        }).parseDocument();
+        }).parse().document;
 
         await new Evaluator({
             filename: "/other/main.bconf",
@@ -415,10 +418,10 @@ describe("File evaluation", () => {
         });
 
         await evaluator.evaluate(
-            new Parser('@import "./child.bconf"', { filename: "/one/main" }).parseDocument(),
+            new Parser('@import "./child.bconf"', { filename: "/one/main" }).parse().document,
         );
         await evaluator.evaluate(
-            new Parser('@import "./child.bconf"', { filename: "/two/main" }).parseDocument(),
+            new Parser('@import "./child.bconf"', { filename: "/two/main" }).parse().document,
         );
 
         await evaluator.load("/three");
@@ -437,7 +440,9 @@ describe("File evaluation", () => {
             },
         });
 
-        expect(await evaluator.load(new URL("file:///dir/child.bconf"))).toStrictEqual({ a: 1 });
+        expect((await evaluator.load(new URL("file:///dir/child.bconf"))).result).toStrictEqual({
+            a: 1,
+        });
         expect(calls).toStrictEqual([["file:///dir/child.bconf", filename.href]]);
     });
 
@@ -470,16 +475,16 @@ describe("File evaluation", () => {
         expect(error.filename).toBe("/a");
     });
 
-    test("exposes the variables exported with @export after evaluate", async () => {
+    test("returns the variables exported with @export from evaluate", async () => {
         const document = parse('$$host = "localhost"\n@export { $$host }');
-        const evaluator = new Evaluator();
 
-        expect(await evaluator.evaluate(document)).toStrictEqual({});
-        expect([...evaluator.exports.keys()]).toStrictEqual(["$$host"]);
-        expect(evaluator.exports.get("$$host")).toBe("localhost");
+        expect(await new Evaluator().evaluate(document)).toStrictEqual({
+            result: {},
+            exports: new Map([["$$host", "localhost"]]),
+        });
     });
 
-    test("exposes the variables exported with @export after load", async () => {
+    test("returns the variables exported with @export from load", async () => {
         const evaluator = new Evaluator({
             loadFile: (): LoadedFile => ({
                 id: "entry",
@@ -487,18 +492,20 @@ describe("File evaluation", () => {
             }),
         });
 
-        expect(await evaluator.load("entry")).toStrictEqual({});
-        expect([...evaluator.exports.keys()]).toStrictEqual(["$$host"]);
+        expect(await evaluator.load("entry")).toStrictEqual({
+            result: {},
+            exports: new Map([["$$host", "localhost"]]),
+        });
     });
 
-    test("clears the exports on the next evaluate", async () => {
+    test("starts every evaluate without exports", async () => {
         const evaluator = new Evaluator();
 
-        await evaluator.evaluate(parse('$$host = "localhost"\n@export { $$host }'));
-        expect(evaluator.exports.size).toBe(1);
+        const first = await evaluator.evaluate(parse('$$host = "localhost"\n@export { $$host }'));
+        const second = await evaluator.evaluate(parse("a = 1"));
 
-        await evaluator.evaluate(parse("a = 1"));
-        expect(evaluator.exports.size).toBe(0);
+        expect(first.exports.size).toBe(1);
+        expect(second.exports.size).toBe(0);
     });
 
     test("evaluates two documents at once without sharing variables or exports", async () => {
@@ -530,14 +537,14 @@ describe("File evaluation", () => {
         const second = evaluator.evaluate(parse(source.replace("NAME", "second")));
         const [a, b] = await Promise.all([first, second]);
 
-        expect(a["name"]).toBe("first");
-        expect(b["name"]).toBe("second");
+        expect(a.result["name"]).toBe("first");
+        expect(a.exports).toStrictEqual(new Map([["$name", "first"]]));
+        expect(b.result["name"]).toBe("second");
+        expect(b.exports).toStrictEqual(new Map([["$name", "second"]]));
 
-        const held = [Number(a["held"]), Number(b["held"])];
+        const held = [Number(a.result["held"]), Number(b.result["held"])];
         expect(held).toContain(1);
         expect(held).toContain(2);
-        expect(evaluator.exports.size).toBe(1);
-        expect(["first", "second"]).toContain(evaluator.exports.get("$name"));
     });
 });
 
@@ -1011,7 +1018,7 @@ describe("Variables", () => {
 
     test("locates an undefined variable at its start with end positions on", async () => {
         const source = "value = $missing";
-        const document = new Parser(source, { endPositions: true }).parseDocument();
+        const document = new Parser(source, { endPositions: true }).parse().document;
 
         const error = await getRejection(new Evaluator().evaluate(document));
 
@@ -1137,7 +1144,7 @@ describe("Variables", () => {
 
         const evaluator = new Evaluator({ loadFile: makeLoader(files) });
 
-        expect(await evaluator.load("/main")).toStrictEqual({
+        expect((await evaluator.load("/main")).result).toStrictEqual({
             one: { list: [1, 2], port: 443 },
             two: { list: [1], port: 80 },
         });
@@ -2251,11 +2258,12 @@ describe("Directives", () => {
             test("shares the root, variables and exports of the calling document", async () => {
                 const part = '$$shared = $base\n@export { $$shared }\ncopy = ref("a")';
                 const evaluator = new Evaluator(returningDocument(part, "/dir/part.bconf"));
+                const { result, exports } = await evaluator.evaluate(
+                    parse("$base = 2\na = 1\n@part\nb = $$shared"),
+                );
 
-                expect(
-                    await evaluator.evaluate(parse("$base = 2\na = 1\n@part\nb = $$shared")),
-                ).toStrictEqual({ a: 1, copy: 1, b: 2 });
-                expect(evaluator.exports).toStrictEqual(new Map([["$$shared", 2]]));
+                expect(result).toStrictEqual({ a: 1, copy: 1, b: 2 });
+                expect(exports).toStrictEqual(new Map([["$$shared", 2]]));
             });
 
             test.each([

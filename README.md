@@ -150,13 +150,21 @@ Parse with recovery and collect every diagnostic:
 import { Parser } from "bconfjs/parser";
 
 const parser = new Parser(source, { recover: true, endPositions: true });
-const document = parser.parseDocument();
-const diagnostics = parser.diagnostics;
+const { document, tokens, diagnostics } = parser.parse();
 ```
 
-`parser.diagnostics` holds the lexer's diagnostics followed by the parser's own.
-An error's `loc` is always the start of a token.
-`parser.tokens` holds the tokens of the last parse, for tools such as syntax highlighters.
+`diagnostics` holds the lexer's diagnostics followed by the parser's own. An error's `loc` is always
+the start of a token. `tokens` holds every token, for tools such as syntax highlighters.
+
+Evaluate a document and get the variables it exports:
+
+```js
+import { Evaluator } from "bconfjs/eval";
+
+const { result, exports } = await new Evaluator().evaluate(document);
+```
+
+`evaluator.load(path)` returns the same for a file.
 
 Read tokens one at a time:
 

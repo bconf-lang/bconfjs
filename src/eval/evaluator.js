@@ -1,8 +1,5 @@
 /**
- * @import {
- *   BlockLiteralNode,
- *   DocumentNode
- * } from "../ast/index.d.ts"
+ * @import {DocumentNode} from "../ast/index.d.ts"
  * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {
  *   ImportedFile,
@@ -10,11 +7,10 @@
  *   InternalModifierFn
  * } from "./internal.d.ts"
  * @import {
+ *   Evaluation,
  *   EvaluatorOpts,
- *   FileEvaluation,
  *   FileLoader,
- *   ResolvedObject,
- *   ResolvedValue
+ *   ResolvedObject
  * } from "./types.d.ts"
  */
 
@@ -26,7 +22,14 @@ import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { evaluateStatements } from "./evaluate.js";
 import { adaptDirective, adaptModifier } from "./functions.js";
 import { Scope, Source } from "./scope.js";
-import { toNode, toPlain } from "./values.js";
+import { toPlain } from "./values.js";
+
+/**
+ * A file that is loaded directly is not named in any document.
+ *
+ * @returns {SourceLocation}
+ */
+const NOWHERE = () => ({ offset: 0, row: 1, col: 1 });
 
 // `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -45,7 +48,6 @@ export class Evaluator {
     /** @type {string | undefined} */ #filename;
     /** @type {FileLoader | null} */ #loadFile;
     /** @type {Map<string, DocumentNode>} */ #documents = new Map();
-    /** @type {ReadonlyMap<string, ResolvedValue>} */ exports = new Map();
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
@@ -67,12 +69,12 @@ export class Evaluator {
      *
      * @template {object} [T=ResolvedObject]
      * @param {DocumentNode} document
-     * @returns {Promise<T>}
+     * @returns {Promise<Evaluation<T>>}
      */
     async evaluate(document) {
         const filename = this.#filename ?? document.filename;
         const source = this.#source(document, filename, filename === undefined ? [] : [filename]);
-        return source.attribute(async () => this.#finish(await evaluateDocument(document, source)));
+        return source.attribute(async () => plain(await evaluateDocument(document, source)));
     }
 
     /**
@@ -80,26 +82,11 @@ export class Evaluator {
      *
      * @template {object} [T=ResolvedObject]
      * @param {string | URL} specifier
-     * @returns {Promise<T>}
+     * @returns {Promise<Evaluation<T>>}
      */
     async load(specifier) {
-        const source = this.#caller();
-        return source.attribute(async () =>
-            this.#finish(await this.run(String(specifier), source)),
-        );
-    }
-
-    /**
-     * Loads and parses a bconf file, then returns its evaluated root and exports.
-     *
-     * @param {string} specifier
-     * @returns {Promise<FileEvaluation>}
-     */
-    async evaluateFile(specifier) {
-        const { block, exports } = await this.run(specifier, this.#caller());
-        // A block value always becomes a block node.
-        const root = /** @type {BlockLiteralNode} */ (toNode(block, 0));
-        return { root, exports: plainExports(exports) };
+        const source = new Source(this, this.#filename, NOWHERE, []);
+        return source.attribute(async () => plain(await this.run(String(specifier), source)));
     }
 
     /**
@@ -140,7 +127,7 @@ export class Evaluator {
 
         let document = this.#documents.get(file.id);
         if (document?.source !== text) {
-            document = new Parser(text, { filename: file.id }).parseDocument();
+            ({ document } = new Parser(text, { filename: file.id }).parse());
             this.#documents.set(file.id, document);
         }
 
@@ -157,21 +144,6 @@ export class Evaluator {
         const lines = new LineIndex(document.source);
         return new Source(this, filename, (offset) => lines.locationAt(offset), chain);
     }
-
-    /** @returns {Source} Source of a file that is loaded directly, not from a document. */
-    #caller() {
-        return new Source(this, this.#filename, (offset) => ({ offset, row: 1, col: 1 }), []);
-    }
-
-    /**
-     * @template {object} T
-     * @param {ImportedFile} file
-     * @returns {T}
-     */
-    #finish({ block, exports }) {
-        this.exports = plainExports(exports);
-        return /** @type {T} */ (/** @type {unknown} */ (toPlain(block)));
-    }
 }
 
 /**
@@ -186,9 +158,13 @@ async function evaluateDocument(document, source) {
 }
 
 /**
- * @param {ImportedFile["exports"]} exports
- * @returns {ReadonlyMap<string, ResolvedValue>}
+ * @template {object} T
+ * @param {ImportedFile} file
+ * @returns {Evaluation<T>}
  */
-function plainExports(exports) {
-    return new Map(Array.from(exports, ([name, value]) => [name, toPlain(value)]));
+function plain({ block, exports }) {
+    return {
+        result: /** @type {T} */ (/** @type {unknown} */ (toPlain(block))),
+        exports: new Map(Array.from(exports, ([name, value]) => [name, toPlain(value)])),
+    };
 }

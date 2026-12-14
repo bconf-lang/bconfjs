@@ -80,8 +80,8 @@ describe("scaling", () => {
         const small = source(SMALL);
         const large = source(SMALL * GROWTH);
         const ratio = await slowdown(
-            () => new Parser(small, { recover: true }).parseDocument(),
-            () => new Parser(large, { recover: true }).parseDocument(),
+            () => new Parser(small, { recover: true }).parse(),
+            () => new Parser(large, { recover: true }).parse(),
         );
 
         expect(ratio, `recover slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);

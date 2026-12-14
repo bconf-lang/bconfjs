@@ -37,6 +37,7 @@
  *   Commentable,
  *   Container,
  *   List,
+ *   ParseResult,
  *   ParserOpts
  * } from "./types.d.ts"
  */
@@ -218,11 +219,10 @@ const ESCAPES = new Map([
     ["t", "\t"],
 ]);
 
+/** Parses the source of one document. */
 export class Parser {
     /** @type {string} */ #source;
     /** @type {ParserOpts} */ #opts;
-    /** @type {readonly Token[]} */ #tokens = [];
-    /** @type {Diagnostic[]} */ #diagnostics = [];
 
     /**
      * @param {string} source
@@ -233,26 +233,13 @@ export class Parser {
         this.#opts = opts;
     }
 
-    /** @returns {Diagnostic[]} */
-    get diagnostics() {
-        return [...this.#diagnostics];
-    }
-
-    /** @returns {readonly Token[]} */
-    get tokens() {
-        return this.#tokens;
-    }
-
-    /** @returns {DocumentNode} */
-    parseDocument() {
+    /** @returns {ParseResult} */
+    parse() {
         const { filename, endPositions } = this.#opts;
         const { tokens, diagnostics } = new Lexer(this.#source, this.#opts).tokenize();
-        this.#tokens = tokens;
-
         const cursor = new TokenCursor(tokens, this.#source, this.#opts);
         const { body, comments } = readStatements(cursor, DOCUMENT);
         const document = createDocumentNode(body, this.#source, 0);
-        this.#diagnostics = [...diagnostics, ...cursor.diagnostics];
 
         if (endPositions) {
             document.end = cursor.peek().offset;
@@ -267,7 +254,7 @@ export class Parser {
             document.comments = rest;
         }
 
-        return document;
+        return { document, tokens, diagnostics: [...diagnostics, ...cursor.diagnostics] };
     }
 }
 

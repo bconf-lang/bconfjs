@@ -86,63 +86,6 @@ describe("Identifiers", () => {
         ]);
     });
 
-    test("reads identifiers until disallowed C0 control chars (excluding tab and newline)", () => {
-        const codes = [
-            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
-            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
-            0x1e, 0x1f,
-        ];
-
-        let input = "ident";
-        let offset = 5;
-        const expected = [t("Identifier", "ident", 0)];
-
-        codes.forEach((code, i) => {
-            const literal = String.fromCodePoint(code);
-            const ident = `${i + 1}ident`;
-
-            input += literal + ident;
-            expected.push(t("Illegal", literal, offset));
-            offset++;
-            expected.push(t("Identifier", ident, offset));
-            offset += ident.length;
-        });
-
-        expected.push(t("EOF", "", offset));
-        expectTokens(input, expected);
-    });
-
-    test("reads identifiers until disallowed C1 control chars", () => {
-        const codes = Array.from({ length: 32 }, (_, i) => 0x80 + i);
-
-        let input = "ident";
-        let offset = 5;
-        const expected = [t("Identifier", "ident", 0)];
-
-        codes.forEach((code, i) => {
-            const literal = String.fromCodePoint(code);
-            const ident = `${i + 1}ident`;
-
-            input += literal + ident;
-            expected.push(t("Illegal", literal, offset));
-            offset++;
-            expected.push(t("Identifier", ident, offset));
-            offset += ident.length;
-        });
-
-        expected.push(t("EOF", "", offset));
-        expectTokens(input, expected);
-    });
-
-    test("reads identifier until disallowed DEL control char", () => {
-        expectTokens("ident\x7F1ident", [
-            t("Identifier", "ident", 0),
-            t("Illegal", "\x7F", 5),
-            t("Identifier", "1ident", 6),
-            t("EOF", "", 12),
-        ]);
-    });
-
     test("reads identifier until excluded or reserved characters", () => {
         expectTokens(
             "ident1$  ident2'  ident3(  ident4)  ident5,  ident6. ident7/  ident8;  ident9<  ident10=  ident11>  ident12?  ident13@  ident14[  ident15]  ident16`  ident17{  ident18|  ident19} ident20\"",
@@ -193,26 +136,6 @@ describe("Identifiers", () => {
                 t("EOF", "", 187),
             ],
         );
-    });
-
-    test.each([
-        { label: "U+0085", whitespace: "\u0085" },
-        { label: "U+00A0", whitespace: "\u00a0" },
-        { label: "U+1680", whitespace: "\u1680" },
-        { label: "U+2000", whitespace: "\u2000" },
-        { label: "U+200A", whitespace: "\u200a" },
-        { label: "U+2028", whitespace: "\u2028" },
-        { label: "U+2029", whitespace: "\u2029" },
-        { label: "U+202F", whitespace: "\u202f" },
-        { label: "U+205F", whitespace: "\u205f" },
-        { label: "U+3000", whitespace: "\u3000" },
-    ])("rejects $label between identifiers", ({ whitespace }) => {
-        expectTokens(`a${whitespace}b`, [
-            t("Identifier", "a", 0),
-            t("Illegal", whitespace, 1),
-            t("Identifier", "b", 2),
-            t("EOF", "", 3),
-        ]);
     });
 
     test("keeps zero-width characters in identifiers", () => {
@@ -1642,6 +1565,62 @@ describe("Spreads", () => {
             t("RightSquareBracket", "]", 8),
             t("EOF", "", 9),
         ]);
+    });
+});
+
+describe("Allowed characters", () => {
+    // Every Unicode scalar value.
+    const characters: string[] = [];
+    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
+        if (codePoint < 0xd800 || codePoint > 0xdfff) {
+            characters.push(String.fromCodePoint(codePoint));
+        }
+    }
+
+    // The rules as the spec words them, so they do not repeat the ranges in the lexer.
+    const notInIdentifiers = /[\p{Cc}\p{White_Space}\uFEFF"$'(),./;<=>?@[\]`{|}]/u;
+    const notInStrings = /[\p{Cc}"\\]/u;
+    const notInComments = /[^\P{Cc}\t]/u;
+
+    test("an identifier allows every character the spec does not exclude", () => {
+        const name = characters.filter((char) => !notInIdentifiers.test(char)).join("");
+
+        expectTokens(name, [t("Identifier", name, 0), t("EOF", "", name.length)]);
+    });
+
+    test("an identifier ends at every control and whitespace character", () => {
+        // Spaces, tabs and newlines separate tokens instead of being illegal.
+        const rejected = characters.filter(
+            (char) => /[\p{Cc}\p{White_Space}\uFEFF]/u.test(char) && !" \t\n".includes(char),
+        );
+
+        expectTokens(rejected.map((char) => `a${char}`).join(""), [
+            ...rejected.flatMap((char, index) => [
+                t("Identifier", "a", index * 2),
+                t("Illegal", char, index * 2 + 1),
+            ]),
+            t("EOF", "", rejected.length * 2),
+        ]);
+    });
+
+    test("a string allows every character except control characters, quotes and backslashes", () => {
+        const content = characters.filter((char) => !notInStrings.test(char)).join("");
+
+        expectTokens(`"${content}"`, [
+            t("DoubleQuote", '"', 0),
+            t("Text", content, 1),
+            t("DoubleQuote", '"', content.length + 1),
+            t("EOF", "", content.length + 2),
+        ]);
+    });
+
+    test("a comment allows every character except control characters", () => {
+        const comment = `//${characters.filter((char) => !notInComments.test(char)).join("")}`;
+
+        // Recovery would keep a rejected character in the comment, so this must not recover.
+        expectTokens(comment, [t("Comment", comment, 0), t("EOF", "", comment.length)], {
+            recover: false,
+        });
     });
 });
 

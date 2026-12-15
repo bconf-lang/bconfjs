@@ -229,6 +229,15 @@ describe("Keys", () => {
         }
     });
 
+    test("reports the existing array length when a negative index adds too many items", async () => {
+        const error = await getRejection(evalSource("a = [1]\na[-1000002] = 2"));
+
+        expect(error.code).toBe("eval.invalid-key");
+        expect(error.reason).toBe(
+            "Array index -1000002 adds more than 1000000 items to an array of length 1",
+        );
+    });
+
     test("treats __proto__ as an ordinary key", async () => {
         expect(await evalSource("__proto__ { x = 1 }")).toStrictEqual(
             JSON.parse(String.raw`{"__proto__":{"x":1}}`),
@@ -1289,5 +1298,43 @@ describe("Errors", () => {
         const error = await getRejection(evalSource("$arr = [1, 2]\nvalue = $arr[5]"));
         expect(error.code).toBe("eval.undefined-key");
         expect(error.reason).toBe("Array index 5 is out of bounds for an array of length 2");
+    });
+
+    test.each([
+        [
+            "an undefined ref",
+            'x = 1\nv = ref("nope")',
+            "eval.undefined-key",
+            { offset: 10, row: 2, col: 5 },
+        ],
+        [
+            "an undefined key",
+            "$a = { b = 1 }\nv = $a.c",
+            "eval.undefined-key",
+            { offset: 22, row: 2, col: 8 },
+        ],
+        [
+            "an index out of bounds",
+            "$a = [1]\nv = $a[3]",
+            "eval.undefined-key",
+            { offset: 15, row: 2, col: 7 },
+        ],
+        [
+            "an unknown directive",
+            "\n @nope",
+            "eval.unknown-directive",
+            { offset: 2, row: 2, col: 2 },
+        ],
+        [
+            "an undefined variable",
+            "x = 1\n  y = $nope",
+            "eval.undefined-variable",
+            { offset: 12, row: 2, col: 7 },
+        ],
+    ])("locates %s at its source", async (_what, source, code, loc) => {
+        const error = await getRejection(evalSource(source));
+
+        expect(error.code).toBe(code);
+        expect(error.loc).toStrictEqual(loc);
     });
 });

@@ -254,6 +254,10 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = string({})", /Cannot convert .* to a string/);
             await rejectSource("value = string([1])", /Cannot convert .* to a string/);
         });
+
+        test("keeps strings unchanged", async () => {
+            expect(await evalSource('value = string("hello")')).toStrictEqual({ value: "hello" });
+        });
     });
 
     describe("number()", () => {
@@ -370,6 +374,13 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = int(9223372036854775808.0)", /Cannot convert float/);
             await rejectSource('value = int("9223372036854775808")', /Cannot convert string/);
         });
+
+        test("converts booleans to integers", async () => {
+            expect(await evalSource("a = int(true)\nb = int(false)")).toStrictEqual({
+                a: 1,
+                b: 0,
+            });
+        });
     });
 
     describe("float()", () => {
@@ -452,6 +463,13 @@ describe("Built-in modifiers", () => {
         test("rejects values that cannot be converted to a boolean", async () => {
             await rejectSource("value = bool({})", /Cannot convert .* to a boolean/);
         });
+
+        test("keeps booleans unchanged", async () => {
+            expect(await evalSource("a = bool(true)\nb = bool(false)")).toStrictEqual({
+                a: true,
+                b: false,
+            });
+        });
     });
 
     describe("eq()", () => {
@@ -490,6 +508,26 @@ describe("Built-in modifiers", () => {
                 b: true,
             });
         });
+
+        test.each([
+            ["eq(true, true)", true],
+            ["eq(true, false)", false],
+            ['eq("a", "b")', false],
+            ["eq(1, 2)", false],
+        ])("%s is %j", async (expression, expected) => {
+            expect(await evalSource(`value = ${expression}`)).toStrictEqual({ value: expected });
+        });
+
+        test("a block or array is not equal to itself", async () => {
+            expect(
+                await evalSource(`
+                        $cfg = { a = 1 }
+                        $list = [1]
+                        a = eq($cfg, $cfg)
+                        b = eq($list, $list)
+                    `),
+            ).toStrictEqual({ a: false, b: false });
+        });
     });
 
     describe("lt() and gt()", () => {
@@ -512,6 +550,10 @@ describe("Built-in modifiers", () => {
         test("rejects non-number operands", async () => {
             await rejectSource('value = lt("1", 2)', /must be a number/);
             await rejectSource('value = gt(1, "2")', /must be a number/);
+        });
+
+        test.each(["lt(2, 2)", "lt(3, 2)", "gt(2, 2)", "gt(1, 2)"])("%s is false", async (call) => {
+            expect(await evalSource(`value = ${call}`)).toStrictEqual({ value: false });
         });
     });
 
@@ -577,6 +619,14 @@ describe("Built-in modifiers", () => {
         test("rejects when every argument is null", async () => {
             await rejectSource("value = coalesce(null, null)", /non-null/);
         });
+
+        test.each([
+            ["coalesce(false, 1)", false],
+            ["coalesce(0, 1)", 0],
+            ['coalesce("", 1)', ""],
+        ])("keeps the falsy value of %s", async (expression, expected) => {
+            expect(await evalSource(`value = ${expression}`)).toStrictEqual({ value: expected });
+        });
     });
 
     describe("contains()", () => {
@@ -612,6 +662,16 @@ describe("Built-in modifiers", () => {
             await rejectSource('value = contains("hello", 1)', /must be a string/);
             await rejectSource('value = contains(42, "x")', /must be a string or array/);
         });
+
+        test("returns false for missing values and containers", async () => {
+            expect(
+                await evalSource('a = contains("hello", "xyz")\nb = contains([1, 2], 4)'),
+            ).toStrictEqual({ a: false, b: false });
+
+            expect(
+                await evalSource("$cfg = { a = 1 }\nvalue = contains([$cfg], $cfg)"),
+            ).toStrictEqual({ value: false });
+        });
     });
 
     describe("len()", () => {
@@ -636,6 +696,10 @@ describe("Built-in modifiers", () => {
         test("rejects invalid len arguments", async () => {
             await rejectSource('value = len("x", "y")', /expects 1/);
             await rejectSource("value = len({})", /must be a string or array/);
+        });
+
+        test("counts items in a non-empty array", async () => {
+            expect(await evalSource("value = len([1, 2, 3])")).toStrictEqual({ value: 3 });
         });
     });
 
@@ -694,6 +758,12 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = keys([1])", /must be a block/);
             await rejectSource("value = values([1])", /must be a block/);
             await rejectSource("value = entries([1])", /must be a block/);
+        });
+
+        test("sorts a key before its extensions", async () => {
+            expect(await evalSource("value = keys({ ab = 1; a = 2; abc = 3 })")).toStrictEqual({
+                value: ["a", "ab", "abc"],
+            });
         });
     });
 
@@ -859,6 +929,38 @@ describe("Built-in modifiers", () => {
             await rejectSource("value = clamp(1, 2)", /expects 3/);
             await rejectSource("value = clamp(5, 10, 1)", /min must be less than or equal to max/);
         });
+
+        test("clamps when the limits are equal", async () => {
+            expect(await evalSource("value = clamp(3, 2, 2)")).toStrictEqual({ value: 2 });
+        });
+
+        test("keeps the type of a value that equals a limit", async () => {
+            expect(
+                await evalSource(`
+                        a = string(clamp(1, 1.0, 10))
+                        b = string(clamp(10, 1, 10.0))
+                    `),
+            ).toStrictEqual({ a: "1", b: "10" });
+        });
+    });
+
+    describe("Conversion errors", () => {
+        test.each([
+            ["number({})", "Cannot convert a block to a number"],
+            ["number([])", "Cannot convert an array to a number"],
+            ['number(" 1")', "Cannot convert string ` 1` to a number"],
+            ['number("1 ")', "Cannot convert string `1 ` to a number"],
+            ["int({})", "Cannot convert a block to an integer"],
+            ["int([])", "Cannot convert an array to an integer"],
+            ["float([])", "Cannot convert an array to a float"],
+            ['float(" 1")', "Cannot convert string ` 1` to a float"],
+            ["bool([])", "Cannot convert an array to a boolean"],
+        ])("explains why %s fails", async (expression, reason) => {
+            const error = await getRejection(evalSource(`value = ${expression}`));
+
+            expect(error.code).toBe("eval.invalid-argument");
+            expect(error.reason).toBe(reason);
+        });
     });
 
     describe("Numbers across built-ins", () => {
@@ -965,6 +1067,17 @@ describe("Built-in modifiers", () => {
             ["value = number(1, 2)", /expects 1/],
             ['value = contains("a")', /expects 2/],
             ["value = clamp(1, 2, 3, 4)", /expects 3/],
+            ["value = lt(1)", /expects 2/],
+            ["value = gt(1, 2, 3)", /expects 2/],
+            ["value = not(true, false)", /expects 1/],
+            ["value = keys({}, {})", /expects 1/],
+            ["value = values()", /expects 1/],
+            ["value = entries()", /expects 1/],
+            ["value = lower()", /expects 1/],
+            ['value = upper("a", "b")', /expects 1/],
+            ["value = int()", /expects 1/],
+            ["value = float(1, 2)", /expects 1/],
+            ["value = some()", /at least 1/],
         ])("rejects invalid arity for %j", async (source, message) => {
             await rejectSource(source, message);
         });

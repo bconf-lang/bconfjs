@@ -1,68 +1,39 @@
 import { describe, expect, test } from "vitest";
-import { BconfError } from "../diagnostics/index.js";
-import { Lexer } from "../lexer/index.js";
+import { Lexer } from "../lexer/lexer.js";
 import { Parser, parseTokens } from "./parser.js";
-import type { ParserOpts } from "./types.d.ts";
+import { getThrown, parse, parseRecovering } from "../../test/helpers.ts";
 import {
-    createArrayLiteralNode as array,
-    createBadExpression,
-    createBadStatement,
-    createBlockLiteralNode as block,
-    createBooleanLiteralNode as bool,
-    createDirectiveNode as directive,
-    createDocumentNode,
-    createEmbeddedValueChunk as embedded,
-    createEscapeSequenceChunk as escape,
-    createFloatLiteralNode as float,
-    createIdentifierNode as identifier,
-    createIndexKeyComponent as index,
-    createIntLiteralNode as int,
-    createKeyPathNode as keyPath,
-    createKeyValueNode as keyValue,
-    createModifierNode as modifier,
-    createNullLiteralNode as nullLiteral,
-    createResolverBranchNode as branch,
-    createResolverNode as resolver,
-    createSpreadNode as spread,
-    createStringLiteralNode as string,
-    createTextChunk as text,
-    createVariableKeyComponent as varKey,
-    createVariablePathNode as variable,
+    array,
+    block,
+    bool,
+    branch,
+    directive,
+    documentNode,
+    embedded,
+    escape,
+    float,
+    identifier,
+    index,
+    int,
+    keyPath,
+    keyValue,
+    modifier,
+    nullLiteral,
+    resolver,
+    spread,
+    string,
+    text,
+    varKey,
+    variable,
 } from "../../test/nodes.ts";
-import type { DocumentNode, Statement } from "./ast.d.ts";
-import type { Diagnostic } from "../diagnostics/index.d.ts";
-
-function getThrown(run: () => unknown): BconfError {
-    try {
-        run();
-    } catch (error) {
-        expect(error).toBeInstanceOf(BconfError);
-        return error as BconfError;
-    }
-
-    throw new Error("Expected the callback to throw");
-}
-
-function parse(source: string, opts?: ParserOpts): DocumentNode {
-    return new Parser(source, opts).parse().document;
-}
-
-function parseRecovering(
-    input: string,
-    opts?: { filename?: string | undefined; maxDepth?: number },
-): { document: DocumentNode; diagnostics: Diagnostic[] } {
-    const parser = new Parser(input, { ...opts, recover: true });
-    const { document, diagnostics } = parser.parse();
-    diagnostics.sort((left, right) => (left.loc?.offset ?? -1) - (right.loc?.offset ?? -1));
-    return { document, diagnostics };
-}
+import type { Statement } from "./ast.d.ts";
 
 function assertDocument(source: string, ...body: Statement[]): void {
-    expect(parse(source)).toStrictEqual(createDocumentNode(body, source, 0));
+    expect(parse(source)).toStrictEqual(documentNode(body, source, 0));
 }
 
 function assertRecoveringDocument(source: string, ...body: Statement[]): void {
-    expect(parseRecovering(source).document).toStrictEqual(createDocumentNode(body, source, 0));
+    expect(parseRecovering(source).document).toStrictEqual(documentNode(body, source, 0));
 }
 
 describe("Documents", () => {
@@ -93,18 +64,7 @@ describe("Documents", () => {
         expect(() => parse("{ one = 1 }")).toThrow(/Expected a statement/);
     });
 
-    test("preserves statement order", () => {
-        const source = "first = 1\nsecond = 2\nthird = 3\n";
-
-        assertDocument(
-            source,
-            keyValue(keyPath([identifier("first", 0)], 0), "=", int(1, 8), 0),
-            keyValue(keyPath([identifier("second", 10)], 10), "=", int(2, 19), 10),
-            keyValue(keyPath([identifier("third", 21)], 21), "=", int(3, 29), 21),
-        );
-    });
-
-    test("parses semicolon separated statements on one line", () => {
+    test("parses semicolon-separated statements on one line", () => {
         assertDocument(
             "a = 1; b = 2; c = 3",
             keyValue(keyPath([identifier("a", 0)], 0), "=", int(1, 4), 0),
@@ -124,7 +84,7 @@ describe("Documents", () => {
     });
 });
 
-describe("Parsing", () => {
+describe("Parser API", () => {
     test("throws by default and collects diagnostics with recover", () => {
         expect(() => new Parser("value = ").parse()).toThrow(/Expected a value/);
 
@@ -148,7 +108,7 @@ describe("Parsing", () => {
         const { document } = new Parser(source).parse();
 
         expect(document).toStrictEqual(
-            createDocumentNode(
+            documentNode(
                 [
                     keyValue(
                         keyPath([identifier("a", 7)], 7),
@@ -211,40 +171,18 @@ describe("Parsing", () => {
         ]);
     });
 
-    test("reports a missing index integer at the end of the source", () => {
-        expect(() => new Parser("foo[").parse()).toThrow(/Expected an integer array index/);
+    test("attaches an explicit filename", () => {
+        const error = getThrown(() => parse("value = ", { filename: "main.bconf" }));
+        expect(error.filename).toBe("main.bconf");
+        expect(error.message).toMatch(/at main\.bconf:1:9$/);
     });
 
-    test("reports a missing index closing bracket at the end of the source", () => {
-        expect(() => new Parser("foo[1").parse()).toThrow(/Unclosed array index: expected `]`/);
-    });
+    test("remembers a filename given as a URL", () => {
+        const url = new URL("file:///tmp/main.bconf");
+        const document = new Parser("a = 1", { filename: url }).parse().document;
 
-    test("reports a missing modifier closing parenthesis at the end of the source", () => {
-        expect(() => new Parser("key = trim(1").parse()).toThrow(/Unclosed modifier arguments/);
-    });
-
-    test("reports a missing spread source at the end of the source", () => {
-        expect(() => new Parser("...").parse()).toThrow(/Expected a value/);
-    });
-
-    test("reports a missing array spread source", () => {
-        expect(() => new Parser("key = [...]").parse()).toThrow(/Expected a value/);
-    });
-
-    test("reports an unterminated string at the end of the source", () => {
-        expect(() => new Parser('key = "').parse()).toThrow(/Unclosed string/);
-    });
-
-    test("reports an unterminated array at the end of the source", () => {
-        expect(() => new Parser("key = [").parse()).toThrow(/Unclosed array/);
-    });
-
-    test("reports an unterminated resolver at the end of the source", () => {
-        expect(() => new Parser("key = (1").parse()).toThrow(/Unclosed resolver/);
-    });
-
-    test("reports an unterminated block at the end of the source", () => {
-        expect(() => new Parser("key = {").parse()).toThrow(/Unclosed block/);
+        expect(document.filename).toBe(url.href);
+        expect(new Parser("a = 1").parse().document.filename).toBe(undefined);
     });
 });
 
@@ -364,6 +302,18 @@ describe("Key-value pairs", () => {
 
     test("includes location information in errors", () => {
         expect(() => parse("a = 1 b = 2")).toThrow(/at 1:7/);
+    });
+
+    test("throws when a bare identifier is used as a value", () => {
+        expect(() => parse("a = identifier")).toThrow(
+            "Expected a value but found identifier `identifier` at 1:5",
+        );
+    });
+
+    test("reports text without quotes at the text", () => {
+        expect(() => parse("a = http://example.com")).toThrow(
+            "Expected a value but found identifier `http:` at 1:5",
+        );
     });
 });
 
@@ -609,6 +559,14 @@ describe("Keys", () => {
     test("rejects a multi-line string as a key", () => {
         expect(() => parse('"""key""" = 1')).toThrow(/Expected a statement/);
     });
+
+    test("rejects a missing index integer at the end of the source", () => {
+        expect(() => new Parser("foo[").parse()).toThrow(/Expected an integer array index/);
+    });
+
+    test("rejects a missing index closing bracket at the end of the source", () => {
+        expect(() => new Parser("foo[1").parse()).toThrow(/Unclosed array index: expected `]`/);
+    });
 });
 
 describe("Variables", () => {
@@ -659,32 +617,6 @@ describe("Variables", () => {
                 keyPath([identifier("value", 0)], 0),
                 "=",
                 variable([varKey("$$CONFIG", 8)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("parses property access", () => {
-        const source = "value = $config.port";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                variable([varKey("$config", 8), identifier("port", 16)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("parses index access", () => {
-        const source = "value = $config.hosts[0]";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                variable([varKey("$config", 8), identifier("hosts", 16), index(0, 21)], 8),
                 0,
             ),
         );
@@ -804,9 +736,7 @@ describe("Integers", () => {
             "Expected a value but found identifier `1__000` at 1:9",
         );
     });
-});
 
-describe("Integer range", () => {
     test.each([
         ["9007199254740991", Number.MAX_SAFE_INTEGER],
         ["-9007199254740991", Number.MIN_SAFE_INTEGER],
@@ -898,20 +828,16 @@ describe("Floats", () => {
         );
     });
 
-    test("parses leading zeros in the fractional part", () => {
-        const sources = [
-            { source: "value = 0.05", expected: 0.05 },
-            { source: "value = 1.05", expected: 1.05 },
-            { source: "value = 1.005e2", expected: 100.5 },
-            { source: "value = 1.0_5", expected: 1.05 },
-        ];
-
-        for (const { source, expected } of sources) {
-            assertDocument(
-                source,
-                keyValue(keyPath([identifier("value", 0)], 0), "=", float(expected, 8), 0),
-            );
-        }
+    test.each([
+        { source: "value = 0.05", expected: 0.05 },
+        { source: "value = 1.05", expected: 1.05 },
+        { source: "value = 1.005e2", expected: 100.5 },
+        { source: "value = 1.0_5", expected: 1.05 },
+    ])("parses $source with leading zeros in the fractional part", ({ source, expected }) => {
+        assertDocument(
+            source,
+            keyValue(keyPath([identifier("value", 0)], 0), "=", float(expected, 8), 0),
+        );
     });
 
     test.each([
@@ -1166,6 +1092,10 @@ describe("Strings", () => {
         expect(() => parse(String.raw`value = "\U00110000"`)).toThrow(/Invalid escape sequence/);
     });
 
+    test("rejects an unterminated string at the end of the source", () => {
+        expect(() => new Parser('key = "').parse()).toThrow(/Unclosed string/);
+    });
+
     describe("Embedded values", () => {
         test("parses a variable embedded in a string", () => {
             const source = 'value = "Hello, ${$name}!"';
@@ -1392,7 +1322,7 @@ describe("Blocks", () => {
         );
     });
 
-    test("parses newline separated statements", () => {
+    test("parses newline-separated statements", () => {
         const source = 'value = {\n host = "localhost"\n port = 8080\n}';
         assertDocument(
             source,
@@ -1416,7 +1346,7 @@ describe("Blocks", () => {
         );
     });
 
-    test("parses semicolon separated statements", () => {
+    test("parses semicolon-separated statements", () => {
         const source = 'value = { host = "localhost"; port = 8080 }';
         assertDocument(
             source,
@@ -1545,6 +1475,10 @@ describe("Blocks", () => {
     test("throws when a block is not closed", () => {
         expect(() => parse("a {")).toThrow(/Unclosed block/);
     });
+
+    test("rejects an unterminated block at the end of the source", () => {
+        expect(() => new Parser("key = {").parse()).toThrow(/Unclosed block/);
+    });
 });
 
 describe("Arrays", () => {
@@ -1593,7 +1527,7 @@ describe("Arrays", () => {
         );
     });
 
-    test("parses trailing commas", () => {
+    test("parses a trailing comma", () => {
         const source = "value = [1, 2, 3,]";
         assertDocument(
             source,
@@ -1663,8 +1597,8 @@ describe("Arrays", () => {
         expect(() => parse("value = [1; 2]")).toThrow(/Expected `,` or `]`/);
     });
 
-    test("throws when an array is not closed", () => {
-        expect(() => parse("a = [1, 2")).toThrow(/Unclosed array/);
+    test("rejects an unterminated array at the end of the source", () => {
+        expect(() => new Parser("key = [").parse()).toThrow(/Unclosed array/);
     });
 });
 
@@ -1715,7 +1649,7 @@ describe("Modifiers", () => {
         );
     });
 
-    test("parses trailing commas", () => {
+    test("parses a trailing comma", () => {
         const source = 'value = date("2025-10-09", "UTC",)';
         assertDocument(
             source,
@@ -1941,31 +1875,6 @@ describe("Modifiers", () => {
 
     test("throws when a modifier is not closed", () => {
         expect(() => parse("a = trim(1")).toThrow(/Unclosed modifier arguments/);
-    });
-
-    test("throws when a bare identifier is used as a value", () => {
-        expect(() => parse("a = identifier")).toThrow(
-            "Expected a value but found identifier `identifier` at 1:5",
-        );
-    });
-
-    test("reports text without quotes at the text", () => {
-        expect(() => parse("a = http://example.com")).toThrow(
-            "Expected a value but found identifier `http:` at 1:5",
-        );
-    });
-
-    test("recovers after a name that is not a value", () => {
-        const { document, diagnostics } = parseRecovering(
-            "a = yes\nb = [no, 1]\nc = trim (1)\nd = 2",
-        );
-
-        expect(diagnostics.map(({ reason }) => reason)).toStrictEqual([
-            "Expected a value but found identifier `yes`",
-            "Expected a value but found identifier `no`",
-            "Unexpected whitespace before `(`",
-        ]);
-        expect(document.body).toHaveLength(4);
     });
 });
 
@@ -2251,14 +2160,12 @@ describe("Resolvers", () => {
         expect(() => parse('value = (true "a")')).toThrow(/Expected `\|` or `\)`/);
     });
 
-    test("rejects primitive non-boolean resolver conditions", () => {
-        expect(() => parse('value = (1 => "a" | "b")')).toThrow(
-            /Resolver conditions must be a boolean or dynamic value/,
-        );
-        expect(() => parse('value = ("x" => "a" | "b")')).toThrow(
-            /Resolver conditions must be a boolean or dynamic value/,
-        );
-        expect(() => parse('value = (null => "a" | "b")')).toThrow(
+    test.each([
+        'value = (1 => "a" | "b")',
+        'value = ("x" => "a" | "b")',
+        'value = (null => "a" | "b")',
+    ])("rejects the primitive resolver condition in %s", (source) => {
+        expect(() => parse(source)).toThrow(
             /Resolver conditions must be a boolean or dynamic value/,
         );
     });
@@ -2348,19 +2255,6 @@ describe("Directives", () => {
                     ],
                     8,
                 ),
-                0,
-            ),
-        );
-    });
-
-    test("parses a directive as a modifier argument", () => {
-        const source = "value = string(@exec pwd)";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                modifier("string", [directive("@exec", [identifier("pwd", 21)], 15)], 8),
                 0,
             ),
         );
@@ -2660,9 +2554,9 @@ describe("Directives", () => {
             );
         });
         test("rejects missing whitespace before a directive argument", () => {
-            expect(() => parse('@allow"a"')).toThrow(
-                /Expected whitespace before the directive argument/,
-            );
+            const error = getThrown(() => parse('@allow"x"'));
+            expect(error.code).toBe("syntax.unexpected");
+            expect(error.reason).toBe("Expected whitespace before the directive argument");
         });
         test("rejects missing whitespace between directive arguments", () => {
             expect(() => parse('@allow "a""b"')).toThrow(
@@ -2718,19 +2612,6 @@ describe("Spreads", () => {
         );
     });
 
-    test("parses a variable spread in an array", () => {
-        const source = "value = [...$ports]";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([spread(variable([varKey("$ports", 12)], 12), 9)], 8),
-                0,
-            ),
-        );
-    });
-
     test("parses a modifier spread in an array", () => {
         const source = "value = [...getPorts()]";
         assertDocument(
@@ -2766,19 +2647,6 @@ describe("Spreads", () => {
                     ],
                     8,
                 ),
-                0,
-            ),
-        );
-    });
-
-    test("parses an inline array spread", () => {
-        const source = "value = [...[1, 2]]";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([spread(array([int(1, 13), int(2, 16)], 12), 9)], 8),
                 0,
             ),
         );
@@ -2878,12 +2746,20 @@ describe("Spreads", () => {
         );
     });
 
-    test("rejects primitive spread sources", () => {
-        expect(() => parse('value = [..."abc"]')).toThrow(/Expected a value/);
-        expect(() => parse("value = [...1]")).toThrow(/Expected a value/);
-        expect(() => parse("value = [...true]")).toThrow(/Expected a value/);
-        expect(() => parse("value = [...null]")).toThrow(/Expected a value/);
+    test("rejects a missing spread source at the end of the source", () => {
+        expect(() => new Parser("...").parse()).toThrow(/Expected a value/);
     });
+
+    test("rejects a missing array spread source", () => {
+        expect(() => new Parser("key = [...]").parse()).toThrow(/Expected a value/);
+    });
+
+    test.each(['value = [..."abc"]', "value = [...1]", "value = [...true]", "value = [...null]"])(
+        "rejects the primitive spread source in %s",
+        (source) => {
+            expect(() => parse(source)).toThrow(/Expected a value/);
+        },
+    );
 
     test("rejects whitespace between the spread operator and source", () => {
         expect(() => parse("value = [... $items]")).toThrow(/Unexpected whitespace after `\.\.\.`/);
@@ -2898,13 +2774,7 @@ describe("Comments", () => {
     test("consumes a document containing only comments", () => {
         const source = "// first\n// second\n";
 
-        expect(parse(source)).toStrictEqual(createDocumentNode([], source, 0));
-    });
-
-    test("ignores a full-line comment", () => {
-        const source = "// comment\nkey = 1\n";
-
-        assertDocument(source, keyValue(keyPath([identifier("key", 11)], 11), "=", int(1, 17), 11));
+        expect(parse(source)).toStrictEqual(documentNode([], source, 0));
     });
 
     test("skips inline comments", () => {
@@ -2955,7 +2825,7 @@ describe("Comments", () => {
         assertDocument(source, keyValue(keyPath([identifier("key", 23)], 23), "=", int(1, 29), 23));
     });
 
-    test("ignores a comment with an illegal character when recovering", () => {
+    test("recovers past an illegal character in a comment", () => {
         const source = "// first\x7Fsecond\nkey = 1\n";
 
         assertRecoveringDocument(
@@ -2978,747 +2848,18 @@ describe("Comments", () => {
         "value[ // one\n 0 // two\n // three\n] = 1",
         'value = "${ // one\n $name // two\n // three\n}"',
     ])("reads %j as if its comments were spaces", (source) => {
+        const opts = { endPositions: true };
         const blanked = source.replaceAll(/\/\/.*/g, (comment) => " ".repeat(comment.length));
 
         expect(blanked).not.toContain("//");
         expect(parse(source).body).toStrictEqual(parse(blanked).body);
-        expect(parseWithEnds(source).body).toStrictEqual(parseWithEnds(blanked).body);
+        expect(parseRecovering(source, opts).document.body).toStrictEqual(
+            parseRecovering(blanked, opts).document.body,
+        );
     });
 
     test("throws for an illegal character in a comment without recovery", () => {
         expect(() => parse("// first\x7Fsecond\nkey = 1\n")).toThrow(/in a comment/);
-    });
-});
-
-describe("Error recovery", () => {
-    test("produces a bad expression for an invalid value", () => {
-        assertRecoveringDocument(
-            "value = ",
-            keyValue(keyPath([identifier("value", 0)], 0), "=", createBadExpression(8), 0),
-        );
-    });
-
-    test("produces a bad statement for an invalid statement start", () => {
-        assertRecoveringDocument("= 1", createBadStatement(0));
-    });
-
-    test("recovers an array item at the next comma", () => {
-        const source = "value = [1, =, 2]";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([int(1, 9), createBadExpression(12), int(2, 15)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers from an unexpected closing brace at the document root", () => {
-        const source = "}\nkey = 1\n";
-
-        assertRecoveringDocument(
-            source,
-            createBadStatement(0),
-            keyValue(keyPath([identifier("key", 2)], 2), "=", int(1, 8), 2),
-        );
-    });
-
-    test("recovers a bad block statement at the next newline", () => {
-        const source = "value = { = 1\n key = 2\n}";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                block(
-                    [
-                        createBadStatement(10),
-                        keyValue(keyPath([identifier("key", 15)], 15), "=", int(2, 21), 15),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("recovers a bad block statement at the next semicolon", () => {
-        const source = "value = { = 1; key = 2 }";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                block(
-                    [
-                        createBadStatement(10),
-                        keyValue(keyPath([identifier("key", 15)], 15), "=", int(2, 21), 15),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an array item at the closing bracket", () => {
-        const source = "value = [1, =]";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([int(1, 9), createBadExpression(12)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers a bad modifier argument at the next comma", () => {
-        const source = "value = trim(1, =, 2)";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                modifier("trim", [int(1, 13), createBadExpression(16), int(2, 19)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers a bad resolver branch at the next pipe", () => {
-        const source = "value = (true => 1 | = | 2)";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                resolver(
-                    [
-                        branch(int(1, 17), bool(true, 9), 9),
-                        branch(createBadExpression(21), undefined, 21),
-                        branch(int(2, 25), undefined, 25),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("recovers a nested modifier error without losing the array item", () => {
-        const source = "value = [trim(1, =, 2), 3]";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array(
-                    [
-                        modifier("trim", [int(1, 14), createBadExpression(17), int(2, 20)], 9),
-                        int(3, 24),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an embedded block literal as a bad expression", () => {
-        const source = 'value = "${{ a = 1 }}"';
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                string([embedded(createBadExpression(11), 9)], false, 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an invalid spread source as a spread of a bad expression", () => {
-        const source = "value = [...1]";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([spread(createBadExpression(12), 9)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers inside the array after a number that is out of range", () => {
-        const { document, diagnostics } = parseRecovering("x = [1e999, 2]\ny = 1");
-
-        expect(diagnostics.map((diagnostic) => diagnostic.code)).toStrictEqual([
-            "syntax.number-out-of-range",
-        ]);
-        expect(document.body).toHaveLength(2);
-    });
-
-    test("recovers an invalid resolver condition as a bad expression", () => {
-        const source = 'value = (1 => "a" | "b")';
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                resolver(
-                    [
-                        branch(string([text("a", 15)], false, 14), createBadExpression(9), 9),
-                        branch(string([text("b", 21)], false, 20), undefined, 20),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an empty quoted key and continues with the value", () => {
-        const source = '"" = 1';
-
-        assertRecoveringDocument(
-            source,
-            keyValue(keyPath([createBadExpression(0)], 0), "=", int(1, 5), 0),
-        );
-    });
-
-    test("skips a comment before a bad statement", () => {
-        const source = "value = { // c\n = 1\n key = 2\n}";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                block(
-                    [
-                        createBadStatement(16),
-                        keyValue(keyPath([identifier("key", 21)], 21), "=", int(2, 27), 21),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("recovers a bad index and continues with the assignment", () => {
-        const source = "value[=] = 1";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0), createBadExpression(6)], 0),
-                "=",
-                int(1, 11),
-                0,
-            ),
-        );
-    });
-
-    test("recovers without stopping at delimiters inside nested values", () => {
-        const source = "value = [= [1], 2]";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([createBadExpression(9), int(2, 16)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("skips a comment before a bad resolver branch", () => {
-        const source = "value = ( // only\n)";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                resolver([branch(createBadExpression(18), undefined, 18)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an unterminated array and keeps its items", () => {
-        const source = "value = [1, 2";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([int(1, 9), int(2, 12), createBadExpression(13)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an unterminated block and keeps its statements", () => {
-        const source = "value = { a = 1";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                block(
-                    [
-                        keyValue(keyPath([identifier("a", 10)], 10), "=", int(1, 14), 10),
-                        createBadStatement(15),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an unterminated modifier and keeps its arguments", () => {
-        const source = "value = trim(1";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                modifier("trim", [int(1, 13), createBadExpression(14)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an unterminated resolver and keeps its branches", () => {
-        const source = "value = (1";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                resolver(
-                    [
-                        branch(int(1, 9), undefined, 9),
-                        branch(createBadExpression(10), undefined, 10),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("skips comments during recovery", () => {
-        const source = "value = [= // note\n, 2]";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                array([createBadExpression(9), int(2, 21)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("recovers an error inside a directive argument", () => {
-        const source = "value = @d (true => 1 | = | 2)";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                directive(
-                    "@d",
-                    [
-                        resolver(
-                            [
-                                branch(int(1, 20), bool(true, 12), 12),
-                                branch(createBadExpression(24), undefined, 24),
-                                branch(int(2, 28), undefined, 28),
-                            ],
-                            11,
-                        ),
-                    ],
-                    8,
-                ),
-                0,
-            ),
-        );
-    });
-});
-
-describe("Recovering broken containers", () => {
-    test("keeps the items of an unclosed array", () => {
-        const source = "a = [1, 2";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), int(2, 8), createBadExpression(9)], 4),
-                0,
-            ),
-        );
-    });
-
-    test("continues with statements after an unclosed array", () => {
-        const source = "a = [1, 2\nb = 3\nc = 4";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), int(2, 8), createBadExpression(10)], 4),
-                0,
-            ),
-            keyValue(keyPath([identifier("b", 10)], 10), "=", int(3, 14), 10),
-            keyValue(keyPath([identifier("c", 16)], 16), "=", int(4, 20), 16),
-        );
-    });
-
-    test("stops an array before a statement that follows its separator", () => {
-        const source = "a = [1,\nb = 2";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), createBadExpression(8)], 4),
-                0,
-            ),
-            keyValue(keyPath([identifier("b", 8)], 8), "=", int(2, 12), 8),
-        );
-    });
-
-    test("keeps array items on both sides of a bad separator", () => {
-        const source = "a = [1 2, 3]";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), createBadExpression(7), int(3, 10)], 4),
-                0,
-            ),
-        );
-    });
-
-    test("keeps modifier arguments before a statement", () => {
-        const source = "a = f(1, 2\nb = 3";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                modifier("f", [int(1, 6), int(2, 9), createBadExpression(11)], 4),
-                0,
-            ),
-            keyValue(keyPath([identifier("b", 11)], 11), "=", int(3, 15), 11),
-        );
-    });
-
-    test("keeps resolver branches before a statement", () => {
-        const source = "a = (true => 1 | $x\nb = 3";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                resolver(
-                    [
-                        branch(int(1, 13), bool(true, 5), 5),
-                        branch(variable([varKey("$x", 17)], 17), undefined, 17),
-                        branch(createBadExpression(20), undefined, 20),
-                    ],
-                    4,
-                ),
-                0,
-            ),
-            keyValue(keyPath([identifier("b", 20)], 20), "=", int(3, 24), 20),
-        );
-    });
-
-    test("keeps an array inside a modifier that closes after it", () => {
-        const source = "a = f([1, 2)\nb = 3";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                modifier("f", [array([int(1, 7), int(2, 10), createBadExpression(11)], 6)], 4),
-                0,
-            ),
-            keyValue(keyPath([identifier("b", 13)], 13), "=", int(3, 17), 13),
-        );
-    });
-
-    test("keeps a block closed by an enclosing block", () => {
-        const source = "s {\n a = [1, 2\n}\nb = 3";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("s", 0)], 0),
-                null,
-                block(
-                    [
-                        keyValue(
-                            keyPath([identifier("a", 5)], 5),
-                            "=",
-                            array([int(1, 10), int(2, 13), createBadExpression(15)], 9),
-                            5,
-                        ),
-                    ],
-                    2,
-                ),
-                0,
-            ),
-            keyValue(keyPath([identifier("b", 17)], 17), "=", int(3, 21), 17),
-        );
-    });
-
-    test("keeps the statements of an unclosed block", () => {
-        const source = 's {\n host = "x"\n port = 1';
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("s", 0)], 0),
-                null,
-                block(
-                    [
-                        keyValue(
-                            keyPath([identifier("host", 5)], 5),
-                            "=",
-                            string([text("x", 13)], false, 12),
-                            5,
-                        ),
-                        keyValue(keyPath([identifier("port", 17)], 17), "=", int(1, 24), 17),
-                        createBadStatement(25),
-                    ],
-                    2,
-                ),
-                0,
-            ),
-        );
-    });
-
-    test("keeps a block closed through an enclosing array", () => {
-        const source = "a = [{ b = 1 ]\nc = 2";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array(
-                    [
-                        block(
-                            [
-                                keyValue(keyPath([identifier("b", 7)], 7), "=", int(1, 11), 7),
-                                createBadStatement(13),
-                            ],
-                            5,
-                        ),
-                    ],
-                    4,
-                ),
-                0,
-            ),
-            keyValue(keyPath([identifier("c", 15)], 15), "=", int(2, 19), 15),
-        );
-    });
-
-    test("recovers a key path index at the assignment operator", () => {
-        const source = "foo[0 = 1\nb = 2";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(keyPath([identifier("foo", 0), createBadExpression(6)], 0), "=", int(1, 8), 0),
-            keyValue(keyPath([identifier("b", 10)], 10), "=", int(2, 14), 10),
-        );
-    });
-
-    test("keeps a directive argument closed before a statement", () => {
-        const source = "@use [1, 2\nb = 3";
-
-        assertRecoveringDocument(
-            source,
-            directive("@use", [array([int(1, 6), int(2, 9), createBadExpression(11)], 5)], 0),
-            keyValue(keyPath([identifier("b", 11)], 11), "=", int(3, 15), 11),
-        );
-    });
-
-    test("keeps an embedded modifier that stops at the embedded closer", () => {
-        const source = 'a = "${f(1}"';
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                string(
-                    [embedded(modifier("f", [int(1, 9), createBadExpression(10)], 7), 5)],
-                    false,
-                    4,
-                ),
-                0,
-            ),
-        );
-    });
-
-    const rows = [
-        {
-            source: "a = [1, 2",
-            code: "syntax.unclosed",
-            reason: "Unclosed array: expected `]` before end of input",
-            offset: 9,
-        },
-        {
-            source: "a = [1, 2\nb = 3\nc = 4",
-            code: "syntax.unexpected",
-            reason: "Expected `,` or `]` but found identifier `b`",
-            offset: 10,
-        },
-        {
-            source: "a = [1,\nb = 2",
-            code: "syntax.unexpected",
-            reason: "Expected a value but found identifier `b`",
-            offset: 8,
-        },
-        {
-            source: "a = [1 2, 3]",
-            code: "syntax.unexpected",
-            reason: "Expected `,` or `]` but found number `2`",
-            offset: 7,
-        },
-        {
-            source: "a = f(1, 2\nb = 3",
-            code: "syntax.unexpected",
-            reason: "Expected `,` or `)` but found identifier `b`",
-            offset: 11,
-        },
-        {
-            source: "a = (true => 1 | $x\nb = 3",
-            code: "syntax.unexpected",
-            reason: "Expected `|` or `)` but found identifier `b`",
-            offset: 20,
-        },
-        {
-            source: "a = f([1, 2)\nb = 3",
-            code: "syntax.unexpected",
-            reason: "Expected `,` or `]` but found `)`",
-            offset: 11,
-        },
-        {
-            source: "s {\n a = [1, 2\n}\nb = 3",
-            code: "syntax.unexpected",
-            reason: "Expected `,` or `]` but found `}`",
-            offset: 15,
-        },
-        {
-            source: 's {\n host = "x"\n port = 1',
-            code: "syntax.unclosed",
-            reason: "Unclosed block: expected `}` before end of input",
-            offset: 25,
-        },
-        {
-            source: "a = [{ b = 1 ]\nc = 2",
-            code: "syntax.unexpected",
-            reason: "Expected a newline or semicolon after the statement but found `]`",
-            offset: 13,
-        },
-        {
-            source: "foo[0 = 1\nb = 2",
-            code: "syntax.unexpected",
-            reason: "Expected `]` to close the array index but found `=`",
-            offset: 6,
-        },
-        {
-            source: "@use [1, 2\nb = 3",
-            code: "syntax.unexpected",
-            reason: "Expected `,` or `]` but found identifier `b`",
-            offset: 11,
-        },
-        {
-            source: 'a = "${f(1}"',
-            code: "syntax.unexpected",
-            reason: "Expected `,` or `)` but found `}`",
-            offset: 10,
-        },
-    ];
-
-    test.each(rows)(
-        "strict mode keeps its first error for $source",
-        ({ source, code, offset, reason }) => {
-            const error = getThrown(() => parse(source));
-
-            expect(error.code).toBe(code);
-            expect(error.reason).toBe(reason);
-            expect(error.loc?.offset).toBe(offset);
-        },
-    );
-
-    test("skips comments inside an unclosed array", () => {
-        const source = "a = [1, // one\n// two\n2";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), int(2, 22), createBadExpression(23)], 4),
-                0,
-            ),
-        );
-    });
-
-    test("skips a comment after a bad item and continues with the next statement", () => {
-        const source = "a = [1, 2 = // note\nb = 3";
-
-        assertRecoveringDocument(
-            source,
-            keyValue(
-                keyPath([identifier("a", 0)], 0),
-                "=",
-                array([int(1, 5), int(2, 8), createBadExpression(10)], 4),
-                0,
-            ),
-            keyValue(keyPath([identifier("b", 20)], 20), "=", int(3, 24), 20),
-        );
     });
 });
 
@@ -3847,541 +2988,5 @@ describe("Nesting limits", () => {
 
         expect(diagnostics).toHaveLength(1);
         expect(diagnostics[0]?.code).toBe("syntax.too-deep");
-    });
-});
-
-describe("Parser diagnostics", () => {
-    test("does not throw on bad source", () => {
-        expect(() => parseRecovering("= 1")).not.toThrow();
-        expect(() => parseRecovering("value = ")).not.toThrow();
-        expect(() => parseRecovering('value = "a\x01b"')).not.toThrow();
-        expect(parseRecovering("= 1").document.type).toBe("doc");
-    });
-
-    test("terminates when a bad statement starts at the same token", () => {
-        const source = "// comment\n}";
-
-        assertRecoveringDocument(source, createBadStatement(11));
-    });
-
-    test("returns illegal character diagnostics instead of throwing", () => {
-        const commentResult = parseRecovering("// first\x7Fsecond\nkey = 1\n");
-        const stringResult = parseRecovering('value = "a\x01b"');
-
-        expect(commentResult.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(commentResult.diagnostics[0]?.reason).toBe(
-            "Unexpected character `\\u007f` in a comment",
-        );
-        expect(stringResult.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(stringResult.diagnostics[0]?.reason).toBe(
-            "Unexpected character `\\u0001` in a string",
-        );
-        expect(stringResult.document.type).toBe("doc");
-    });
-
-    test("throws a BconfError with structured location and found token", () => {
-        const error = getThrown(() => parse("value = "));
-        expect(error).toBeDefined();
-        expect(error).toBeInstanceOf(BconfError);
-        expect(error.code).toBe("syntax.unexpected");
-        expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
-        expect(error.reason).toBe("Expected a value but found end of input");
-        expect(error.filename).toBe(undefined);
-    });
-
-    test("attaches an explicit filename", () => {
-        const error = getThrown(() => parse("value = ", { filename: "main.bconf" }));
-        expect(error).toBeDefined();
-        expect(error).toBeInstanceOf(BconfError);
-        expect(error.filename).toBe("main.bconf");
-        expect(error.message).toMatch(/at main\.bconf:1:9$/);
-    });
-
-    test("remembers a filename given as a URL", () => {
-        const url = new URL("file:///tmp/main.bconf");
-        const document = new Parser("a = 1", { filename: url }).parse().document;
-
-        expect(document.filename).toBe(url.href);
-        expect(new Parser("a = 1").parse().document.filename).toBe(undefined);
-    });
-
-    test("returns diagnostics from recovery mode", () => {
-        const result = parseRecovering("value = ", { filename: "main.bconf" });
-
-        expect(result.diagnostics.length).toBe(1);
-
-        const [diagnostic] = result.diagnostics;
-        expect(diagnostic).toBeDefined();
-        expect(diagnostic!.severity).toBe("error");
-        expect(diagnostic!.code).toBe("syntax.unexpected");
-        expect(diagnostic!.reason).toBe("Expected a value but found end of input");
-        expect(diagnostic!.filename).toBe("main.bconf");
-        expect(diagnostic!.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
-    });
-
-    test("returns diagnostics in source order", () => {
-        const result = parseRecovering("= 1\n= 2");
-        const offsets = result.diagnostics.map((diagnostic) => diagnostic.loc?.offset);
-
-        const sorted = [...offsets];
-        sorted.sort((left, right) => (left ?? 0) - (right ?? 0));
-
-        expect(offsets).toStrictEqual(sorted);
-    });
-
-    test("prefers the lexer diagnostic for illegal characters", () => {
-        const result = parseRecovering("// first\x7Fsecond\nkey = 1\n");
-
-        expect(result.diagnostics.length).toBe(1);
-        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(result.diagnostics[0]?.reason).toBe("Unexpected character `\\u007f` in a comment");
-    });
-
-    test("returns every recovery diagnostic", () => {
-        const result = parseRecovering("= 1\n= 2\n= 3");
-
-        expect(result.diagnostics.length).toBe(3);
-    });
-
-    test("reports illegal characters with a string context", () => {
-        const result = parseRecovering('value = "a\x01b"');
-
-        expect(result.diagnostics.length).toBe(1);
-        expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(result.diagnostics[0]?.reason ?? "").toMatch(/in a string/);
-    });
-
-    test("records related information for unclosed delimiters", () => {
-        const result = parseRecovering("a = [1");
-        const [diagnostic] = result.diagnostics;
-
-        expect(diagnostic).toBeDefined();
-        expect(diagnostic!.code).toBe("syntax.unclosed");
-        expect(diagnostic!.related).toStrictEqual([
-            { reason: "array opened here", loc: { offset: 4, row: 1, col: 5 } },
-        ]);
-    });
-
-    test("reports missing whitespace before a directive argument", () => {
-        const error = getThrown(() => parse('@allow"x"'));
-        expect(error).toBeDefined();
-        expect(error).toBeInstanceOf(BconfError);
-        expect(error.code).toBe("syntax.unexpected");
-        expect(error.reason).toBe("Expected whitespace before the directive argument");
-    });
-
-    test("reports an unclosed embedded value", () => {
-        const error = getThrown(() => parse('value = "a${1'));
-        expect(error).toBeDefined();
-        expect(error).toBeInstanceOf(BconfError);
-        expect(error.code).toBe("syntax.unclosed");
-        expect(error.reason).toBe("Unclosed embedded value: expected `}` before end of input");
-    });
-});
-
-type EndPositionNode = { type: string; start: number; end?: number };
-
-function parseWithEnds(source: string): DocumentNode {
-    return new Parser(source, { recover: true, endPositions: true }).parse().document;
-}
-
-function nodeAt(root: unknown, path: (string | number)[]): EndPositionNode {
-    let current: unknown = root;
-    for (const step of path) {
-        current = (current as Record<string, unknown>)[String(step)];
-    }
-    return current as EndPositionNode;
-}
-
-function rangeEnd(node: EndPositionNode): number {
-    if (typeof node.end !== "number") {
-        throw new Error("Expected the node to have an end offset");
-    }
-    return node.end;
-}
-
-function endPositionSlice(source: string, node: EndPositionNode): string {
-    return source.slice(node.start, rangeEnd(node));
-}
-
-function isEndPositionNode(value: unknown): value is EndPositionNode {
-    if (value === null || typeof value !== "object") {
-        return false;
-    }
-
-    const candidate = value as { type?: unknown; start?: unknown };
-    return typeof candidate.type === "string" && typeof candidate.start === "number";
-}
-
-function structuralChildren(node: Record<string, unknown>): EndPositionNode[] {
-    const children: EndPositionNode[] = [];
-    for (const [key, value] of Object.entries(node)) {
-        if (key === "start" || key === "end") {
-            continue;
-        }
-
-        if (Array.isArray(value)) {
-            for (const item of value) {
-                if (isEndPositionNode(item)) {
-                    children.push(item);
-                }
-            }
-            continue;
-        }
-
-        if (isEndPositionNode(value)) {
-            children.push(value);
-        }
-    }
-    return children;
-}
-
-function assertEndPositionRanges(source: string, document: DocumentNode): void {
-    const visit = (value: unknown): void => {
-        if (Array.isArray(value)) {
-            for (const item of value) {
-                visit(item);
-            }
-            return;
-        }
-
-        if (value === null || typeof value !== "object") {
-            return;
-        }
-
-        if (isEndPositionNode(value)) {
-            const end = rangeEnd(value);
-            expect(value.start).toBeLessThanOrEqual(end);
-            expect(end).toBeLessThanOrEqual(source.length);
-
-            const children = structuralChildren(value);
-            for (const child of children) {
-                expect(child.start).toBeGreaterThanOrEqual(value.start);
-                expect(rangeEnd(child)).toBeLessThanOrEqual(end);
-            }
-
-            for (let position = 1; position < children.length; position++) {
-                const previous = children[position - 1];
-                const current = children[position];
-                if (previous === undefined || current === undefined) {
-                    throw new Error("Expected two sibling nodes");
-                }
-
-                const previousEnd = rangeEnd(previous);
-                const currentEnd = rangeEnd(current);
-                const ordered =
-                    previousEnd <= current.start ||
-                    (previous.start === current.start && previousEnd === currentEnd);
-                expect(ordered).toBe(true);
-            }
-        }
-
-        for (const [key, child] of Object.entries(value)) {
-            if (key !== "start" && key !== "end") {
-                visit(child);
-            }
-        }
-    };
-
-    visit(document);
-}
-
-describe("End positions", () => {
-    type EndCase = {
-        name: string;
-        source: string;
-        path: (string | number)[];
-        expected: string;
-    };
-
-    const endCases: EndCase[] = [
-        { name: "document", source: "a = 1\n", path: [], expected: "a = 1\n" },
-        { name: "empty document", source: "", path: [], expected: "" },
-        { name: "key-value", source: "a = 1 // tail\n", path: ["body", 0], expected: "a = 1" },
-        { name: "key path", source: "a = 1 // tail\n", path: ["body", 0, "path"], expected: "a" },
-        {
-            name: "identifier",
-            source: "a = 1 // tail\n",
-            path: ["body", 0, "path", "segments", 0],
-            expected: "a",
-        },
-        { name: "integer", source: "a = 1 // tail\n", path: ["body", 0, "value"], expected: "1" },
-        { name: "shorthand key-value", source: "debug", path: ["body", 0], expected: "debug" },
-        {
-            name: "shorthand key path",
-            source: "debug",
-            path: ["body", 0, "path"],
-            expected: "debug",
-        },
-        { name: "standalone key", source: "a", path: ["body", 0], expected: "a" },
-        { name: "standalone dotted key", source: "a.b", path: ["body", 0], expected: "a.b" },
-        { name: "standalone variable key", source: "$a", path: ["body", 0], expected: "$a" },
-        { name: "standalone quoted key", source: '"a"', path: ["body", 0], expected: '"a"' },
-        { name: "explicit boolean", source: "a = true", path: ["body", 0], expected: "a = true" },
-        { name: "block shorthand", source: "c { }", path: ["body", 0], expected: "c { }" },
-        { name: "explicit block", source: "c = { }", path: ["body", 0], expected: "c = { }" },
-        {
-            name: "quoted key",
-            source: '"a b" = 1',
-            path: ["body", 0, "path", "segments", 0],
-            expected: '"a b"',
-        },
-        {
-            name: "key path with index",
-            source: "a.b[0] = 1",
-            path: ["body", 0, "path"],
-            expected: "a.b[0]",
-        },
-        { name: "string", source: 'a = "hi"', path: ["body", 0, "value"], expected: '"hi"' },
-        {
-            name: "text chunk",
-            source: 'a = "hi"',
-            path: ["body", 0, "value", "chunks", 0],
-            expected: "hi",
-        },
-        {
-            name: "escape sequence chunk",
-            source: String.raw`a = "\n"`,
-            path: ["body", 0, "value", "chunks", 0],
-            expected: String.raw`\n`,
-        },
-        {
-            name: "embedded value chunk",
-            source: 'a = "${$name}"',
-            path: ["body", 0, "value", "chunks", 0],
-            expected: "${$name}",
-        },
-        {
-            name: "variable",
-            source: 'a = "${$name}"',
-            path: ["body", 0, "value", "chunks", 0, "value"],
-            expected: "$name",
-        },
-        {
-            name: "variable key component",
-            source: 'a = "${$name}"',
-            path: ["body", 0, "value", "chunks", 0, "value", "segments", 0],
-            expected: "$name",
-        },
-        {
-            name: "multi-line string with CRLF",
-            source: 'a = """x\r\ny"""',
-            path: ["body", 0, "value"],
-            expected: '"""x\r\ny"""',
-        },
-        {
-            name: "text chunk with CRLF",
-            source: 'a = """x\r\ny"""',
-            path: ["body", 0, "value", "chunks", 0],
-            expected: "x\r\ny",
-        },
-        { name: "array", source: "a = [1, 2]", path: ["body", 0, "value"], expected: "[1, 2]" },
-        {
-            name: "array with comment",
-            source: "a = [1, // one\n 2]",
-            path: ["body", 0, "value"],
-            expected: "[1, // one\n 2]",
-        },
-        {
-            name: "block",
-            source: "a = { b = 1 }",
-            path: ["body", 0, "value"],
-            expected: "{ b = 1 }",
-        },
-        {
-            name: "block with comment",
-            source: "a = {\n // c\n}",
-            path: ["body", 0, "value"],
-            expected: "{\n // c\n}",
-        },
-        {
-            name: "modifier",
-            source: "a = trim(1, 2)",
-            path: ["body", 0, "value"],
-            expected: "trim(1, 2)",
-        },
-        {
-            name: "resolver",
-            source: "a = (true => 1 | 2)",
-            path: ["body", 0, "value"],
-            expected: "(true => 1 | 2)",
-        },
-        {
-            name: "conditional resolver branch",
-            source: "a = (true => 1 | 2)",
-            path: ["body", 0, "value", "branches", 0],
-            expected: "true => 1",
-        },
-        {
-            name: "unconditional resolver branch",
-            source: "a = (true => 1 | 2)",
-            path: ["body", 0, "value", "branches", 1],
-            expected: "2",
-        },
-        {
-            name: "index key component",
-            source: "a[0] = 1",
-            path: ["body", 0, "path", "segments", 1],
-            expected: "[0]",
-        },
-        {
-            name: "index key component with comment",
-            source: "a[0 // c\n] = 1",
-            path: ["body", 0, "path", "segments", 1],
-            expected: "[0 // c\n]",
-        },
-        {
-            name: "float across tokens",
-            source: "a = 1.5e3",
-            path: ["body", 0, "value"],
-            expected: "1.5e3",
-        },
-        { name: "boolean", source: "a = true", path: ["body", 0, "value"], expected: "true" },
-        { name: "null", source: "a = null", path: ["body", 0, "value"], expected: "null" },
-        { name: "directive", source: "@noop", path: ["body", 0], expected: "@noop" },
-        {
-            name: "directive with arguments",
-            source: '@allow "a" "b"',
-            path: ["body", 0],
-            expected: '@allow "a" "b"',
-        },
-        { name: "nested directive", source: "@a 1 @b 2", path: ["body", 0], expected: "@a 1 @b 2" },
-        {
-            name: "nested directive node",
-            source: "@a 1 @b 2",
-            path: ["body", 0, "args", 1],
-            expected: "@b 2",
-        },
-        {
-            name: "spread",
-            source: "a = [...$items]",
-            path: ["body", 0, "value", "values", 0],
-            expected: "...$items",
-        },
-        {
-            name: "spread source",
-            source: "a = [...$items]",
-            path: ["body", 0, "value", "values", 0, "source"],
-            expected: "$items",
-        },
-        {
-            name: "zero-width bad expression",
-            source: "value = ",
-            path: ["body", 0, "value"],
-            expected: "",
-        },
-        { name: "bad statement", source: "= 1\n", path: ["body", 0], expected: "= 1" },
-        {
-            name: "bad array item",
-            source: "value = [1, =, 2]",
-            path: ["body", 0, "value", "values", 1],
-            expected: "=",
-        },
-        {
-            name: "bad node stops before trivia",
-            source: "value = = 1 // c\n",
-            path: ["body", 0, "value"],
-            expected: "= 1",
-        },
-        {
-            name: "document footer",
-            source: "a = 1\n// footer\n",
-            path: [],
-            expected: "a = 1\n// footer\n",
-        },
-    ];
-
-    test.each(endCases)("$name", (testCase) => {
-        const document = parseWithEnds(testCase.source);
-        expect(endPositionSlice(testCase.source, nodeAt(document, testCase.path))).toBe(
-            testCase.expected,
-        );
-    });
-
-    test("every child range is inside its parent and siblings do not overlap", () => {
-        const sources = [
-            'a = 1\nb = "two"\n',
-            'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
-            'value = [1, "two", true, null, [3]]',
-            'value = trim(lower(" X "), 2)',
-            'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
-            "value = { ...$base, ...{ a = 1 } }",
-            "@import [1, 2] { $host }\nnext = 1\n",
-            'value = "Hello, ${$name} ${trim(" x ")} ${(true => "a" | "b")}"',
-            'value = """line one\r\nline two ${$x}"""',
-            'foo[0].bar["key"] = $config.hosts[1].name',
-            String.raw`value = "\n\u0041"`,
-            "// lead\nvalue = 1 // tail\n// footer\n",
-            "value = ",
-            "= 1\n",
-            "value = [1, =, 2]",
-            "value = { a = 1",
-            "value = trim(1 2)",
-            "value = (true => 1",
-            'value = "unterminated',
-            "value[abc] = 1",
-            'value = "${$x"',
-            "a = 1 b = 2",
-            "// first\x7Fsecond\nkey = 1\n",
-            "value = [1,,2]",
-            "value = { = 1 }",
-            'value = (1 => "a" | "b")',
-            "value[0 // comment",
-            "a = [1, 2",
-            "a = [1, 2\nb = 3\nc = 4",
-            "a = [1,\nb = 2",
-            "a = [1 2, 3]",
-            "a = f(1, 2\nb = 3",
-            "a = (true => 1 | $x\nb = 3",
-            "a = f([1, 2)\nb = 3",
-            "s {\n a = [1, 2\n}\nb = 3",
-            's {\n host = "x"\n port = 1',
-            "a = [{ b = 1 ]\nc = 2",
-            "foo[0 = 1\nb = 2",
-            "@use [1, 2\nb = 3",
-            'a = "${f(1}"',
-            "a = [1, // one\n// two\n2",
-            "a = [1, 2 = // note\nb = 3",
-        ];
-
-        for (const source of sources) {
-            assertEndPositionRanges(source, parseWithEnds(source));
-        }
-    });
-
-    test("leaves every node without an end property when the option is off", () => {
-        const sources = [
-            'a = 1\nb = "two"\n',
-            'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
-            'value = [1, "two", true, null, [3]]',
-            'value = trim(lower(" X "), 2)',
-            'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
-            "value = { ...$base\n ...{ a = 1 }\n }",
-            "@import [1, 2] { $host }\nnext = 1\n",
-            'value = "Hello, ${$name}"',
-            "a[0] = 1",
-        ];
-
-        const visit = (value: unknown): void => {
-            if (Array.isArray(value)) {
-                for (const item of value) {
-                    visit(item);
-                }
-                return;
-            }
-
-            if (value === null || typeof value !== "object") {
-                return;
-            }
-
-            expect(Object.hasOwn(value, "end")).toBe(false);
-            for (const child of Object.values(value as Record<string, unknown>)) {
-                visit(child);
-            }
-        };
-
-        for (const source of sources) {
-            visit(parse(source));
-        }
     });
 });

@@ -1,27 +1,16 @@
 import { describe, expect, test } from "vitest";
-import { BconfError } from "../diagnostics/index.js";
-import {
-    createEmbeddedValueChunk as embedded,
-    createIdentifierNode as identifier,
-    createIndexKeyComponent as index,
-    createKeyPathNode as keyPath,
-    createStringLiteralNode as string,
-    createTextChunk as text,
-    createVariableKeyComponent as varKey,
-    createVariablePathNode as variable,
-} from "../../test/nodes.ts";
 import { parseKeyPath } from "./parser.js";
-
-function getThrown(run: () => unknown): BconfError {
-    try {
-        run();
-    } catch (error) {
-        expect(error).toBeInstanceOf(BconfError);
-        return error as BconfError;
-    }
-
-    throw new Error("Expected the callback to throw");
-}
+import { getThrown } from "../../test/helpers.ts";
+import {
+    embedded,
+    identifier,
+    index,
+    keyPath,
+    string,
+    text,
+    varKey,
+    variable,
+} from "../../test/nodes.ts";
 
 describe("Key paths", () => {
     test("parses a bare key", () => {
@@ -40,7 +29,7 @@ describe("Key paths", () => {
         );
     });
 
-    test("keeps escapes and comment-like text inside quoted keys", () => {
+    test("accepts escapes and comment-like text inside quoted keys", () => {
         for (const source of [String.raw`"a\nb"`, '"a // b"']) {
             const path = parseKeyPath(source);
             expect(path.type).toBe("keyPath");
@@ -72,71 +61,23 @@ describe("Key paths", () => {
         );
     });
 
-    test("rejects anything outside the key path", () => {
-        const cases = [
-            {
-                source: "",
-                code: "syntax.unexpected",
-                reason: "Expected a key but found end of input",
-            },
-            { source: "[0]", code: "syntax.unexpected", reason: "Expected a key but found `[`" },
-            {
-                source: " a",
-                code: "syntax.unexpected",
-                reason: "Unexpected whitespace before the key path",
-            },
-            {
-                source: "\uFEFFa",
-                code: "syntax.unexpected",
-                reason: "Unexpected whitespace before the key path",
-            },
-            {
-                source: "// c\na",
-                code: "syntax.unexpected",
-                reason: "Expected a key but found a comment",
-            },
-            {
-                source: "a ",
-                code: "syntax.unexpected",
-                reason: "Unexpected whitespace after the key path",
-            },
-            {
-                source: "a\n",
-                code: "syntax.unexpected",
-                reason: "Expected the end of the key path but found a newline",
-            },
-            {
-                source: "a // comment",
-                code: "syntax.unexpected",
-                reason: "Expected the end of the key path but found a comment",
-            },
-            {
-                source: "a = 1",
-                code: "syntax.unexpected",
-                reason: "Expected the end of the key path but found `=`",
-            },
-            {
-                source: "a {",
-                code: "syntax.unexpected",
-                reason: "Expected the end of the key path but found `{`",
-            },
-            {
-                source: "a,b",
-                code: "syntax.unexpected",
-                reason: "Expected the end of the key path but found `,`",
-            },
-            {
-                source: "a b",
-                code: "syntax.unexpected",
-                reason: "Expected the end of the key path but found identifier `b`",
-            },
-        ];
-
-        for (const { source, code, reason } of cases) {
-            const error = getThrown(() => parseKeyPath(source));
-            expect(error.code).toBe(code);
-            expect(error.reason).toBe(reason);
-        }
+    test.each([
+        ["", "Expected a key but found end of input"],
+        ["[0]", "Expected a key but found `[`"],
+        [" a", "Unexpected whitespace before the key path"],
+        ["\uFEFFa", "Unexpected whitespace before the key path"],
+        ["// c\na", "Expected a key but found a comment"],
+        ["a ", "Unexpected whitespace after the key path"],
+        ["a\n", "Expected the end of the key path but found a newline"],
+        ["a // comment", "Expected the end of the key path but found a comment"],
+        ["a = 1", "Expected the end of the key path but found `=`"],
+        ["a {", "Expected the end of the key path but found `{`"],
+        ["a,b", "Expected the end of the key path but found `,`"],
+        ["a b", "Expected the end of the key path but found identifier `b`"],
+    ])("rejects %j as a key path", (source, reason) => {
+        const error = getThrown(() => parseKeyPath(source));
+        expect(error.code).toBe("syntax.unexpected");
+        expect(error.reason).toBe(reason);
     });
 
     test.each([

@@ -11,7 +11,7 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
+import { isFloatNumberSource, isIdentifierChar, VALID_NUMBER_REGEX } from "./utils.js";
 
 const EOF = -1;
 
@@ -490,36 +490,6 @@ function isHexDigit(codepoint) {
         (codepoint >= 0x30 /** 0 */ && codepoint <= 0x39) /** 9 */ ||
         (codepoint >= 0x41 /** A */ && codepoint <= 0x46) /** F */ ||
         (codepoint >= 0x61 /** A */ && codepoint <= 0x66) /** F */
-    );
-}
-
-/**
- * @param {number} codepoint
- * @returns {boolean}
- */
-function isIdentifierChar(codepoint) {
-    return (
-        codepoint === 0x21 ||
-        codepoint === 0x23 ||
-        (codepoint >= 0x25 && codepoint <= 0x26) ||
-        (codepoint >= 0x2a && codepoint <= 0x2b) ||
-        codepoint === 0x2d ||
-        (codepoint >= 0x30 && codepoint <= 0x3a) ||
-        (codepoint >= 0x41 && codepoint <= 0x5a) ||
-        codepoint === 0x5c ||
-        (codepoint >= 0x5e && codepoint <= 0x5f) ||
-        (codepoint >= 0x61 && codepoint <= 0x7a) ||
-        codepoint === 0x7e ||
-        // The gaps from here on are Unicode whitespace, surrogates and the byte order mark.
-        (codepoint >= 0xa1 && codepoint <= 0x167f) ||
-        (codepoint >= 0x1681 && codepoint <= 0x1fff) ||
-        (codepoint >= 0x200b && codepoint <= 0x2027) ||
-        (codepoint >= 0x202a && codepoint <= 0x202e) ||
-        (codepoint >= 0x2030 && codepoint <= 0x205e) ||
-        (codepoint >= 0x2060 && codepoint <= 0x2fff) ||
-        (codepoint >= 0x3001 && codepoint <= 0xd7ff) ||
-        (codepoint >= 0xe000 && codepoint <= 0xfefe) ||
-        (codepoint >= 0xff00 && codepoint <= 0x10ffff)
     );
 }
 

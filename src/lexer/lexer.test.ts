@@ -141,9 +141,30 @@ describe("Identifiers", () => {
         );
     });
 
-    test("keeps zero-width characters in identifiers", () => {
-        // Zero-width characters do not have the White_Space property.
-        expectTokens("a\u200bb", [t("Identifier", "a\u200bb", 0), t("EOF", "", 3)]);
+    test("ends identifiers at default ignorable characters", () => {
+        expectTokens("a\u200bb\uFEFFc\u00ADd", [
+            t("Identifier", "a", 0),
+            t("Illegal", "\u200b", 1),
+            t("Identifier", "b", 2),
+            t("Illegal", "\uFEFF", 3),
+            t("Identifier", "c", 4),
+            t("Illegal", "\u00AD", 5),
+            t("Identifier", "d", 6),
+            t("EOF", "", 7),
+        ]);
+    });
+
+    test("treats #, :, and backslash as reserved characters", () => {
+        expectTokens("a#b:c\\d", [
+            t("Identifier", "a", 0),
+            t("Illegal", "#", 1),
+            t("Identifier", "b", 2),
+            t("Illegal", ":", 3),
+            t("Identifier", "c", 4),
+            t("Illegal", "\\", 5),
+            t("Identifier", "d", 6),
+            t("EOF", "", 7),
+        ]);
     });
 
     test("consumes all whitespace (space and tab) as a separator between identifier tokens", () => {
@@ -1587,7 +1608,8 @@ describe("Allowed characters", () => {
     }
 
     // The rules as the spec words them, so they do not repeat the ranges in the lexer.
-    const notInIdentifiers = /[\p{Cc}\p{White_Space}\uFEFF"$'(),./;<=>?@[\]`{|}]/u;
+    const notInIdentifiers =
+        /[\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}"#$'(),./:;<=>?@[\\\]`{|}]/u;
     const notInStrings = /[\p{Cc}"\\]/u;
     const notInComments = /[^\P{Cc}\t]/u;
 
@@ -1597,19 +1619,26 @@ describe("Allowed characters", () => {
         expectTokens(name, [t("Identifier", name, 0), t("EOF", "", name.length)]);
     });
 
-    test("an identifier ends at every control and whitespace character", () => {
+    test("an identifier ends at every control, whitespace, and default ignorable character", () => {
         // Spaces, tabs and newlines separate tokens instead of being illegal.
         const rejected = characters.filter(
-            (char) => /[\p{Cc}\p{White_Space}\uFEFF]/u.test(char) && !" \t\n".includes(char),
+            (char) =>
+                /[\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}]/u.test(char) &&
+                !" \t\n".includes(char),
         );
+        /** @type {Token[]} */
+        const expected = [];
+        let offset = 0;
 
-        expectTokens(rejected.map((char) => `a${char}`).join(""), [
-            ...rejected.flatMap((char, index) => [
-                t("Identifier", "a", index * 2),
-                t("Illegal", char, index * 2 + 1),
-            ]),
-            t("EOF", "", rejected.length * 2),
-        ]);
+        for (const char of rejected) {
+            expected.push(t("Identifier", "a", offset));
+            offset += 1;
+            expected.push(t("Illegal", char, offset));
+            offset += char.length;
+        }
+
+        expected.push(t("EOF", "", offset));
+        expectTokens(rejected.map((char) => `a${char}`).join(""), expected);
     });
 
     test("a string allows every character except control characters, quotes and backslashes", () => {

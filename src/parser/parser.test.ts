@@ -273,10 +273,9 @@ describe("Key-value pairs", () => {
         );
     });
 
-    test("reports text without quotes at the text", () => {
-        expect(() => parse("a = http://example.com")).toThrow(
-            "Expected a value but found identifier `http:` at 1:5",
-        );
+    test("reports a reserved character in unquoted text at that character", () => {
+        expect(() => parse("a = http://example.com")).toThrow("Unexpected character `:` at 1:9");
+        expect(() => parse("#port = 8080")).toThrow("Unexpected character `#` at 1:1");
     });
 });
 

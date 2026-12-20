@@ -8,22 +8,23 @@
  * } from "../parser/ast.d.ts"
  * @import {
  *   InternalDirective,
- *   InternalModifierFn,
- *   Value
+ *   InternalModifierFn
  * } from "./internal.d.ts"
  * @import {Scope} from "./scope.js"
  * @import {
  *   DirectiveDefinition,
  *   FunctionContext,
  *   MaybePromise,
- *   ModifierFn
+ *   ModifierFn,
+ *   Value
  * } from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { evaluateCustomNode, invalidResult, lookup } from "./evaluate.js";
-import { fromPlain, toNode, toPlain } from "./values.js";
+import { toNode } from "./operations.js";
+import { freeze, isValue, toValue } from "./values.js";
 
 /**
  * Directives that ship with the package outside the core, such as `@type`. They are passed to the
@@ -34,7 +35,8 @@ import { fromPlain, toNode, toPlain } from "./values.js";
 export const shippedDirectives = new WeakMap();
 
 /**
- * Makes a custom modifier callable like a built-in one. It takes and returns plain values.
+ * Makes a custom modifier callable like a built-in one. It takes and returns runtime values; plain
+ * values returned are converted.
  *
  * @param {ModifierFn} modifier
  * @returns {InternalModifierFn}
@@ -42,10 +44,10 @@ export const shippedDirectives = new WeakMap();
 export function adaptModifier(modifier) {
     return async (args, { node, scope }) => {
         const result = await callCustom(node, scope, () =>
-            modifier(args.map(toPlain), functionContext(node, scope)),
+            modifier(args, functionContext(node, scope)),
         );
 
-        return fromPlain(result, (actual) => invalidResult(node, "a plain value", actual, scope));
+        return toValue(result, (actual) => invalidResult(node, "a value", actual, scope));
     };
 }
 
@@ -71,13 +73,29 @@ export function adaptDirective(definition) {
         run: async (args, { node, scope }) => {
             // Custom directives are plain JavaScript, so they can return anything.
             const returned =
-                /** @type {Statement | Expression | DocumentNode | null | undefined} */ (
+                /** @type {Statement | Expression | DocumentNode | Value | undefined} */ (
                     await callCustom(node, scope, () =>
                         directive(args, functionContext(node, scope)),
                     )
                 );
 
-            switch (returned?.type) {
+            if (returned === undefined) {
+                return undefined;
+            }
+
+            if (isValue(returned)) {
+                return toValue(returned, (actual) =>
+                    invalidResult(
+                        node,
+                        "a primitive, block, array, document, or nothing",
+                        actual,
+                        scope,
+                    ),
+                );
+            }
+
+            const resultNode = /** @type {Statement | Expression | DocumentNode} */ (returned);
+            switch (resultNode.type) {
                 case "string":
                 case "int":
                 case "float":
@@ -86,18 +104,12 @@ export function adaptDirective(definition) {
                 case "array":
                 case "block":
                 case "doc":
-                    return returned;
+                    return resultNode;
                 default:
-                    if (returned === undefined) {
-                        return undefined;
-                    }
-
                     throw invalidResult(
                         node,
                         "a primitive, block, array, document, or nothing",
-                        returned === null
-                            ? "null"
-                            : (returned.type ?? `a value of type \`${typeof returned}\``),
+                        resultNode.type ?? `a value of type \`${typeof returned}\``,
                         scope,
                     );
             }
@@ -153,14 +165,15 @@ function functionContext(node, scope) {
             throw new BconfError("eval.custom", message, { loc: scope.at(node), ...opts });
         },
         lookup: async (path) => {
+            // Frozen like every other read, so a function that returns it cannot share live state.
             const value = await lookup(path, { node, scope });
-            return value === undefined ? undefined : toPlain(value);
+            return value === undefined ? undefined : freeze(value);
         },
         evaluate: async (value) => toNode(await evaluateCustomNode(value, node, scope), node.start),
-        resolve: async (value) => toPlain(await evaluateCustomNode(value, node, scope)),
+        resolve: (value) => evaluateCustomNode(value, node, scope),
         toNode: (value) =>
             toNode(
-                fromPlain(value, (actual) => invalidResult(node, "a plain value", actual, scope)),
+                toValue(value, (actual) => invalidResult(node, "a value", actual, scope)),
                 node.start,
             ),
     };

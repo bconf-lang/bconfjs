@@ -5,7 +5,7 @@ can be async.
 
 ## Modifiers
 
-A modifier takes and returns plain JavaScript values:
+A modifier takes and returns runtime values:
 
 ```js
 const config = await bconf.parse("port = double(21)", {
@@ -16,13 +16,32 @@ const config = await bconf.parse("port = double(21)", {
 // { port: 42 }
 ```
 
-A whole number that you return becomes an integer, and any other number a float. The same goes for
-`ctx.toNode`.
+Bconf values map to JavaScript like this:
+
+| Bconf   | JavaScript           |
+| ------- | -------------------- |
+| string  | `string`             |
+| int     | `number` or `bigint` |
+| float   | `FloatValue`         |
+| boolean | `boolean`            |
+| null    | `null`               |
+| array   | `ArrayValue`         |
+| block   | `BlockValue`         |
+
+`FloatValue`, `ArrayValue`, `BlockValue`, `fromPlain`, `toPlain`, and `typeOf` are exported from
+`bconfjs/eval`. Arrays and blocks are shared with the document rather than copied, so don't change
+the ones you are given. `typeOf(value)` returns one of `"string"`, `"int"`, `"float"`, `"boolean"`,
+`"null"`, `"array"`, or `"block"`.
+
+A modifier can also return a plain JavaScript value, including an array or object, which is
+converted like `fromPlain`. A number that JavaScript holds exactly as an integer becomes an int, and any other number a float. The same
+goes for `ctx.toNode`.
 
 ## Directives
 
-A directive takes and returns [syntax tree](tooling.md) nodes. Use `ctx.resolve` to get the value of
-an argument, and `ctx.toNode` to turn a value into a node:
+A directive takes [syntax tree](tooling.md) nodes. It can return a node, a runtime value, a
+document, or `undefined` for no result. Returning `null` produces the null value. Use `ctx.resolve`
+to get the value of an argument, and `ctx.toNode` to turn a value into a node:
 
 ```js
 const config = await bconf.parse("retry = @retry 3", {
@@ -64,12 +83,12 @@ const config = await bconf.parse("@write\nvalue = 1", {
 
 Both kinds of function get the same context as their second argument:
 
-| Member                 | Description                                                           |
-| ---------------------- | --------------------------------------------------------------------- |
-| `fail(message, opts?)` | Throws an error at the call, with the code `eval.custom`.             |
-| `lookup(path)`         | Resolves to the value at a key path from the root, or to `undefined`. |
-| `resolve(node)`        | Evaluates an expression or document, and resolves to a plain value.   |
-| `evaluate(node)`       | The same, but resolves to a node.                                     |
-| `toNode(value)`        | Turns a plain value into a node.                                      |
-| `loc`, `filename`      | Where the call is.                                                    |
-| `env`, `state`         | The options with the same names.                                      |
+| Member                 | Description                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------- |
+| `fail(message, opts?)` | Throws an error at the call, with the code `eval.custom`.                     |
+| `lookup(path)`         | Resolves to the runtime value at a key path from the root, or to `undefined`. |
+| `resolve(node)`        | Evaluates an expression or document, and resolves to a runtime value.         |
+| `evaluate(node)`       | The same, but resolves to a node.                                             |
+| `toNode(value)`        | Turns a runtime value or plain value into a node.                             |
+| `loc`, `filename`      | Where the call is.                                                            |
+| `env`, `state`         | The options with the same names.                                              |

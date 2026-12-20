@@ -1,17 +1,12 @@
 /**
  * @import {BconfError} from "../diagnostics/errors.js"
- * @import {BlockLiteralNode} from "../parser/ast.d.ts"
- * @import {Value} from "./internal.d.ts"
  * @import {
- *   EvaluatedValue,
- *   ResolvedValue
+ *   ResolvedValue,
+ *   Value
  * } from "./types.d.ts"
  */
 
-import { describeNode } from "../diagnostics/utils.js";
 import { toInteger } from "../lexer/utils.js";
-
-const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
 
 export class FloatValue {
     /** @type {number} */ value;
@@ -49,6 +44,61 @@ export class BlockValue {
 }
 
 /**
+ * Names the kind of a value.
+ *
+ * @param {Value} value
+ * @returns {"string" | "int" | "float" | "boolean" | "null" | "array" | "block"}
+ */
+export function typeOf(value) {
+    if (value === null) {
+        return "null";
+    }
+
+    if (value instanceof FloatValue) {
+        return "float";
+    }
+
+    if (value instanceof ArrayValue) {
+        return "array";
+    }
+
+    if (value instanceof BlockValue) {
+        return "block";
+    }
+
+    switch (typeof value) {
+        case "string":
+            return "string";
+        case "boolean":
+            return "boolean";
+        case "number":
+        case "bigint":
+            return "int";
+        default:
+            throw new TypeError(`Unsupported value: ${typeof value}`);
+    }
+}
+
+/**
+ * Whether a value is a runtime value rather than an AST node or a document.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isValue(value) {
+    return (
+        value === null ||
+        typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "bigint" ||
+        typeof value === "boolean" ||
+        value instanceof FloatValue ||
+        value instanceof ArrayValue ||
+        value instanceof BlockValue
+    );
+}
+
+/**
  * Returns a version of a value that never changes, so it can be shared instead of copied. `own`
  * makes the copy if something writes to it. Copied values don't keep variables, so a container is
  * only frozen in place if nothing in it has variables. Everything in a frozen container is frozen.
@@ -66,7 +116,7 @@ export function freeze(value) {
         let items = value.items;
 
         for (let index = 0; index < items.length; index += 1) {
-            const item = /** @type {Value} */ (items[index]);
+            const item = items[index];
             const immutable = freeze(item);
             if (immutable !== item) {
                 if (items === value.items) {
@@ -191,21 +241,40 @@ export function toPlain(value) {
  * Converts a plain JavaScript value to a value, rejecting what does not round-trip.
  *
  * @param {unknown} value
+ * @returns {Value}
+ */
+export function fromPlain(value) {
+    return convert(
+        value,
+        "",
+        new Set(),
+        (actual) => new TypeError(`Expected a plain value but found ${actual}`),
+        false,
+    );
+}
+
+/**
+ * Converts the result of a custom function to a value. Runtime values pass through, and plain
+ * JavaScript values are converted like `fromPlain`. An unfrozen container is validated, since it
+ * may have been built by the caller; a frozen one already came from the evaluator.
+ *
+ * @param {unknown} value
  * @param {(actual: string) => BconfError} invalid Builds the error for a rejected value
  * @returns {Value}
  */
-export function fromPlain(value, invalid) {
-    return convert(value, "", new Set(), invalid);
+export function toValue(value, invalid) {
+    return convert(value, "", new Set(), invalid, true);
 }
 
 /**
  * @param {unknown} value
  * @param {string} path Key path of `value`, used in error messages
  * @param {Set<object>} stack Objects on the current path, for cycle detection
- * @param {(actual: string) => BconfError} invalid
+ * @param {(actual: string) => Error} invalid
+ * @param {boolean} runtime Whether to accept runtime values
  * @returns {Value}
  */
-function convert(value, path, stack, invalid) {
+function convert(value, path, stack, invalid, runtime) {
     if (value === null) {
         return null;
     }
@@ -231,11 +300,52 @@ function convert(value, path, stack, invalid) {
         return integer;
     }
 
+    if (runtime) {
+        if (value instanceof FloatValue) {
+            if (typeof value.value !== "number" || !Number.isFinite(value.value)) {
+                throw invalid(describeAt(String(value.value), path));
+            }
+
+            return value;
+        }
+
+        if (value instanceof ArrayValue) {
+            if (value.frozen) {
+                return value;
+            }
+
+            enter(value, path, stack, invalid);
+            for (let index = 0; index < value.items.length; index += 1) {
+                const item = value.items[index];
+                const converted = convert(item, `${path}[${index}]`, stack, invalid, true);
+                if (converted !== item) {
+                    value.items[index] = converted;
+                }
+            }
+            stack.delete(value);
+            return value;
+        }
+
+        if (value instanceof BlockValue) {
+            if (value.frozen) {
+                return value;
+            }
+
+            enter(value, path, stack, invalid);
+            convertEntries(value.entries, path, stack, invalid);
+            if (value.variables !== null) {
+                convertEntries(value.variables, path, stack, invalid);
+            }
+            stack.delete(value);
+            return value;
+        }
+    }
+
     if (Array.isArray(value)) {
         enter(value, path, stack, invalid);
         // Unlike `map`, `Array.from` visits holes, which are rejected like any other `undefined`.
         const items = Array.from(value, (item, index) =>
-            convert(item, `${path}[${index}]`, stack, invalid),
+            convert(item, `${path}[${index}]`, stack, invalid, runtime),
         );
         stack.delete(value);
         return new ArrayValue(items);
@@ -256,7 +366,10 @@ function convert(value, path, stack, invalid) {
                 throw invalid(describeAt("an empty key", path));
             }
 
-            entries.set(key, convert(item, path === "" ? key : `${path}.${key}`, stack, invalid));
+            entries.set(
+                key,
+                convert(item, path === "" ? key : `${path}.${key}`, stack, invalid, runtime),
+            );
         }
 
         stack.delete(value);
@@ -267,10 +380,36 @@ function convert(value, path, stack, invalid) {
 }
 
 /**
+ * @param {Map<string, Value>} entries
+ * @param {string} path
+ * @param {Set<object>} stack
+ * @param {(actual: string) => Error} invalid
+ * @returns {void}
+ */
+function convertEntries(entries, path, stack, invalid) {
+    for (const [key, entry] of entries) {
+        if (key.length === 0) {
+            throw invalid(describeAt("an empty key", path));
+        }
+
+        const converted = convert(
+            entry,
+            path === "" ? key : `${path}.${key}`,
+            stack,
+            invalid,
+            true,
+        );
+        if (converted !== entry) {
+            entries.set(key, converted);
+        }
+    }
+}
+
+/**
  * @param {object} value
  * @param {string} path
  * @param {Set<object>} stack
- * @param {(actual: string) => BconfError} invalid
+ * @param {(actual: string) => Error} invalid
  * @returns {void}
  */
 function enter(value, path, stack, invalid) {
@@ -303,171 +442,4 @@ function describeObject(value) {
  */
 function describeAt(description, path) {
     return path === "" ? description : `${description} at \`${path}\``;
-}
-
-/**
- * Converts a value to an AST literal node. Every node starts at `start`, since evaluated values
- * carry no positions.
- *
- * @param {Value} value
- * @param {number} start
- * @returns {EvaluatedValue}
- */
-export function toNode(value, start) {
-    if (value instanceof FloatValue) {
-        return { type: "float", value: value.value, start };
-    }
-
-    if (value instanceof ArrayValue) {
-        return { type: "array", values: value.items.map((item) => toNode(item, start)), start };
-    }
-
-    if (value instanceof BlockValue) {
-        /** @type {BlockLiteralNode["body"]} */
-        const body = [];
-
-        for (const [name, entry] of value.entries) {
-            body.push({
-                type: "keyValue",
-                path: { type: "keyPath", segments: [{ type: "identifier", name, start }], start },
-                op: "=",
-                value: toNode(entry, start),
-                start,
-            });
-        }
-
-        return { type: "block", body, start };
-    }
-
-    if (typeof value === "string") {
-        return {
-            type: "string",
-            chunks: [{ type: "textChunk", text: value, start }],
-            isMulti: false,
-            isRaw: false,
-            start,
-        };
-    }
-
-    if (typeof value === "boolean") {
-        return { type: "boolean", value, start };
-    }
-
-    if (typeof value === "number" || typeof value === "bigint") {
-        return { type: "int", value, start };
-    }
-
-    return { type: "null", start };
-}
-
-/**
- * The text of a primitive value when it is embedded in a string, or `undefined` when the value is
- * not a primitive.
- *
- * @param {Value} value
- * @returns {string | undefined}
- */
-export function primitiveToString(value) {
-    if (value instanceof FloatValue) {
-        return floatToString(value.value);
-    }
-
-    return value === null || typeof value !== "object" ? String(value) : undefined;
-}
-
-/**
- * Writes a float in decimal form. `String` uses an exponent for very large and very small ones.
- *
- * @param {number} value
- * @returns {string}
- */
-function floatToString(value) {
-    const text = String(value);
-
-    if (!text.includes("e")) {
-        return text.includes(".") ? text : `${text}.0`;
-    }
-
-    const [, sign = "", whole = "", fraction = "", exponent] =
-        /^(-?)(\d)(?:\.(\d+))?e(.+)$/.exec(text) ?? [];
-    const shift = Number(exponent);
-
-    return shift > 0
-        ? `${sign}${whole}${fraction.padEnd(shift, "0")}.0`
-        : `${sign}0.${"0".repeat(-shift - 1)}${whole}${fraction}`;
-}
-
-/**
- * Describes a value for an error message, with the same wording as AST nodes.
- *
- * @param {Value} value
- * @returns {string}
- */
-export function describeValue(value) {
-    if (value instanceof ArrayValue) {
-        return "an array";
-    }
-
-    if (value instanceof BlockValue) {
-        return "a block";
-    }
-
-    return describeNode(toNode(value, 0));
-}
-
-/**
- * Returns what `===` can compare. A whole float becomes the integer it is equal to.
- *
- * @param {Value} value
- * @returns {Exclude<Value, FloatValue>}
- */
-function comparable(value) {
-    return value instanceof FloatValue ? (toInteger(value.value) ?? value.value) : value;
-}
-
-/**
- * Whether two values are equal in the way `eq()` compares them.
- *
- * @param {Value} left
- * @param {Value} right
- * @returns {boolean}
- */
-export function constrainedEqual(left, right) {
-    const value = comparable(left);
-
-    // Arrays and blocks are never equal, not even to themselves.
-    return value === comparable(right) && (value === null || typeof value !== "object");
-}
-
-/**
- * The number of code points in a string.
- *
- * @param {string} text
- * @returns {number}
- */
-export function codePointLength(text) {
-    // Strings count UTF-16 code units, and a code point above U+FFFF has two.
-    return text.length - (text.match(SURROGATE_PAIRS)?.length ?? 0);
-}
-
-/**
- * Orders strings by their Unicode code points. `<` compares UTF-16 code units, which puts
- * characters above U+FFFF before U+E000-U+FFFF.
- *
- * @param {string} left
- * @param {string} right
- * @returns {number}
- */
-export function compareCodePoints(left, right) {
-    const length = Math.min(left.length, right.length);
-
-    for (let index = 0; index < length; index += 1) {
-        const difference = (left.codePointAt(index) ?? 0) - (right.codePointAt(index) ?? 0);
-
-        if (difference !== 0) {
-            return difference;
-        }
-    }
-
-    return left.length - right.length;
 }

@@ -1,7 +1,7 @@
 /**
  * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {Evaluator} from "./evaluator.js"
- * @import {Value} from "./internal.d.ts"
+ * @import {Value} from "./types.d.ts"
  */
 
 import { attachFilename, BconfError } from "../diagnostics/errors.js";

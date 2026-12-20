@@ -4,9 +4,9 @@
  * @import {
  *   Call,
  *   InternalDirectiveFn,
- *   InternalModifierFn,
- *   Value
+ *   InternalModifierFn
  * } from "./internal.d.ts"
+ * @import {Value} from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
@@ -23,16 +23,13 @@ import { isRemote } from "./loaders/remote.js";
 import { warn } from "./log.js";
 import { Scope } from "./scope.js";
 import {
-    ArrayValue,
-    BlockValue,
-    FloatValue,
     codePointLength,
     compareCodePoints,
     constrainedEqual,
     describeValue,
-    freeze,
     primitiveToString,
-} from "./values.js";
+} from "./operations.js";
+import { ArrayValue, BlockValue, FloatValue, freeze } from "./values.js";
 
 /** The bconf versions this implementation supports. */
 const SUPPORTED_VERSIONS = new Set(["0.6.0"]);

@@ -15,9 +15,9 @@
  *   Mismatch,
  *   NumberValue,
  *   TypeKind,
- *   TypePosition,
- *   Value
+ *   TypePosition
  * } from "./internal.d.ts"
+ * @import {Value} from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
@@ -26,16 +26,13 @@ import { toInteger } from "../lexer/utils.js";
 import { evaluate, evaluateStatements } from "./evaluate.js";
 import { Scope } from "./scope.js";
 import {
-    ArrayValue,
-    BlockValue,
-    FloatValue,
     codePointLength,
     compareCodePoints,
     constrainedEqual,
     describeValue,
-    freeze,
     primitiveToString,
-} from "./values.js";
+} from "./operations.js";
+import { ArrayValue, BlockValue, FloatValue, freeze } from "./values.js";
 
 const NUMBER_KINDS = new Set(["number", "int", "float"]);
 

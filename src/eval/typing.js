@@ -879,7 +879,11 @@ function normalizeDetail(kind, name, value, call, at) {
             ) {
                 throw detailError(call, name, "an array of strings", value, at);
             }
-            return new ArrayValue([...new Set(value.items)].sort(compareCodePoints));
+            {
+                const names = [...new Set(value.items)];
+                names.sort(compareCodePoints);
+                return new ArrayValue(names);
+            }
         case "patterns":
             return detailList(value, name, "an array of pattern keys", call, at, (item, node) =>
                 validatePatternData(item, call, node),

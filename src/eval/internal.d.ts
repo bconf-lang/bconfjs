@@ -81,3 +81,6 @@ export type TypeKind =
  * `@type`, where every kind is allowed.
  */
 export type TypePosition = "type" | "value" | "rest" | "param" | "returns";
+
+/** Why a value does not match a type. `path` leads from the checked block to the value. */
+export type Mismatch = { path: (string | number)[]; expected: string; found: string };

@@ -20,27 +20,37 @@ export class Source {
     /** @type {Map<string, Value>} */ exports = new Map();
     /** @type {Set<string>} Warnings already logged in this evaluation, imports included */
     warned;
+    /** @type {(() => void)[]} Callbacks to run after evaluation finishes, imports included */
+    after = [];
 
     /**
      * @param {Evaluator} evaluator
      * @param {string | undefined} filename
      * @param {(offset: number) => SourceLocation} locate
      * @param {readonly string[]} chain
-     * @param {{ root: BlockValue; exports: Map<string, Value>; warned: Set<string> }} [document]
+     * @param {{
+     *     root: BlockValue;
+     *     exports: Map<string, Value>;
+     *     warned: Set<string>;
+     *     after: (() => void)[];
+     * }} [document]
      *   Document to add to
      * @param {Set<string>} [warned] Warnings already logged by the document that imports this one
+     * @param {(() => void)[]} [after] Callbacks of the document that imports this one
      */
-    constructor(evaluator, filename, locate, chain, document, warned) {
+    constructor(evaluator, filename, locate, chain, document, warned, after) {
         this.evaluator = evaluator;
         this.filename = filename;
         this.locate = locate;
         this.chain = chain;
         this.warned = warned ?? new Set();
+        this.after = after ?? [];
 
         if (document !== undefined) {
             this.root = document.root;
             this.exports = document.exports;
             this.warned = document.warned;
+            this.after = document.after;
         }
     }
 

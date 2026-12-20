@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { Evaluator } from "./evaluator.js";
-import { evalSource, getRejection, parse } from "../../test/helpers.ts";
 import { typeDirectives } from "bconfjs/types";
+import { evalSource, getRejection, makeLoader, parse } from "../../test/helpers.ts";
 
 const withTypes = { directives: typeDirectives };
 
@@ -14,6 +14,13 @@ const ANY = { kind: "any", values: null };
 async function typeOf(source: string): Promise<unknown> {
     const result = (await evalSource(`${source}\nout = $T`, withTypes)) as { out: unknown };
     return result.out;
+}
+
+// Evaluates a document with schemas checked, and returns the message of the error.
+async function schemaError(source: string, code = "eval.schema-mismatch"): Promise<string> {
+    const error = await getRejection(evalSource(source, withTypes));
+    expect(error.code).toBe(code);
+    return error.reason;
 }
 
 async function typeError(source: string): Promise<string> {
@@ -790,5 +797,482 @@ describe("@type", () => {
         ])("rejects %s", async (_, source, message) => {
             expect(await typeError(`$T = ${source}`)).toBe(message);
         });
+    });
+});
+
+describe("@schema", () => {
+    test("fails when @type is not registered while @schema is", async () => {
+        const warn = vi.fn();
+        const error = await getRejection(
+            evalSource("@schema block : { a = @type int }\na = 1", {
+                directives: { schema: typeDirectives.schema },
+                filename: "main.bconf",
+                logger: { warn },
+            }),
+        );
+        expect(error.code).toBe("eval.invalid-type");
+        expect(error.reason).toBe("Expected a type but found null");
+        expect(error.loc).toMatchObject({ row: 1, col: 23 });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith("Directive `@type` is not registered at main.bconf:1:23");
+    });
+
+    test("does nothing and warns once when the types subpath is not registered", async () => {
+        const warn = vi.fn();
+        const result = await evalSource(
+            "a = @schema $Missing : { a = @nothing }\n@schema $AlsoMissing : { b = @nothing }\nport = 1",
+            { filename: "main.bconf", logger: { warn } },
+        );
+
+        expect(result).toStrictEqual({ a: null, port: 1 });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+            "Directive `@schema` is not registered at main.bconf:1:5",
+        );
+    });
+
+    test("accepts a block that matches", async () => {
+        expect(
+            await evalSource(
+                `
+                    $Server = @type block : { host = @type string; port ?= @type int }
+                    @schema block : { server = $Server; debug ?= @type boolean }
+                    server = { host = "localhost"; port = 8080 }
+                `,
+                withTypes,
+            ),
+        ).toStrictEqual({ server: { host: "localhost", port: 8080 } });
+    });
+
+    test("used as a value, is null and still checks the block it is in", async () => {
+        expect(await schemaError("x = @schema block : { b = @type int }\nb = true")).toBe(
+            "Expected an integer at `b` but found boolean (true)",
+        );
+        expect(
+            await evalSource("x = @schema block : { b = @type int }\nb = 1", withTypes),
+        ).toStrictEqual({ x: null, b: 1 });
+    });
+
+    test("checks changes made after the @schema", async () => {
+        expect(
+            await schemaError(`
+                $Server = @type block : { host = @type string; port ?= @type int }
+                @schema block : { server = $Server; debug ?= @type boolean }
+                server = { host = "localhost"; port = 8080 }
+                server.port = "8080"
+            `),
+        ).toBe("Expected an integer at `server.port` but found string `8080`");
+    });
+
+    test.each([
+        [
+            "a missing key",
+            "@schema block : { host = @type string }",
+            "Expected a value at `host` but found nothing",
+        ],
+        [
+            "null where the type does not allow it",
+            "@schema block : { a ?= @type int }\na = null",
+            "Expected an integer at `a` but found null",
+        ],
+        [
+            "a float for an int",
+            "@schema block : { a = @type int }\na = 1.0",
+            "Expected an integer at `a` but found float (1)",
+        ],
+        [
+            "a value that is not listed",
+            '@schema block : { a = ("dev" | "prod") }\na = "test"',
+            "Expected one of `dev`, `prod` at `a` but found string `test`",
+        ],
+        [
+            "a string that is too long",
+            '@schema block : { a = @type string : { max = 2 } }\na = "\u{1F600}\u{1F600}\u{1F600}"',
+            "Expected a string with at most 2 characters at `a` but found 3 characters",
+        ],
+        [
+            "a number below min",
+            "@schema block : { a = @type number : { min = 1.5 } }\na = 1",
+            "Expected a number of at least 1.5 at `a` but found int (1)",
+        ],
+        [
+            "an array with the wrong items",
+            '@schema block : { modes = ["dev", "prod"] }\nmodes = ["dev"]',
+            "Expected an array with 2 items at `modes` but found 1 items",
+        ],
+        [
+            "an array shorter than a large minimum",
+            "@schema block : { a = @type array : { min = 9223372036854775807 } }\na = []",
+            "Expected an array with at least 9223372036854775807 items at `a` but found 0 items",
+        ],
+        [
+            "an item of the wrong type",
+            '@schema block : { tags = [...@type string] }\ntags = ["a", 1]',
+            "Expected a string at `tags[1]` but found int (1)",
+        ],
+    ])("rejects %s", async (_, source, message) => {
+        expect(await schemaError(source)).toBe(message);
+    });
+
+    test("compares numbers by value", async () => {
+        expect(await evalSource("@schema block : { a = (1 | 2) }\na = 2", withTypes)).toStrictEqual(
+            {
+                a: 2,
+            },
+        );
+        expect(
+            await evalSource("@schema block : { a = @type number : (1.0) }\na = 1", withTypes),
+        ).toStrictEqual({ a: 1 });
+    });
+
+    test("a literal block describes a key named like a detail", async () => {
+        expect(
+            await evalSource(
+                '@schema block : { size = { min = 1 } }\nsize = { min = 1; other = "x" }',
+                withTypes,
+            ),
+        ).toStrictEqual({ size: { min: 1, other: "x" } });
+    });
+
+    test("every schema of a block must match", async () => {
+        expect(
+            await schemaError(`
+                @schema block : { a = @type int }
+                @schema block : { b = @type int }
+                a = 1
+            `),
+        ).toBe("Expected a value at `b` but found nothing");
+    });
+
+    test("only checks the variables a schema uses, not the ones in the block", async () => {
+        expect(
+            await evalSource('@schema block : { a = @type int }\n$b = "x"\na = 1', withTypes),
+        ).toStrictEqual({ a: 1 });
+    });
+
+    test("points at the @schema", async () => {
+        const error = await getRejection(
+            evalSource("a = 1\n  @schema block : { a = @type string }", withTypes),
+        );
+        expect(error.loc).toMatchObject({ row: 2, col: 3 });
+    });
+
+    test("the variables it uses must be declared before it", async () => {
+        const error = await getRejection(
+            evalSource("@schema $Later\n$Later = @type block", withTypes),
+        );
+        expect(error.code).toBe("eval.undefined-variable");
+    });
+
+    test("rejects a self without a block around it", async () => {
+        expect(await typeError("@schema array : [...@type self]")).toBe(
+            "Expected `self` inside a block type but found it outside one",
+        );
+    });
+
+    test.each([
+        ["a modifier type", "@schema modifier"],
+        ["a directive type", "@schema directive"],
+    ])("rejects %s", async (_, source) => {
+        expect(await typeError(source)).toMatch(/^Expected a type that describes a value/);
+    });
+
+    describe("Blocks and copies", () => {
+        test("a block that replaces the checked one is not checked", async () => {
+            expect(
+                await evalSource(
+                    `
+                        $Server = @type block : { host = @type string; port ?= @type int }
+                        server = { @schema $Server; host = "localhost" }
+                        server = { host = 1 }
+                    `,
+                    withTypes,
+                ),
+            ).toStrictEqual({ server: { host: 1 } });
+        });
+
+        test("changes to the same block from outside are checked", async () => {
+            expect(
+                await schemaError(`
+                    server = { @schema block : { port ?= @type int }; host = "localhost" }
+                    server.port = "8080"
+                `),
+            ).toBe("Expected an integer at `port` but found string `8080`");
+        });
+
+        test("a copy does not have the schema", async () => {
+            expect(
+                await evalSource(
+                    `
+                        $server = { @schema block : { port = @type int }; port = 1 }
+                        copy = $server
+                        copy.port = "x"
+                        other = { ...$server; port = "y" }
+                    `,
+                    withTypes,
+                ),
+            ).toStrictEqual({ copy: { port: "x" }, other: { port: "y" } });
+        });
+
+        test("the original of a copy is still checked", async () => {
+            expect(
+                await schemaError(`
+                    $server = { @schema block : { port = @type int }; port = 1 }
+                    copy = $server
+                    $server.port = "x"
+                `),
+            ).toBe("Expected an integer at `port` but found string `x`");
+        });
+
+        test("a schema in a branch that is never reached is not checked", async () => {
+            expect(
+                await evalSource(
+                    "server = (false => { @schema block : { a = @type int } } | { b = 1 })",
+                    withTypes,
+                ),
+            ).toStrictEqual({ server: { b: 1 } });
+        });
+    });
+
+    describe("Imported files", () => {
+        const loadFile = makeLoader({
+            base: "@schema block : { port = @type int }\nport = 8080",
+            broken: '@schema block : { port = @type int }\nport = "x"',
+        });
+
+        test("are checked too", async () => {
+            const error = await getRejection(
+                evalSource('...@import "broken"', { ...withTypes, loadFile }),
+            );
+            expect(error.code).toBe("eval.schema-mismatch");
+            expect(error.filename).toBe("broken");
+        });
+
+        test("are checked when imported into a variable", async () => {
+            const error = await getRejection(
+                evalSource('$x = @import "broken"', { ...withTypes, loadFile }),
+            );
+            expect(error.code).toBe("eval.schema-mismatch");
+            expect(error.filename).toBe("broken");
+        });
+
+        test("do not pass their schema to the block they return", async () => {
+            expect(
+                await evalSource('...@import "base"\nport = "8080"', { ...withTypes, loadFile }),
+            ).toStrictEqual({ port: "8080" });
+        });
+
+        test("need a schema in the importing file to check its changes", async () => {
+            const error = await getRejection(
+                evalSource(
+                    '$base = @import "base"\n@schema block : { port = @type int }\n...$base\nport = "8080"',
+                    {
+                        ...withTypes,
+                        loadFile,
+                    },
+                ),
+            );
+            expect(error.reason).toBe("Expected an integer at `port` but found string `8080`");
+        });
+    });
+
+    describe("Pattern keys", () => {
+        const headers = `
+            $Region = @type string : ("eu" | "us")
+            $Id = @type string : { min = 1; max = 3 }
+            @schema block : {
+                "x-\${@type string}" = @type string
+                "\${$Region}-\${$Id}" = @type int
+            }
+        `;
+
+        test("match keys by their parts", async () => {
+            expect(
+                await evalSource(`${headers}\nx-trace = "abc"\neu-a1 = 1\nother = true`, withTypes),
+            ).toStrictEqual({ "x-trace": "abc", "eu-a1": 1, other: true });
+        });
+
+        test("check the value of every matching key", async () => {
+            expect(await schemaError(`${headers}\nx-count = 1`)).toBe(
+                "Expected a string at `x-count` but found int (1)",
+            );
+        });
+
+        test("can match an empty part", async () => {
+            expect(await schemaError(`${headers}\nx- = 1`)).toBe(
+                "Expected a string at `x-` but found int (1)",
+            );
+        });
+
+        test("a key must match every pattern that matches it", async () => {
+            expect(
+                await schemaError(`
+                    @schema block : {
+                        "a\${@type string}" = @type int
+                        "\${@type string}b" = @type int : { min = 5 }
+                    }
+                    ab = 1
+                `),
+            ).toBe("Expected a number of at least 5 at `ab` but found int (1)");
+        });
+
+        test("do not apply to keys listed by name", async () => {
+            expect(
+                await evalSource(
+                    '@schema block : { "x-${@type string}" = @type int; x-name = @type string }\nx-name = "a"',
+                    withTypes,
+                ),
+            ).toStrictEqual({ "x-name": "a" });
+        });
+    });
+
+    describe("Strict schemas", () => {
+        const server = "$Server = @type block : { host = @type string; port ?= @type int }";
+
+        test("reject a key the type does not describe", async () => {
+            expect(
+                await schemaError(`
+                    ${server}
+                    @schema block : { server = $Server } { strict }
+                    server = { host = "localhost"; prot = 8080 }
+                `),
+            ).toBe(
+                "Expected no key that the type does not describe at `server.prot` but found key `prot`",
+            );
+        });
+
+        test("allow keys that a pattern describes, or in a block with no keys", async () => {
+            expect(
+                await evalSource(
+                    `
+                        @schema block : {
+                            "\${@type string}" = @type any
+                            meta ?= @type block
+                            any ?= @type any
+                        } { strict }
+                        a = 1
+                        meta = { b = 2 }
+                        any = { c = 3 }
+                    `,
+                    withTypes,
+                ),
+            ).toStrictEqual({ a: 1, meta: { b: 2 }, any: { c: 3 } });
+        });
+
+        test("reaches blocks in arrays and in the branches of any", async () => {
+            expect(
+                await schemaError(`
+                    @schema block : { list = [...@type block : { a = @type int }] } { strict }
+                    list = [{ a = 1; b = 2 }]
+                `),
+            ).toBe(
+                "Expected no key that the type does not describe at `list[0].b` but found key `b`",
+            );
+            expect(
+                await schemaError(`
+                    @schema block : { x = @type any : (@type block : { a = @type int } | null) } { strict }
+                    x = { a = 1; b = 2 }
+                `),
+            ).toMatch(/^Expected .* at `x` but found/);
+        });
+
+        test("is off without the option", async () => {
+            expect(
+                await evalSource(
+                    `${server}\n@schema $Server { strict = false }\nhost = "h"\nextra = 1`,
+                    withTypes,
+                ),
+            ).toStrictEqual({ host: "h", extra: 1 });
+        });
+
+        test.each([
+            [
+                "an unknown option",
+                "@schema block { loose }",
+                "@schema: expected the option `strict` but found `loose`",
+            ],
+            [
+                "a non-boolean",
+                "@schema block { strict = 1 }",
+                "@schema: expected `strict` to be a boolean but found int (1)",
+            ],
+            [
+                "options that are not a block",
+                "@schema block $options",
+                "@schema: expected a block of options after the type but found a value of type `variable`",
+            ],
+        ])("reject %s", async (_, source, message) => {
+            const error = await getRejection(evalSource(`$options = {}\n${source}`, withTypes));
+            expect(error.reason).toBe(message);
+        });
+    });
+
+    describe("Types that contain themselves", () => {
+        const node = `
+            $Node = @type block : { value = @type int; children ?= [...@type self] }
+            $Named = @type $Node : { name = @type string }
+        `;
+
+        test("check every level", async () => {
+            expect(
+                await schemaError(`
+                    ${node}
+                    @schema block : { node = $Node }
+                    node = { value = 1; children = [{ value = 2; children = [{ value = "x" }] }] }
+                `),
+            ).toBe(
+                "Expected an integer at `node.children[0].children[0].value` but found string `x`",
+            );
+        });
+
+        test("mean the expanded type in an expanded type", async () => {
+            expect(
+                await schemaError(`
+                    ${node}
+                    @schema block : { node = $Named }
+                    node = { name = "a"; value = 1; children = [{ value = 2 }] }
+                `),
+            ).toBe("Expected a value at `node.children[0].name` but found nothing");
+        });
+    });
+
+    test("an any of blocks matches one of them", async () => {
+        const address = `
+            $Address = @type any : (
+                | { kind = "tcp"; port = @type int }
+                | { kind = "unix"; path = @type string }
+            )
+            @schema block : { address = $Address }
+        `;
+
+        expect(
+            await evalSource(`${address}\naddress = { kind = "unix"; path = "/s" }`, withTypes),
+        ).toStrictEqual({
+            address: { kind: "unix", path: "/s" },
+        });
+        expect(await schemaError(`${address}\naddress = { kind = "tcp"; path = "/s" }`)).toBe(
+            "Expected a value that matches one of the types at `address` but found a block",
+        );
+    });
+
+    test("the type of a whole file can come from another file", async () => {
+        const loadFile = makeLoader({
+            types: `
+                $Server = @type block : { host = @type string; port ?= @type int }
+                $Config = @type block : { servers = [...$Server] }
+                @export { $Config }
+            `,
+        });
+
+        const error = await getRejection(
+            evalSource(
+                '$types = @import "types"\n@schema $types.$Config\nservers = [{ host = "a"; port = "1" }]',
+                {
+                    ...withTypes,
+                    loadFile,
+                },
+            ),
+        );
+        expect(error.reason).toBe("Expected an integer at `servers[0].port` but found string `1`");
     });
 });

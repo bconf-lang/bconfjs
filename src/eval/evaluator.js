@@ -88,7 +88,13 @@ export class Evaluator {
         const filename = this.#filename ?? document.filename;
         // The chain always starts with the document, so that its length is the import depth.
         const source = this.#source(document, filename, [filename ?? "<document>"]);
-        return source.attribute(async () => plain(await evaluateDocument(document, source)));
+        return source.attribute(async () => {
+            const file = await evaluateDocument(document, source);
+            for (const hook of source.after) {
+                hook();
+            }
+            return plain(file);
+        });
     }
 
     /**
@@ -100,7 +106,13 @@ export class Evaluator {
      */
     async load(specifier) {
         const source = new Source(this, this.#filename, NOWHERE, []);
-        return source.attribute(async () => plain(await this.run(String(specifier), source)));
+        return source.attribute(async () => {
+            const file = await this.run(String(specifier), source);
+            for (const hook of source.after) {
+                hook();
+            }
+            return plain(file);
+        });
     }
 
     /**
@@ -173,7 +185,10 @@ export class Evaluator {
             this.#documents.set(file.id, document);
         }
 
-        return evaluateDocument(document, this.#source(document, file.id, chain, from.warned));
+        return evaluateDocument(
+            document,
+            this.#source(document, file.id, chain, from.warned, from.after),
+        );
     }
 
     /**
@@ -181,9 +196,10 @@ export class Evaluator {
      * @param {string | undefined} filename
      * @param {readonly string[]} chain
      * @param {Set<string>} [warned] Warnings already logged by the document that imports this one
+     * @param {(() => void)[]} [after] Callbacks of the document that imports this one
      * @returns {Source}
      */
-    #source(document, filename, chain, warned) {
+    #source(document, filename, chain, warned, after) {
         const lines = new LineIndex(document.source);
         return new Source(
             this,
@@ -192,6 +208,7 @@ export class Evaluator {
             chain,
             undefined,
             warned,
+            after,
         );
     }
 }

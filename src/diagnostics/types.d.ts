@@ -28,6 +28,8 @@ export type ErrorCode =
     | "eval.function-failed"
     /** Type data or a layout that does not describe a valid type. */
     | "eval.invalid-type"
+    /** A block that does not match its `@schema`. */
+    | "eval.schema-mismatch"
     | "eval.missing-env"
     | "eval.not-exported"
     /** A URL that cannot be imported, or a local file that a remote one imports. */

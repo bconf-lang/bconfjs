@@ -36,6 +36,7 @@ export class BlockValue {
     /** @type {Map<string, Value>} */ entries;
     /** @type {Map<string, Value> | null} */ variables;
     /** @type {boolean} */ frozen = false;
+    /** @type {boolean} Has a schema, so it is never shared: a copy has no schema */ checked = false;
 
     /**
      * @param {Map<string, Value>} [entries]
@@ -102,7 +103,7 @@ export function freeze(value) {
             }
         }
 
-        if (entries === value.entries && value.variables === null) {
+        if (entries === value.entries && value.variables === null && !value.checked) {
             value.frozen = true;
             return value;
         }

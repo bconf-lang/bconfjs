@@ -553,6 +553,7 @@ function unregistered(_args, ctx) {
 /** @type {Record<string, InternalDirectiveFn>} */
 export const builtinDirectives = {
     type: unregistered,
+    schema: unregistered,
 
     async bconf(args, ctx) {
         expectArgs(ctx, args, 1);

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import bconf, {
     BconfError as RootBconfError,
+    type DirectiveDefinition,
     type DirectiveFn,
     type ModifierFn,
     type ResolvedValue,
@@ -30,6 +31,7 @@ import { Parser, type DocumentNode, type KeyValueNode, type ParserOpts } from "b
 
 const start = 0;
 const errorLoc: SourceLocation = { offset: 0, row: 1, col: 1 };
+const skip: DirectiveFn = (_args, _ctx: FunctionContext) => undefined;
 
 describe("subpath exports", () => {
     test("entrypoints expose exactly their public runtime exports", async () => {
@@ -134,14 +136,15 @@ describe("subpath exports", () => {
         const modifiers: Record<string, ModifierFn> = {
             one: (args, ctx: FunctionContext) => args.length + (ctx.loc.col > 0 ? 1 : 0),
         };
-        const directives: Record<string, DirectiveFn> = {
-            skip: (_args, _ctx: FunctionContext) => undefined,
+        const directives: Record<string, DirectiveDefinition> = {
+            skip,
+            discard: { run: skip, discardable: true },
         };
 
         expect(value).toStrictEqual({ a: 1 });
-        expect(await bconf.parse("@skip\na = one()", { modifiers, directives })).toStrictEqual({
-            a: 1,
-        });
+        expect(
+            await bconf.parse("@skip\n@discard\na = one()", { modifiers, directives }),
+        ).toStrictEqual({ a: 1 });
         expect(new RootBconfError("eval.internal", "Internal evaluation error: boom").code).toBe(
             "eval.internal",
         );

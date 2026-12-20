@@ -41,7 +41,7 @@ describe("Built-in directives", () => {
                     await evalSource(
                         `
                                 $env = "dev"
-                                @import "./base.bconf"
+                                ...@import "./base.bconf"
                                 port = 9000
                                 root_env = $env
                             `,
@@ -114,7 +114,7 @@ describe("Built-in directives", () => {
                     await evalSource(
                         `
                                 wrap = {
-                                    @import "./base.bconf"
+                                    ...@import "./base.bconf"
                                     local = 1
                                 }
                             `,
@@ -136,7 +136,7 @@ describe("Built-in directives", () => {
                             list[1] = 20
                             nested.list = [1, 2, 3, 4]
                         `,
-                    "/reader.bconf": `@import "./base.bconf"`,
+                    "/reader.bconf": `...@import "./base.bconf"`,
                 };
                 const base = { nested: { value: 1, list: [1, 2] }, list: [1, 2] };
 
@@ -198,12 +198,12 @@ describe("Built-in directives", () => {
                 expect(
                     await evalSource(
                         `
-                                @import "./config.bconf"
-                                before = $exported.shown
-                                $exported.shown = 3
-                                changed = $exported.shown
-                                @import "./config.bconf"
-                                fresh = $exported.shown
+                                $config = @import "./config.bconf"
+                                before = $config.$exported.shown
+                                $config.$exported.shown = 3
+                                changed = $config.$exported.shown
+                                $fresh = @import "./config.bconf"
+                                fresh = $fresh.$exported.shown
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
@@ -222,9 +222,9 @@ describe("Built-in directives", () => {
                 expect(
                     await evalSource(
                         `
-                                @import "./config.bconf"
-                                server.host = $host
-                                server.port = $port
+                                $config = @import "./config.bconf"
+                                server.host = $config.$host
+                                server.port = $config.$port
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
@@ -242,9 +242,9 @@ describe("Built-in directives", () => {
                 expect(
                     await evalSource(
                         `
-                                @import "./config.bconf"
-                                $host = "example.com"
-                                result = $host
+                                $config = @import "./config.bconf"
+                                $config.$host = "example.com"
+                                result = $config.$host
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
@@ -313,7 +313,7 @@ describe("Built-in directives", () => {
                 const files = { "/config.bconf": `a = 1\nb = 2` };
 
                 expect(
-                    await evalSource('$key = "b"\n@import "./config.bconf" { "${$key}" }', {
+                    await evalSource('$key = "b"\n...@import "./config.bconf" { "${$key}" }', {
                         filename: "/main.bconf",
                         loadFile: makeResolvingLoader(files),
                     }),
@@ -349,8 +349,9 @@ describe("Built-in directives", () => {
                 expect(
                     await evalSource(
                         `
-                                @import "./config.bconf" { host; host; $env; $env }
-                                value = $env
+                                $selected = @import "./config.bconf" { host; host; $env; $env }
+                                host = $selected.host
+                                value = $selected.$env
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
@@ -371,8 +372,9 @@ describe("Built-in directives", () => {
                 expect(
                     await evalSource(
                         `
-                                @import "./config.bconf" { host; $env }
-                                result = $env
+                                $selected = @import "./config.bconf" { host; $env }
+                                host = $selected.host
+                                result = $selected.$env
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
@@ -393,9 +395,10 @@ describe("Built-in directives", () => {
                 expect(
                     await evalSource(
                         `
-                                @import "./base.bconf" { host; $level; ...$rest }
-                                ...$rest
-                                debug = $rest.$debug
+                                $selected = @import "./base.bconf" { host; $level; ...$rest }
+                                host = $selected.host
+                                ...$selected.$rest
+                                debug = $selected.$rest.$debug
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
@@ -450,7 +453,7 @@ describe("Built-in directives", () => {
                 expect(
                     await evalSource(
                         `
-                                @import "./config.bconf" { }
+                                ...@import "./config.bconf" { }
                                 result = 1
                             `,
                         opts,
@@ -460,7 +463,7 @@ describe("Built-in directives", () => {
 
                 await rejectSource(
                     `
-                        @import "./config.bconf" { }
+                        ...@import "./config.bconf" { }
                         result = $env
                     `,
                     /Undefined variable/,
@@ -488,7 +491,7 @@ describe("Built-in directives", () => {
             });
 
             test("keeps selected values in selection order", async () => {
-                const result = await evalSource('@import "./config.bconf" { b; a }', {
+                const result = await evalSource('...@import "./config.bconf" { b; a }', {
                     filename: "/main.bconf",
                     loadFile: makeResolvingLoader({ "/config.bconf": "a = 1\nb = 2" }),
                 });
@@ -500,9 +503,10 @@ describe("Built-in directives", () => {
                 const files = {
                     "/base.bconf": `list = [1, 2]\nnested = { list = [1] }`,
                     "/rest.bconf": `
-                            @import "./base.bconf" { list; ...$rest }
-                            $rest.nested.list[0] = 9
-                            restNested = $rest.nested
+                            $picked = @import "./base.bconf" { list; ...$rest }
+                            $picked.$rest.nested.list[0] = 9
+                            ...$picked
+                            restNested = $picked.$rest.nested
                         `,
                 };
 
@@ -546,8 +550,8 @@ describe("Built-in directives", () => {
 
             test("detects a file that imports the root document", async () => {
                 const files = {
-                    "/main.bconf": `@import "./other.bconf"`,
-                    "/other.bconf": `@import "./main.bconf"`,
+                    "/main.bconf": `...@import "./other.bconf"`,
+                    "/other.bconf": `...@import "./main.bconf"`,
                 };
 
                 await expect(
@@ -572,9 +576,9 @@ describe("Built-in directives", () => {
                         `
                                 $base_path = "./base.bconf"
                                 $config_path = "./config.bconf"
-                                @import $base_path
-                                @import $config_path
-                                result = $host
+                                ...@import $base_path
+                                $config = @import $config_path
+                                result = $config.$host
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
@@ -607,6 +611,17 @@ describe("Built-in directives", () => {
                     filename: "/main.bconf",
                     loadFile: makeResolvingLoader(files),
                 });
+            });
+
+            test("rejects an @import statement because it produces a block", async () => {
+                const error = await getRejection(
+                    evalSource('@import "./config.bconf"', withConfig),
+                );
+
+                expect(error.code).toBe("eval.function-failed");
+                expect(error.reason).toBe(
+                    "Directive `@import` must produce no result as a statement but produced a block",
+                );
             });
 
             test("rejects invalid @import arguments", async () => {
@@ -695,7 +710,7 @@ describe("Built-in directives", () => {
                 "./a:b.bconf",
             ])("loads supported @import specifier %j", async (specifier) => {
                 const calls: string[] = [];
-                const value = await evalSource(`@import ${JSON.stringify(specifier)}`, {
+                const value = await evalSource(`...@import ${JSON.stringify(specifier)}`, {
                     filename: "/main.bconf",
                     loadFile: (path) => {
                         calls.push(path);
@@ -752,7 +767,7 @@ describe("Built-in directives", () => {
             ])("in %s, @import %j loads %s", async (filename, path, expected) => {
                 const calls: [string, string | undefined][] = [];
 
-                const value = await evalSource(`@import ${JSON.stringify(path)}`, {
+                const value = await evalSource(`...@import ${JSON.stringify(path)}`, {
                     ...(filename === undefined ? {} : { filename }),
                     loadFile: (specifier, from) => {
                         calls.push([specifier, from]);
@@ -814,9 +829,10 @@ describe("Built-in directives", () => {
             expect(
                 await evalSource(
                     `
-                            @import "./config.bconf"
-                            host = $host
-                            inner = $inner
+                            $config = @import "./config.bconf"
+                            ...$config
+                            host = $config.$host
+                            inner = $config.$inner
                         `,
                     { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                 ),
@@ -829,7 +845,7 @@ describe("Built-in directives", () => {
             const files = { "/config.bconf": `$a = 5\n@export { $a = 1; $a }` };
 
             expect(
-                await evalSource(`@import "./config.bconf"\nvalue = $a`, {
+                await evalSource(`$config = @import "./config.bconf"\nvalue = $config.$a`, {
                     filename: "/main.bconf",
                     loadFile: makeResolvingLoader(files),
                 }),
@@ -851,7 +867,7 @@ describe("Built-in directives", () => {
             const files = { "/config.bconf": `@export { ${item} }` };
 
             expect(
-                await evalSource(`@import "./config.bconf"\nvalue = $n`, {
+                await evalSource(`$config = @import "./config.bconf"\nvalue = $config.$n`, {
                     filename: "/main.bconf",
                     loadFile: makeResolvingLoader(files),
                 }),
@@ -866,7 +882,7 @@ describe("Built-in directives", () => {
             const files = { "/config.bconf": `@export { $n = 1; $m = $n }` };
 
             expect(
-                await evalSource(`@import "./config.bconf"\nvalue = $m`, {
+                await evalSource(`$config = @import "./config.bconf"\nvalue = $config.$m`, {
                     filename: "/main.bconf",
                     loadFile: makeResolvingLoader(files),
                 }),
@@ -877,10 +893,13 @@ describe("Built-in directives", () => {
             const files = { "/config.bconf": `@export { $n = 1; $m = $n; $n = 2 }` };
 
             expect(
-                await evalSource(`@import "./config.bconf"\nn = $n\nm = $m`, {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader(files),
-                }),
+                await evalSource(
+                    `$config = @import "./config.bconf"\nn = $config.$n\nm = $config.$m`,
+                    {
+                        filename: "/main.bconf",
+                        loadFile: makeResolvingLoader(files),
+                    },
+                ),
             ).toStrictEqual({ n: 2, m: 1 });
         });
 
@@ -891,7 +910,7 @@ describe("Built-in directives", () => {
             const files = { "/config.bconf": source };
 
             expect(
-                await evalSource(`@import "./config.bconf"\nvalue = $n`, {
+                await evalSource(`$config = @import "./config.bconf"\nvalue = $config.$n`, {
                     filename: "/main.bconf",
                     loadFile: makeResolvingLoader(files),
                 }),

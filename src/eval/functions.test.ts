@@ -345,7 +345,7 @@ describe("Custom modifiers", () => {
     });
 
     test("can evaluate a stored document with the registered functions", async () => {
-        let stored = "$y = 3\na = double($x)\n@mark";
+        let stored = "$y = 3\na = double($x)\n...@mark";
         const opts: EvaluatorOpts = {
             modifiers: {
                 double: ([value]) => (value as number) * 2,
@@ -427,9 +427,9 @@ describe("Custom modifiers", () => {
 });
 
 describe("Custom directives", () => {
-    test("merges blocks returned by statement directives", async () => {
+    test("spreads blocks returned by directives", async () => {
         expect(
-            await evalSource("@add\nvalue = 1", {
+            await evalSource("...@add\nvalue = 1", {
                 directives: {
                     add: (_args, ctx) =>
                         block(
@@ -441,9 +441,9 @@ describe("Custom directives", () => {
         ).toStrictEqual({ added: 42, value: 1 });
     });
 
-    test("merges documents returned by statement directives", async () => {
+    test("spreads documents returned by directives", async () => {
         expect(
-            await evalSource("@doc\nvalue = 1", {
+            await evalSource("...@doc\nvalue = 1", {
                 directives: {
                     doc: (_args, ctx) =>
                         documentNode(
@@ -458,7 +458,7 @@ describe("Custom directives", () => {
 
     describe("Returned documents", () => {
         test.each([
-            ["statement", "a = 1\n@part"],
+            ["spread", "a = 1\n...@part"],
             ["value", "a = 1\nb = @part"],
         ])("reports positions in the document's file when used as a %s", async (_use, source) => {
             const part = "// comment\n\nfirst = 1\nkey = $missing";
@@ -476,9 +476,9 @@ describe("Custom directives", () => {
         });
 
         test.each([
-            ["statement", "a = 1\n  @part"],
-            ["value", "a = 1\nb=@part"],
-        ])("points at the call without a filename when used as a %s", async (_use, source) => {
+            ["spread", "a = 1\n  ...@part", 6],
+            ["value", "a = 1\nb=@part", 3],
+        ])("points at the call without a filename when used as a %s", async (_use, source, col) => {
             const error = await getRejection(
                 evalSource(source, returningDocument("first = 1\n\n\nkey = $missing")),
             );
@@ -488,12 +488,12 @@ describe("Custom directives", () => {
             expect(error.loc).toStrictEqual({
                 offset: source.indexOf("@part"),
                 row: 2,
-                col: 3,
+                col,
             });
         });
 
         test("reports later errors in the calling file", async () => {
-            const source = "@part\nb = $missing";
+            const source = "...@part\nb = $missing";
             const error = await getRejection(
                 evalSource(source, returningDocument("a = 1", "/dir/part.bconf")),
             );
@@ -506,10 +506,10 @@ describe("Custom directives", () => {
             const part = '$shared = $base\n@export { $shared }\ncopy = ref("a")';
             const evaluator = new Evaluator(returningDocument(part, "/dir/part.bconf"));
             const { result, exports } = await evaluator.evaluate(
-                parse("$base = 2\na = 1\n@part\nb = $shared"),
+                parse("$base = 2\na = 1\n$part = @part\nb = $part.$shared\ncopy = $part.copy"),
             );
 
-            expect(result).toStrictEqual({ a: 1, copy: 1, b: 2 });
+            expect(result).toStrictEqual({ a: 1, b: 2, copy: 1 });
             expect(exports).toStrictEqual(new Map([["$shared", 2]]));
         });
 
@@ -519,8 +519,8 @@ describe("Custom directives", () => {
         ])("resolves imports of a document named %s from %s", async (filename, from) => {
             const calls: unknown[] = [];
 
-            await evalSource("@part", {
-                ...returningDocument('@import "./other.bconf"', filename),
+            await evalSource("...@part", {
+                ...returningDocument('...@import "./other.bconf"', filename),
                 loadFile: (specifier, importer): LoadedFile => {
                     calls.push([specifier, importer]);
                     return { id: "/other.bconf", source: "a = 1" };
@@ -533,8 +533,8 @@ describe("Custom directives", () => {
             "rejects a document that imports %s, which is being evaluated",
             async (path) => {
                 const error = await getRejection(
-                    evalSource("@part", {
-                        ...returningDocument(`@import "${path}"`, "/dir/part.bconf"),
+                    evalSource("...@part", {
+                        ...returningDocument(`...@import "${path}"`, "/dir/part.bconf"),
                         loadFile: makeLoader({ "/main.bconf": "", "/dir/part.bconf": "" }),
                     }),
                 );
@@ -739,26 +739,90 @@ describe("Custom directives", () => {
             },
         );
 
-        test("rejects literal nodes other than a block as statements", async () => {
-            const cases: [string, DirectiveResult, string][] = [
-                ["a string", string([text("text", start)], false, start), "string"],
-                ["an int", int(1, start), "int"],
-                ["a float", float(1.5, start), "float"],
-                ["a boolean", bool(true, start), "boolean"],
-                ["null", nullLiteral(start), "null"],
-                ["an array", array([], start), "array"],
-            ];
+        test.each([
+            ["a string", string([text("text", start)], false, start), "a string"],
+            ["an int", int(1, start), "int (1)"],
+            ["a float", float(1.5, start), "float (1.5)"],
+            ["a boolean", bool(true, start), "boolean (true)"],
+            ["null", nullLiteral(start), "null"],
+            ["an array", array([], start), "an array"],
+            ["a block", block([], start), "a block"],
+            ["a document", documentNode([], "", start), "a document"],
+        ])("rejects %s produced by a statement directive", async (label, result, produced) => {
+            const error = await getRejection(
+                evalSource("@probe", { directives: { probe: () => result } }),
+            );
+            expect(error.code, label).toBe("eval.function-failed");
+            expect(error.reason, label).toBe(
+                `Directive \`@probe\` must produce no result as a statement but produced ${produced}`,
+            );
+        });
+    });
 
-            await Promise.all(
-                cases.map(async ([label, result, actual]) => {
-                    const error = await getRejection(
-                        evalSource("@probe", { directives: { probe: () => result } }),
-                    );
-                    expect(error.code, label).toBe("eval.function-failed");
-                    expect(error.reason, label).toBe(
-                        `Directive \`@probe\` must return a block or nothing but returned ${actual}`,
-                    );
+    describe("Discardable directives", () => {
+        test("drops a discardable result without evaluating it as a statement", async () => {
+            expect(
+                await evalSource("@drop\nvalue = 1", {
+                    directives: {
+                        drop: {
+                            discardable: true,
+                            run: (_args, ctx) =>
+                                string(
+                                    [
+                                        embedded(
+                                            makeVariable("$missing", ctx.loc.offset),
+                                            ctx.loc.offset,
+                                        ),
+                                    ],
+                                    false,
+                                    ctx.loc.offset,
+                                ),
+                        },
+                    },
                 }),
+            ).toStrictEqual({ value: 1 });
+        });
+
+        test("evaluates a discardable result when used as a value", async () => {
+            const opts: EvaluatorOpts = {
+                directives: {
+                    keep: {
+                        discardable: true,
+                        run: (_args, ctx) =>
+                            block(
+                                [
+                                    entry(
+                                        "copy",
+                                        makeVariable("$value", ctx.loc.offset),
+                                        ctx.loc.offset,
+                                    ),
+                                ],
+                                ctx.loc.offset,
+                            ),
+                    },
+                },
+            };
+
+            expect(await evalSource("$value = 2\nresult = @keep", opts)).toStrictEqual({
+                result: { copy: 2 },
+            });
+
+            const error = await getRejection(evalSource("value = @keep", opts));
+            expect(error.code).toBe("eval.undefined-variable");
+        });
+
+        test("an object definition without discardable still rejects a statement result", async () => {
+            const error = await getRejection(
+                evalSource("@probe", {
+                    directives: {
+                        probe: { run: (_args, ctx) => int(1, ctx.loc.offset) },
+                    },
+                }),
+            );
+
+            expect(error.code).toBe("eval.function-failed");
+            expect(error.reason).toBe(
+                "Directive `@probe` must produce no result as a statement but produced int (1)",
             );
         });
     });
@@ -775,13 +839,13 @@ describe("Custom directives", () => {
         ).toStrictEqual({ value: 1 });
     });
 
-    test("merges variables from directive blocks into the enclosing block", async () => {
+    test("keeps variables in a block returned by a directive", async () => {
         expect(
             await evalSource(
                 `
                             wrap = {
-                                @variable
-                                inner = $fromDirective
+                                $value = @variable
+                                inner = $value.$fromDirective
                             }
                         `,
                 {
@@ -811,8 +875,8 @@ describe("Custom directives", () => {
         await rejectSource(
             `
                         wrap = {
-                            @variable
-                            inner = $fromDirective
+                            $value = @variable
+                            inner = $value.$fromDirective
                         }
                         leak = $fromDirective
                     `,
@@ -984,13 +1048,13 @@ describe("Custom function context", () => {
         expect(kind).toBe("float");
     });
 
-    test("merges and reads blocks converted with toNode", async () => {
+    test("spreads and reads blocks converted with toNode", async () => {
         const directives = {
             config: (_args: unknown, ctx: FunctionContext): EvaluatedValue =>
                 ctx.toNode({ server: { host: "localhost" } }),
         };
 
-        expect(await evalSource("@config", { directives })).toStrictEqual({
+        expect(await evalSource("...@config", { directives })).toStrictEqual({
             server: { host: "localhost" },
         });
         expect(

@@ -7,13 +7,13 @@
  *   Statement
  * } from "../parser/ast.d.ts"
  * @import {
- *   InternalDirectiveFn,
+ *   InternalDirective,
  *   InternalModifierFn,
  *   Value
  * } from "./internal.d.ts"
  * @import {Scope} from "./scope.js"
  * @import {
- *   DirectiveFn,
+ *   DirectiveDefinition,
  *   FunctionContext,
  *   MaybePromise,
  *   ModifierFn
@@ -45,40 +45,50 @@ export function adaptModifier(modifier) {
  * Makes a custom directive callable like a built-in one. It takes and returns nodes, which can have
  * dynamic parts that are evaluated in the scope of the call.
  *
- * @param {DirectiveFn} directive
- * @returns {InternalDirectiveFn}
+ * @param {DirectiveDefinition} definition
+ * @returns {InternalDirective}
  */
-export function adaptDirective(directive) {
-    return async (args, { node, scope }) => {
-        // Custom directives are plain JavaScript, so they can return anything.
-        const returned = /** @type {Statement | Expression | DocumentNode | null | undefined} */ (
-            await callCustom(node, scope, () => directive(args, functionContext(node, scope)))
-        );
+export function adaptDirective(definition) {
+    const directive = typeof definition === "function" ? definition : definition.run;
+    const discardable =
+        typeof definition === "function" ? false : (definition.discardable ?? false);
 
-        switch (returned?.type) {
-            case "string":
-            case "int":
-            case "float":
-            case "boolean":
-            case "null":
-            case "array":
-            case "block":
-            case "doc":
-                return returned;
-            default:
-                if (returned === undefined) {
-                    return undefined;
-                }
-
-                throw invalidResult(
-                    node,
-                    "a primitive, block, array, document, or nothing",
-                    returned === null
-                        ? "null"
-                        : (returned.type ?? `a value of type \`${typeof returned}\``),
-                    scope,
+    return {
+        discardable,
+        run: async (args, { node, scope }) => {
+            // Custom directives are plain JavaScript, so they can return anything.
+            const returned =
+                /** @type {Statement | Expression | DocumentNode | null | undefined} */ (
+                    await callCustom(node, scope, () =>
+                        directive(args, functionContext(node, scope)),
+                    )
                 );
-        }
+
+            switch (returned?.type) {
+                case "string":
+                case "int":
+                case "float":
+                case "boolean":
+                case "null":
+                case "array":
+                case "block":
+                case "doc":
+                    return returned;
+                default:
+                    if (returned === undefined) {
+                        return undefined;
+                    }
+
+                    throw invalidResult(
+                        node,
+                        "a primitive, block, array, document, or nothing",
+                        returned === null
+                            ? "null"
+                            : (returned.type ?? `a value of type \`${typeof returned}\``),
+                        scope,
+                    );
+            }
+        },
     };
 }
 

@@ -100,6 +100,17 @@ export type DirectiveFn = (
     ctx: FunctionContext,
 ) => MaybePromise<DirectiveResult>;
 
+/**
+ * A custom directive definition. `discardable` lets the directive's result be dropped without being
+ * evaluated when the directive is used as a statement.
+ */
+export type DirectiveDefinition =
+    | DirectiveFn
+    | {
+          run: DirectiveFn;
+          discardable?: boolean;
+      };
+
 export type EvaluatorOpts = {
     filename?: string | URL;
     env?: Record<string, string | undefined>;
@@ -117,5 +128,5 @@ export type EvaluatorOpts = {
      */
     maxImportDepth?: number;
     modifiers?: Record<string, ModifierFn>;
-    directives?: Record<string, DirectiveFn>;
+    directives?: Record<string, DirectiveDefinition>;
 };

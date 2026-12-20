@@ -97,9 +97,9 @@ describe("Key-value pairs", () => {
             expect(
                 await evalSource(
                     `
-                            @import "/config.bconf"
-                            value = $x
-                            kept = $y
+                            $config = @import "/config.bconf"
+                            value = $config.$x
+                            kept = $config.$y
                         `,
                     { filename: "/main.bconf", loadFile: makeLoader(files), env: {} },
                 ),
@@ -613,8 +613,8 @@ describe("Variables", () => {
     test("does not change a variable shared by two importing files", async () => {
         const files: Record<string, string> = {
             "/shared": "$state = { list = [1]; port = 80 }\n@export { $state }",
-            "/one": '@import "/shared"\n$state.list = [1, 2]\n$state.port = 443\nlist = $state.list\nport = $state.port',
-            "/two": '@import "/shared"\nlist = $state.list\nport = $state.port',
+            "/one": '$shared = @import "/shared"\n$shared.$state.list = [1, 2]\n$shared.$state.port = 443\nlist = $shared.$state.list\nport = $shared.$state.port',
+            "/two": '$shared = @import "/shared"\nlist = $shared.$state.list\nport = $shared.$state.port',
             "/main": 'one = @import "/one"\ntwo = @import "/two"',
         };
 

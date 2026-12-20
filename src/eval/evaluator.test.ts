@@ -15,7 +15,7 @@ import type {
 function makeImportChain(last: number): FileLoader {
     const files = Array.from({ length: last }, (_, index) => [
         `/${index + 1}`,
-        index + 1 === last ? "a = 1" : `\n@import "/${index + 2}"`,
+        index + 1 === last ? "a = 1" : `\n...@import "/${index + 2}"`,
     ]);
     return makeLoader(Object.fromEntries(files) as Record<string, string>);
 }
@@ -109,9 +109,9 @@ describe("Loading files", () => {
         let calls = 0;
         const files: Record<string, string> = {
             "/shared": "value = count()",
-            "/a": '@import "/shared"',
-            "/b": '@import "/shared"',
-            "/main": '@import "/a"\n@import "/b"\n@import "/shared"',
+            "/a": '...@import "/shared"',
+            "/b": '...@import "/shared"',
+            "/main": '...@import "/a"\n...@import "/b"\n...@import "/shared"',
         };
         const evaluator = new Evaluator({
             loadFile: makeLoader(files),
@@ -133,14 +133,17 @@ describe("Loading files", () => {
     test("gives nested imports the custom functions of the evaluator", async () => {
         const opts: EvaluatorOpts = {
             loadFile: makeLoader({
-                "/a": '@import "/b"',
-                "/b": "value = double(2)\n@mark",
+                "/a": '...@import "/b"',
+                "/b": "value = double(2)\n...@mark",
             }),
             modifiers: { double: ([value]) => (value as number) * 2 },
             directives: { mark: (_args, ctx) => ctx.toNode({ marked: true }) },
         };
 
-        expect(await evalSource('@import "/a"', opts)).toStrictEqual({ value: 4, marked: true });
+        expect(await evalSource('...@import "/a"', opts)).toStrictEqual({
+            value: 4,
+            marked: true,
+        });
     });
 
     test("imports many top-level keys without overflowing the stack", async () => {
@@ -154,7 +157,7 @@ describe("Loading files", () => {
         });
 
         const { result } = await evaluator.evaluate<Record<string, number>>(
-            parse('@import "/many"'),
+            parse('...@import "/many"'),
         );
 
         expect(Object.keys(result)).toHaveLength(keys);
@@ -168,7 +171,7 @@ describe("Loading files", () => {
             loadFile: makeLoader({ "/bad": "a = 1\nb = $missing" }),
         });
 
-        const error = await getRejection(evaluator.evaluate(parse('@import "/bad"')));
+        const error = await getRejection(evaluator.evaluate(parse('...@import "/bad"')));
 
         expect(error.code).toBe("eval.undefined-variable");
         expect(error.filename).toBe("/bad");
@@ -264,7 +267,7 @@ describe("Loading files", () => {
 describe("Filenames", () => {
     test("uses the filename remembered by the parsed document", async () => {
         const froms: (string | undefined)[] = [];
-        const document = new Parser('@import "./child.bconf"\nwho = name()', {
+        const document = new Parser('...@import "./child.bconf"\nwho = name()', {
             filename: "/dir/main.bconf",
         }).parse().document;
         const evaluator = new Evaluator({
@@ -286,7 +289,7 @@ describe("Filenames", () => {
 
     test("lets the evaluate filename override the document's", async () => {
         const froms: (string | undefined)[] = [];
-        const document = new Parser('@import "./child.bconf"', {
+        const document = new Parser('...@import "./child.bconf"', {
             filename: "/dir/main.bconf",
         }).parse().document;
 
@@ -312,10 +315,10 @@ describe("Filenames", () => {
         });
 
         await evaluator.evaluate(
-            new Parser('@import "./child.bconf"', { filename: "/one/main" }).parse().document,
+            new Parser('...@import "./child.bconf"', { filename: "/one/main" }).parse().document,
         );
         await evaluator.evaluate(
-            new Parser('@import "./child.bconf"', { filename: "/two/main" }).parse().document,
+            new Parser('...@import "./child.bconf"', { filename: "/two/main" }).parse().document,
         );
 
         await evaluator.load("/three");
@@ -380,8 +383,8 @@ describe("Concurrent evaluation", () => {
     test("evaluates a shared file concurrently without a false circular error", async () => {
         const both = makeBarrier();
         const files: Record<string, string> = {
-            a: '@import "shared"\na = 1',
-            b: '@import "shared"\nb = 1',
+            a: '...@import "shared"\na = 1',
+            b: '...@import "shared"\nb = 1',
             shared: "@wait\nshared = true",
         };
         const evaluator = new Evaluator({
@@ -453,8 +456,8 @@ describe("Concurrent evaluation", () => {
 describe("Circular files", () => {
     test("rejects a cycle when part of it was already loaded", async () => {
         const files: Record<string, string> = {
-            "/a": '@import "/c"\n@import "/b"',
-            "/b": '@import "/c"\n@import "/a"',
+            "/a": '...@import "/c"\n...@import "/b"',
+            "/b": '...@import "/c"\n...@import "/a"',
             "/c": "c = 1",
         };
         const evaluator = new Evaluator({ loadFile: makeLoader(files) });
@@ -468,12 +471,12 @@ describe("Circular files", () => {
 
     test("reports circular file evaluation with a chain", async () => {
         const files = {
-            "/a.bconf": '@import "/b.bconf"',
-            "/b.bconf": '@import "/a.bconf"',
+            "/a.bconf": '...@import "/b.bconf"',
+            "/b.bconf": '...@import "/a.bconf"',
         };
 
         const error = await getRejection(
-            evalSource('@import "/a.bconf"', {
+            evalSource('...@import "/a.bconf"', {
                 filename: "/main.bconf",
                 loadFile: makeLoader(files),
             }),
@@ -484,7 +487,7 @@ describe("Circular files", () => {
 });
 
 describe("Import depth", () => {
-    const main = '@import "/1"';
+    const main = '...@import "/1"';
 
     test("allows 20 nested imports by default", async () => {
         expect(await evalSource(main, { loadFile: makeImportChain(20) })).toStrictEqual({
@@ -494,7 +497,7 @@ describe("Import depth", () => {
         const error = await getRejection(evalSource(main, { loadFile: makeImportChain(21) }));
         expect(error.code).toBe("eval.too-deep");
         expect(error.reason).toBe("Imports are nested deeper than 20 files");
-        expect(error.loc).toMatchObject({ row: 2, col: 1 });
+        expect(error.loc).toMatchObject({ row: 2, col: 4 });
         expect(error.filename).toBe("/20");
     });
 

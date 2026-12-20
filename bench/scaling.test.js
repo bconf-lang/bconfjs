@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { Evaluator } from "../src/eval/evaluator.js";
 import { Parser } from "../src/parser/parser.js";
 import { cases } from "./cases.js";
+import { typeCases } from "./types.cases.js";
 
 const SMALL = 1000;
 const GROWTH = 8;
@@ -78,6 +79,17 @@ describe("scaling", () => {
 
         expect(parseSlowdown, `parse slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
         expect(evaluateSlowdown, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
+    });
+
+    test.each(typeCases)("$name evaluates and checks in linear time", async ({ source }) => {
+        const small = parse(source(SMALL));
+        const large = parse(source(SMALL * GROWTH));
+        const ratio = await slowdown(
+            () => new Evaluator({ checkSchemas: true }).evaluate(small),
+            () => new Evaluator({ checkSchemas: true }).evaluate(large),
+        );
+
+        expect(ratio, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);
     });
 
     test("trimming text with many spaces in it is linear", async () => {

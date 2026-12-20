@@ -767,6 +767,22 @@ world"""
         });
     });
 
+    test("evaluates raw strings without escapes or embedded values", async () => {
+        const source = [
+            "path = 'C:\\Users\\me'",
+            "pattern = '^\"\\d+\"$'",
+            "template = 'Hello, ${name}!'",
+            "script = '''It's \"quoted\"'''",
+        ].join("\n");
+
+        expect(await evalSource(source)).toStrictEqual({
+            path: "C:\\Users\\me",
+            pattern: '^"\\d+"$',
+            template: "Hello, ${name}!",
+            script: 'It\'s "quoted"',
+        });
+    });
+
     test("evaluates embedded primitive values and bare dollars", async () => {
         expect(
             await evalSource(`

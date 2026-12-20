@@ -670,6 +670,7 @@ describe("Recovering broken containers", () => {
         "b[0][1] = 2",
         "b[0].c = 2",
         '"b" = 2',
+        "'b' = 2",
         '"b ${"x"}" = 2',
         '"b ${$c}" = 2',
         "$b = 2",

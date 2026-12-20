@@ -520,6 +520,28 @@ describe("Keys", () => {
 
     test("rejects a multi-line string as a key", () => {
         expect(() => parse('"""key""" = 1')).toThrow(/Expected a statement/);
+        expect(() => parse("'''key''' = 1")).toThrow(/Expected a statement/);
+    });
+
+    test("parses a single-line raw string as a key", () => {
+        const source = "'example.com' = 1";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([string([text("example.com", 1)], false, 0, true)], 0),
+                "=",
+                int(1, 16),
+                0,
+            ),
+        );
+    });
+
+    test("rejects an empty raw string key", () => {
+        expect(() => parse("'' = 1")).toThrow(/Quoted keys cannot be empty/);
+    });
+
+    test("rejects a multi-line raw string after a dot in a key path", () => {
+        expect(() => parse("value.'''a''' = 1")).toThrow(/Expected a key but found/);
     });
 
     test("rejects a missing index integer at the end of the source", () => {
@@ -905,6 +927,56 @@ describe("Strings", () => {
                 keyPath([identifier("value", 0)], 0),
                 "=",
                 string([text("line one\nline two", 11)], true, 8),
+                0,
+            ),
+        );
+    });
+
+    test("parses single-line raw strings without escapes or embedded values", () => {
+        const source = String.raw`value = 'C:\Users\me'`;
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                string([text(String.raw`C:\Users\me`, 9)], false, 8, true),
+                0,
+            ),
+        );
+
+        const embeddedLike = "value = 'Hello, ${name}!'";
+        assertDocument(
+            embeddedLike,
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                string([text("Hello, ${name}!", 9)], false, 8, true),
+                0,
+            ),
+        );
+    });
+
+    test("parses multi-line raw strings", () => {
+        const source = "value = '''line one\nline two'''";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                string([text("line one\nline two", 11)], true, 8, true),
+                0,
+            ),
+        );
+    });
+
+    test("normalizes CRLF in multi-line raw strings", () => {
+        const source = "value = '''line one\r\nline two'''";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                string([text("line one\nline two", 11)], true, 8, true),
                 0,
             ),
         );

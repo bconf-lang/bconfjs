@@ -83,6 +83,7 @@ const KEY_START = new Set([
     "Null",
     "Variable",
     "DoubleQuote",
+    "SingleQuote",
 ]);
 
 /** @type {ReadonlySet<TokenType>} Values that can contain other values */
@@ -94,7 +95,12 @@ const NESTING = new Set([
     "Directive",
     "DoubleQuote",
     "TripleQuote",
+    "SingleQuote",
+    "TripleSingleQuote",
 ]);
+
+/** @type {ReadonlySet<TokenType>} Tokens that open and close a string. */
+const QUOTES = new Set(["DoubleQuote", "TripleQuote", "SingleQuote", "TripleSingleQuote"]);
 
 /** @type {ReadonlySet<TokenType>} */
 const SPREADABLE = new Set([
@@ -617,7 +623,7 @@ class TokenCursor {
 
             if (type === expected.at(-1)) {
                 expected.pop();
-            } else if (type === "DoubleQuote" || type === "TripleQuote") {
+            } else if (QUOTES.has(type)) {
                 expected.push(type);
             } else {
                 const close = OPEN_TO_CLOSE.get(type);
@@ -882,7 +888,8 @@ function readKey(cursor) {
         case "Variable":
             cursor.advance();
             return cursor.finish({ type: "variableKey", name: token.literal, start: token.offset });
-        case "DoubleQuote": {
+        case "DoubleQuote":
+        case "SingleQuote": {
             const key = readString(cursor);
 
             if (key.type === "string" && key.chunks.length === 0) {
@@ -954,6 +961,8 @@ function readValueOfType(cursor, token) {
     switch (token.type) {
         case "DoubleQuote":
         case "TripleQuote":
+        case "SingleQuote":
+        case "TripleSingleQuote":
             return readString(cursor);
         case "Integer":
         case "Float":
@@ -1290,7 +1299,8 @@ function readString(cursor) {
                     type: "string",
                     // Copying it frees the room that `push` reserved for more items.
                     chunks: chunks.slice(),
-                    isMulti: open.type === "TripleQuote",
+                    isMulti: open.type === "TripleQuote" || open.type === "TripleSingleQuote",
+                    isRaw: open.type === "SingleQuote" || open.type === "TripleSingleQuote",
                     start: open.offset,
                 });
             case "Text":

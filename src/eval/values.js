@@ -369,6 +369,7 @@ export function toNode(value, start) {
             type: "string",
             chunks: [{ type: "textChunk", text: value, start }],
             isMulti: false,
+            isRaw: false,
             start,
         };
     }

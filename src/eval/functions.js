@@ -7,7 +7,6 @@
  *   Statement
  * } from "../parser/ast.d.ts"
  * @import {
- *   Call,
  *   InternalDirective,
  *   InternalModifierFn,
  *   Value
@@ -24,10 +23,15 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { evaluateCustomNode, invalidResult, lookup } from "./evaluate.js";
-import { BlockValue, fromPlain, toNode, toPlain } from "./values.js";
+import { fromPlain, toNode, toPlain } from "./values.js";
 
-/** @type {WeakMap<FunctionContext, Call>} */
-const calls = new WeakMap();
+/**
+ * Directives that ship with the package outside the core, such as `@type`. They are passed to the
+ * `directives` option like custom ones, but run like built-ins.
+ *
+ * @type {WeakMap<object, InternalDirective>}
+ */
+export const shippedDirectives = new WeakMap();
 
 /**
  * Makes a custom modifier callable like a built-in one. It takes and returns plain values.
@@ -53,6 +57,11 @@ export function adaptModifier(modifier) {
  * @returns {InternalDirective}
  */
 export function adaptDirective(definition) {
+    const shipped = shippedDirectives.get(definition);
+    if (shipped !== undefined) {
+        return shipped;
+    }
+
     const directive = typeof definition === "function" ? definition : definition.run;
     const discardable =
         typeof definition === "function" ? false : (definition.discardable ?? false);
@@ -62,15 +71,11 @@ export function adaptDirective(definition) {
         run: async (args, { node, scope }) => {
             // Custom directives are plain JavaScript, so they can return anything.
             const returned =
-                /** @type {Statement | Expression | DocumentNode | BlockValue | null | undefined} */ (
+                /** @type {Statement | Expression | DocumentNode | null | undefined} */ (
                     await callCustom(node, scope, () =>
                         directive(args, functionContext(node, scope)),
                     )
                 );
-
-            if (returned instanceof BlockValue) {
-                return returned;
-            }
 
             switch (returned?.type) {
                 case "string":
@@ -135,8 +140,8 @@ async function callCustom(node, scope, call) {
  */
 function functionContext(node, scope) {
     const { evaluator, filename } = scope.source;
-    /** @type {FunctionContext} */
-    const context = {
+
+    return {
         // A getter, so that calls which never read it compute no location.
         get loc() {
             return scope.at(node);
@@ -159,20 +164,4 @@ function functionContext(node, scope) {
                 node.start,
             ),
     };
-    calls.set(context, { node, scope });
-    return context;
-}
-
-/**
- * The internal call behind a function context, for directives that ship with the package.
- *
- * @param {FunctionContext} context
- * @returns {Call}
- */
-export function internalCall(context) {
-    const call = calls.get(context);
-    if (call === undefined) {
-        throw new Error("Not a bconf function context");
-    }
-    return call;
 }

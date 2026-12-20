@@ -15,13 +15,11 @@
  *   TypePosition,
  *   Value
  * } from "./internal.d.ts"
- * @import {FunctionContext} from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { evaluate, evaluateStatements } from "./evaluate.js";
-import { internalCall } from "./functions.js";
 import { Scope } from "./scope.js";
 import {
     ArrayValue,
@@ -108,11 +106,10 @@ validated.add(VOID_DATA);
  * `@type <type> [: layout]`
  *
  * @param {(WordNode | Expression)[]} args
- * @param {FunctionContext} context
+ * @param {Call} call
  * @returns {Promise<BlockValue>}
  */
-export async function typeDirective(args, context) {
-    const call = internalCall(context);
+export async function typeDirective(args, call) {
     const { type, used } = await readTypeArgs(args, call);
     const extra = args[used];
 

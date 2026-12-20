@@ -1,4 +1,8 @@
+import { shippedDirectives } from "../eval/functions.js";
 import { typeDirective } from "../eval/typing.js";
 
-/** Built-in directives for `@type` and `@schema`, for the `directives` option. */
-export const typeDirectives = { type: typeDirective };
+const type = { run: typeDirective };
+shippedDirectives.set(type, { run: typeDirective, discardable: false });
+
+/** The `@type` and `@schema` directives, for the `directives` option. */
+export const typeDirectives = { type };

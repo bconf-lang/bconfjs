@@ -27,11 +27,19 @@ export const cases = [
             lines(
                 size,
                 (i) =>
-                    `server${i} {\n    host = "h${i}"\n    port = ${i}\n    tags = ["a", "b"]\n}`,
+                    `server${i} = {\n    host = "h${i}"\n    port = ${i}\n    tags = ["a", "b"]\n}`,
             ),
     },
-    { name: "appends to a key", source: (size) => lines(size, (i) => `list << ${i}`) },
-    { name: "appends to a variable", source: (size) => lines(size, (i) => `$list << ${i}`) },
+    {
+        name: "array index writes",
+        source: (size) =>
+            `list = [${"0, ".repeat(size)}]\n${lines(size, (i) => `list[${i}] = ${i}`)}`,
+    },
+    {
+        name: "variable index writes",
+        source: (size) =>
+            `$list = [${"0, ".repeat(size)}]\n${lines(size, (i) => `$list[${i}] = ${i}`)}`,
+    },
     {
         name: "variable path writes",
         source: (size) => `$config = {}\n${lines(size, (i) => `$config.key${i} = ${i}`)}`,
@@ -46,6 +54,6 @@ export const cases = [
     },
     {
         name: "block spread",
-        source: (size) => `$base {\n${lines(size, (i) => `key${i} = ${i}`)}\n}\n...$base`,
+        source: (size) => `$base = {\n${lines(size, (i) => `key${i} = ${i}`)}\n}\n...$base`,
     },
 ];

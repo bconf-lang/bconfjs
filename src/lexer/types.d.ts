@@ -13,10 +13,9 @@ export type TokenType =
     // be INTEGER DOT FLOAT
     | "Float"
     | "Identifier"
-    | "Variable" // $mutable or $$constant
+    | "Variable" // $name
     | "Directive" // @directive
     | "AssignOp" // =
-    | "AppendOp" // <<
     | "ConditionalAssignmentOp" // ?=
     | "Dot" // .
     | "Comma" // ,

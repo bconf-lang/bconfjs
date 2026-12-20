@@ -211,28 +211,20 @@ describe("Key-value pairs", () => {
         );
     });
 
-    test("parses append assignment", () => {
-        assertDocument(
-            'key << "value"',
-            keyValue(
-                keyPath([identifier("key", 0)], 0),
-                "<<",
-                string([text("value", 8)], false, 7),
-                0,
-            ),
-        );
+    test("rejects two less-than signs", () => {
+        const error = getThrown(() => parse('key << "value"'));
+        expect(error.code).toBe("syntax.unexpected");
+        expect(error.reason).toBe("Unexpected character `<`");
+        expect(error.loc).toStrictEqual({ offset: 4, row: 1, col: 5 });
     });
 
-    test("parses block shorthand as an assignment to a block", () => {
-        assertDocument(
-            "config { port = 8080 }",
-            keyValue(
-                keyPath([identifier("config", 0)], 0),
-                null,
-                block([keyValue(keyPath([identifier("port", 9)], 9), "=", int(8080, 16), 9)], 7),
-                0,
-            ),
+    test("rejects a key followed by a block", () => {
+        const error = getThrown(() => parse("config { port = 8080 }"));
+        expect(error.code).toBe("syntax.unexpected");
+        expect(error.reason).toBe(
+            "Expected a newline or semicolon after the statement but found `{`",
         );
+        expect(error.loc?.offset).toBe(7);
     });
 
     test("parses a standalone key without an operator or value", () => {
@@ -250,43 +242,9 @@ describe("Key-value pairs", () => {
             '"a"',
             keyValue(keyPath([string([text("a", 1)], false, 0)], 0), null, null, 0),
         );
-        assertDocument("c { }", keyValue(keyPath([identifier("c", 0)], 0), null, block([], 2), 0));
-        assertDocument("c = { }", keyValue(keyPath([identifier("c", 0)], 0), "=", block([], 4), 0));
         assertDocument(
             "a.b",
             keyValue(keyPath([identifier("a", 0), identifier("b", 2)], 0), null, null, 0),
-        );
-    });
-
-    test("parses nested block shorthand", () => {
-        assertDocument(
-            "server { http { enabled } }",
-            keyValue(
-                keyPath([identifier("server", 0)], 0),
-                null,
-                block(
-                    [
-                        keyValue(
-                            keyPath([identifier("http", 9)], 9),
-                            null,
-                            block(
-                                [
-                                    keyValue(
-                                        keyPath([identifier("enabled", 16)], 16),
-                                        null,
-                                        null,
-                                        16,
-                                    ),
-                                ],
-                                14,
-                            ),
-                            9,
-                        ),
-                    ],
-                    7,
-                ),
-                0,
-            ),
         );
     });
 
@@ -577,11 +535,11 @@ describe("Variables", () => {
         );
     });
 
-    test("parses constant variable keys", () => {
-        assertDocument(
-            "$$CONFIG = true",
-            keyValue(keyPath([varKey("$$CONFIG", 0)], 0), "=", bool(true, 11), 0),
-        );
+    test("rejects a doubled `$` before a name", () => {
+        const error = getThrown(() => parse("$$CONFIG = true"));
+        expect(error.code).toBe("syntax.unexpected");
+        expect(error.reason).toBe("Expected a name after `$`");
+        expect(error.loc?.offset).toBe(0);
     });
 
     test("parses dotted variable keys", () => {
@@ -604,19 +562,6 @@ describe("Variables", () => {
                 keyPath([identifier("value", 0)], 0),
                 "=",
                 variable([varKey("$foo", 8)], 8),
-                0,
-            ),
-        );
-    });
-
-    test("parses constants", () => {
-        const source = "value = $$CONFIG";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                variable([varKey("$$CONFIG", 8)], 8),
                 0,
             ),
         );
@@ -1371,7 +1316,7 @@ describe("Blocks", () => {
     });
 
     test("parses nested blocks", () => {
-        const source = "value = {\n outer {\n  inner = true\n }\n}";
+        const source = "value = {\n outer = {\n  inner = true\n }\n}";
         assertDocument(
             source,
             keyValue(
@@ -1381,17 +1326,17 @@ describe("Blocks", () => {
                     [
                         keyValue(
                             keyPath([identifier("outer", 11)], 11),
-                            null,
+                            "=",
                             block(
                                 [
                                     keyValue(
-                                        keyPath([identifier("inner", 21)], 21),
+                                        keyPath([identifier("inner", 23)], 23),
                                         "=",
-                                        bool(true, 29),
-                                        21,
+                                        bool(true, 31),
+                                        23,
                                     ),
                                 ],
-                                17,
+                                19,
                             ),
                             11,
                         ),
@@ -1470,10 +1415,6 @@ describe("Blocks", () => {
 
     test("rejects an invalid block statement", () => {
         expect(() => parse("value = { = 1 }")).toThrow(/Expected a statement/);
-    });
-
-    test("throws when a block is not closed", () => {
-        expect(() => parse("a {")).toThrow(/Unclosed block/);
     });
 
     test("rejects an unterminated block at the end of the source", () => {

@@ -243,10 +243,10 @@ describe("Custom modifiers", () => {
                             $cfg = build()
                             port = $cfg.port
                             host = $cfg.host
-                            wrap { ...$cfg; port = 9000 }
+                            wrap = { ...$cfg; port = 9000 }
                             $cfg.port = 8081
                             modified = $cfg.port
-                            $cfg.list << 3
+                            $cfg.list = [1, 2, 3]
                             appended = $cfg.list
                             passed = echo($cfg)
                         `,
@@ -329,7 +329,7 @@ describe("Custom modifiers", () => {
         const kinds: string[] = [];
 
         expect(
-            await evalSource("$x = 1\nblock {\n$x = 5\nvalue = read()\n}", {
+            await evalSource("$x = 1\nblock = {\n$x = 5\nvalue = read()\n}", {
                 modifiers: {
                     read: async (_args, ctx) => {
                         const node = await ctx.evaluate(stored);
@@ -405,7 +405,7 @@ describe("Custom modifiers", () => {
         >;
         let seen: Record<string, unknown> | undefined;
 
-        const result = (await evalSource("a = echo({ __proto__ { x = 1 } })\nb = echoPlain()", {
+        const result = (await evalSource("a = echo({ __proto__ = { x = 1 } })\nb = echoPlain()", {
             modifiers: {
                 echo: (args) => {
                     seen = args[0] as Record<string, unknown>;
@@ -503,14 +503,14 @@ describe("Custom directives", () => {
         });
 
         test("shares the root, variables and exports of the calling document", async () => {
-            const part = '$$shared = $base\n@export { $$shared }\ncopy = ref("a")';
+            const part = '$shared = $base\n@export { $shared }\ncopy = ref("a")';
             const evaluator = new Evaluator(returningDocument(part, "/dir/part.bconf"));
             const { result, exports } = await evaluator.evaluate(
-                parse("$base = 2\na = 1\n@part\nb = $$shared"),
+                parse("$base = 2\na = 1\n@part\nb = $shared"),
             );
 
             expect(result).toStrictEqual({ a: 1, copy: 1, b: 2 });
-            expect(exports).toStrictEqual(new Map([["$$shared", 2]]));
+            expect(exports).toStrictEqual(new Map([["$shared", 2]]));
         });
 
         test.each([
@@ -779,7 +779,7 @@ describe("Custom directives", () => {
         expect(
             await evalSource(
                 `
-                            wrap {
+                            wrap = {
                                 @variable
                                 inner = $fromDirective
                             }
@@ -810,7 +810,7 @@ describe("Custom directives", () => {
     test("does not leak variables from directive blocks out of a block", async () => {
         await rejectSource(
             `
-                        wrap {
+                        wrap = {
                             @variable
                             inner = $fromDirective
                         }
@@ -1074,7 +1074,7 @@ describe("Custom function context", () => {
 
     describe("lookup", () => {
         test("looks up a nested path", async () => {
-            expect(await lookupWithModifier('server { host = "localhost" }', "server.host")).toBe(
+            expect(await lookupWithModifier('server = { host = "localhost" }', "server.host")).toBe(
                 "localhost",
             );
         });
@@ -1092,7 +1092,7 @@ describe("Custom function context", () => {
         });
 
         test("returns a block as a plain object", async () => {
-            expect(await lookupWithModifier("block { a = 1 }", "block")).toStrictEqual({ a: 1 });
+            expect(await lookupWithModifier("block = { a = 1 }", "block")).toStrictEqual({ a: 1 });
         });
 
         test("rejects an invalid path like ref", async () => {
@@ -1114,7 +1114,7 @@ describe("Custom function context", () => {
         test("works from a directive", async () => {
             let seen: ResolvedValue | undefined;
 
-            await evalSource('server { host = "localhost" }\n@probe', {
+            await evalSource('server = { host = "localhost" }\n@probe', {
                 directives: {
                     probe: async (_args, ctx) => {
                         seen = await ctx.lookup("server.host");

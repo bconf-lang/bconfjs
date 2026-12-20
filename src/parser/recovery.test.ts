@@ -512,50 +512,63 @@ describe("Recovering broken containers", () => {
     });
 
     test("keeps a block closed by an enclosing block", () => {
-        const source = "s {\n a = [1, 2\n}\nb = 3";
+        const source = "s = {\n a = [1, 2\n}\nb = 3";
 
         assertRecoveringDocument(
             source,
             keyValue(
                 keyPath([identifier("s", 0)], 0),
-                null,
+                "=",
                 block(
                     [
                         keyValue(
-                            keyPath([identifier("a", 5)], 5),
+                            keyPath([identifier("a", 7)], 7),
                             "=",
-                            array([int(1, 10), int(2, 13), badExpression(15)], 9),
-                            5,
+                            array([int(1, 12), int(2, 15), badExpression(17)], 11),
+                            7,
                         ),
                     ],
-                    2,
+                    4,
                 ),
                 0,
             ),
-            keyValue(keyPath([identifier("b", 17)], 17), "=", int(3, 21), 17),
+            keyValue(keyPath([identifier("b", 19)], 19), "=", int(3, 23), 19),
         );
     });
 
+    test("recovers after a key followed by a block", () => {
+        const source = "s { port = 1 }\nb = 3";
+        const { document, diagnostics } = parseRecovering(source);
+
+        expect(document.body.map(({ type, start }) => ({ type, start }))).toStrictEqual([
+            { type: "keyValue", start: 0 },
+            { type: "keyValue", start: 15 },
+        ]);
+        expect(diagnostics.map((diagnostic) => diagnostic.reason)).toStrictEqual([
+            "Expected a newline or semicolon after the statement but found `{`",
+        ]);
+    });
+
     test("keeps the statements of an unclosed block", () => {
-        const source = 's {\n host = "x"\n port = 1';
+        const source = 's = {\n host = "x"\n port = 1';
 
         assertRecoveringDocument(
             source,
             keyValue(
                 keyPath([identifier("s", 0)], 0),
-                null,
+                "=",
                 block(
                     [
                         keyValue(
-                            keyPath([identifier("host", 5)], 5),
+                            keyPath([identifier("host", 7)], 7),
                             "=",
-                            string([text("x", 13)], false, 12),
-                            5,
+                            string([text("x", 15)], false, 14),
+                            7,
                         ),
-                        keyValue(keyPath([identifier("port", 17)], 17), "=", int(1, 24), 17),
-                        badStatement(25),
+                        keyValue(keyPath([identifier("port", 19)], 19), "=", int(1, 26), 19),
+                        badStatement(27),
                     ],
-                    2,
+                    4,
                 ),
                 0,
             ),
@@ -660,9 +673,8 @@ describe("Recovering broken containers", () => {
         '"b ${"x"}" = 2',
         '"b ${$c}" = 2',
         "$b = 2",
-        "b << 2",
+        "b = {}",
         "b ?= 2",
-        "b {}",
     ])("continues with the statement %j after an unclosed array", (statement) => {
         const { document } = parseRecovering(`a = [1\n${statement}`);
 
@@ -744,16 +756,16 @@ describe("First error without recovery", () => {
             offset: 11,
         },
         {
-            source: "s {\n a = [1, 2\n}\nb = 3",
+            source: "s = {\n a = [1, 2\n}\nb = 3",
             code: "syntax.unexpected",
             reason: "Expected `,` or `]` but found `}`",
-            offset: 15,
+            offset: 17,
         },
         {
-            source: 's {\n host = "x"\n port = 1',
+            source: 's = {\n host = "x"\n port = 1',
             code: "syntax.unclosed",
             reason: "Unclosed block: expected `}` before end of input",
-            offset: 25,
+            offset: 27,
         },
         {
             source: "a = [{ b = 1 ]\nc = 2",

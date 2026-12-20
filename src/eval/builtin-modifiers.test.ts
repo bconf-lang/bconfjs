@@ -61,7 +61,7 @@ describe("Built-in modifiers", () => {
                 await evalSource(String.raw`
                         $name = "WEB"
                         web_1.port = 1
-                        inner {
+                        inner = {
                             $name = "other"
                             port = ref("\"\${lower($name)}_1\".port")
                             found = defined("\"\${$name}\".port")
@@ -153,7 +153,7 @@ describe("Built-in modifiers", () => {
                 await evalSource(`
                         "host name" = "localhost"
                         root_port = 8080
-                        block {
+                        block = {
                             host = ref("\\"host name\\"")
                             port = ref("root_port")
                         }

@@ -51,15 +51,12 @@ export type KeyComponent =
 
 export type StringChunk = TextChunk | EmbeddedValueChunk | EscapeSequenceChunk | BadExpression;
 
-export type AssignmentOperator = "=" | "?=" | "<<";
+export type AssignmentOperator = "=" | "?=";
 
 export type KeyValueNode = NodeRange & {
     type: "keyValue";
     path: KeyPathNode;
-    /**
-     * The written operator, or `null` when there is none: a standalone key (`a`) or block shorthand
-     * (`c { }`).
-     */
+    /** The written operator, or `null` when there is none for a standalone key (`a`). */
     op: AssignmentOperator | null;
     /** The assigned value. `null` only for a standalone key (`a`), which means `true`. */
     value: Expression | null;

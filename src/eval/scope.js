@@ -18,23 +18,29 @@ export class Source {
     /** @type {readonly string[]} Files being evaluated, ending with this one */ chain;
     /** @type {BlockValue} */ root = new BlockValue();
     /** @type {Map<string, Value>} */ exports = new Map();
+    /** @type {Set<string>} Warnings already logged in this evaluation, imports included */
+    warned;
 
     /**
      * @param {Evaluator} evaluator
      * @param {string | undefined} filename
      * @param {(offset: number) => SourceLocation} locate
      * @param {readonly string[]} chain
-     * @param {{ root: BlockValue; exports: Map<string, Value> }} [document] Document to add to
+     * @param {{ root: BlockValue; exports: Map<string, Value>; warned: Set<string> }} [document]
+     *   Document to add to
+     * @param {Set<string>} [warned] Warnings already logged by the document that imports this one
      */
-    constructor(evaluator, filename, locate, chain, document) {
+    constructor(evaluator, filename, locate, chain, document, warned) {
         this.evaluator = evaluator;
         this.filename = filename;
         this.locate = locate;
         this.chain = chain;
+        this.warned = warned ?? new Set();
 
         if (document !== undefined) {
             this.root = document.root;
             this.exports = document.exports;
+            this.warned = document.warned;
         }
     }
 

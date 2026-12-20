@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { evalSource, getRejection, rejectSource } from "../../test/helpers.ts";
 import type { EvaluatorOpts, FileLoader, LoadedFile } from "./types.d.ts";
@@ -299,6 +299,23 @@ describe("Built-in directives", () => {
                         opts,
                     ),
                 ).toStrictEqual({ result: {} });
+            });
+
+            test("warns when an optional file cannot be loaded and there is a logger", async () => {
+                const warn = vi.fn();
+                const opts: EvaluatorOpts = {
+                    filename: "main.bconf",
+                    loadFile: makeResolvingLoader({ "/config.bconf": "a = 1" }),
+                    logger: { warn },
+                };
+
+                expect(
+                    await evalSource('...@import "./missing.bconf" { optional }\nresult = 1', opts),
+                ).toStrictEqual({ result: 1 });
+                expect(warn).toHaveBeenCalledTimes(1);
+                expect(warn).toHaveBeenCalledWith(
+                    "Optional file `./missing.bconf` could not be loaded at main.bconf:1:4",
+                );
             });
 
             test("evaluates the options block normally", async () => {

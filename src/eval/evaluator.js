@@ -10,6 +10,7 @@
  *   Evaluation,
  *   EvaluatorOpts,
  *   FileLoader,
+ *   Logger,
  *   ResolvedObject
  * } from "./types.d.ts"
  */
@@ -22,6 +23,7 @@ import { Parser } from "../parser/parser.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { evaluateStatements } from "./evaluate.js";
 import { adaptDirective, adaptModifier } from "./functions.js";
+import { warn } from "./log.js";
 import { Scope, Source } from "./scope.js";
 import { BlockValue, toPlain } from "./values.js";
 
@@ -48,6 +50,7 @@ export class Evaluator {
     directives;
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
+    /** @type {Logger | undefined} */ logger;
     /** @type {string | undefined} */ #filename;
     /** @type {FileLoader | null} */ #loadFile;
     /** @type {number} */ #maxImportDepth;
@@ -68,6 +71,7 @@ export class Evaluator {
 
         this.env = opts.env ?? {};
         this.state = opts.state ?? {};
+        this.logger = opts.logger;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
         this.#loadFile = opts.loadFile === undefined ? defaultFileLoader : opts.loadFile;
         this.#maxImportDepth = opts.maxImportDepth ?? DEFAULT_MAX_IMPORT_DEPTH;
@@ -108,7 +112,8 @@ export class Evaluator {
      * @param {boolean} [optional] Return an empty file when the loader fails
      * @returns {Promise<ImportedFile>}
      */
-    async run(specifier, { filename, chain: outer }, locate, optional = false) {
+    async run(specifier, from, locate, optional = false) {
+        const { filename, chain: outer } = from;
         if (this.#loadFile === null) {
             throw new BconfError(
                 "eval.no-file-loader",
@@ -134,6 +139,12 @@ export class Evaluator {
             }
 
             if (optional) {
+                warn(
+                    this,
+                    `Optional file ${quoteLiteral(specifier)} could not be loaded`,
+                    locate?.(),
+                    filename,
+                );
                 return { block: new BlockValue(), exports: new Map() };
             }
 
@@ -162,18 +173,26 @@ export class Evaluator {
             this.#documents.set(file.id, document);
         }
 
-        return evaluateDocument(document, this.#source(document, file.id, chain));
+        return evaluateDocument(document, this.#source(document, file.id, chain, from.warned));
     }
 
     /**
      * @param {DocumentNode} document
      * @param {string | undefined} filename
      * @param {readonly string[]} chain
+     * @param {Set<string>} [warned] Warnings already logged by the document that imports this one
      * @returns {Source}
      */
-    #source(document, filename, chain) {
+    #source(document, filename, chain, warned) {
         const lines = new LineIndex(document.source);
-        return new Source(this, filename, (offset) => lines.locationAt(offset), chain);
+        return new Source(
+            this,
+            filename,
+            (offset) => lines.locationAt(offset),
+            chain,
+            undefined,
+            warned,
+        );
     }
 }
 

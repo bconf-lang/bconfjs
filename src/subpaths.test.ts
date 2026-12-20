@@ -28,6 +28,7 @@ import {
     type TokenType,
 } from "bconfjs/lexer";
 import { Parser, type DocumentNode, type KeyValueNode, type ParserOpts } from "bconfjs/parser";
+import { typeDirectives } from "bconfjs/types";
 
 const start = 0;
 const errorLoc: SourceLocation = { offset: 0, row: 1, col: 1 };
@@ -49,6 +50,7 @@ describe("subpath exports", () => {
             "Parser",
             "parseTokens",
         ]);
+        expect(Object.keys(await import("bconfjs/types"))).toStrictEqual(["typeDirectives"]);
     });
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {
@@ -145,6 +147,11 @@ describe("subpath exports", () => {
         expect(
             await bconf.parse("@skip\n@discard\na = one()", { modifiers, directives }),
         ).toStrictEqual({ a: 1 });
+        expect(
+            await bconf.parse("$T = @type int\nout = $T", { directives: typeDirectives }),
+        ).toStrictEqual({
+            out: { kind: "int", min: null, max: null, values: null },
+        });
         expect(new RootBconfError("eval.internal", "Internal evaluation error: boom").code).toBe(
             "eval.internal",
         );

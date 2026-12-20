@@ -53,6 +53,14 @@ export type FileLoader = (specifier: string, from: string | undefined) => MaybeP
 
 export type EvaluationState = Record<string, unknown>;
 
+/** Where warnings and other messages are sent. Missing methods are not called. */
+export type Logger = {
+    debug?: (message: string) => void;
+    info?: (message: string) => void;
+    warn?: (message: string) => void;
+    error?: (message: string) => void;
+};
+
 /** Context passed to custom modifiers and directives. Nodes are evaluated in the calling scope. */
 export type FunctionContext = {
     /** Source location of the call. */
@@ -127,6 +135,8 @@ export type EvaluatorOpts = {
      * @default 20
      */
     maxImportDepth?: number;
+    /** Receives warnings, such as an optional file that could not be loaded. */
+    logger?: Logger;
     modifiers?: Record<string, ModifierFn>;
     directives?: Record<string, DirectiveDefinition>;
 };

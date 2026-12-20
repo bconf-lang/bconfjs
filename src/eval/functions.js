@@ -26,6 +26,14 @@ import { evaluateCustomNode, invalidResult, lookup } from "./evaluate.js";
 import { fromPlain, toNode, toPlain } from "./values.js";
 
 /**
+ * Directives that ship with the package outside the core, such as `@type`. They are passed to the
+ * `directives` option like custom ones, but run like built-ins.
+ *
+ * @type {WeakMap<object, InternalDirective>}
+ */
+export const shippedDirectives = new WeakMap();
+
+/**
  * Makes a custom modifier callable like a built-in one. It takes and returns plain values.
  *
  * @param {ModifierFn} modifier
@@ -49,6 +57,11 @@ export function adaptModifier(modifier) {
  * @returns {InternalDirective}
  */
 export function adaptDirective(definition) {
+    const shipped = shippedDirectives.get(definition);
+    if (shipped !== undefined) {
+        return shipped;
+    }
+
     const directive = typeof definition === "function" ? definition : definition.run;
     const discardable =
         typeof definition === "function" ? false : (definition.discardable ?? false);

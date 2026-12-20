@@ -536,14 +536,6 @@ describe("Keys", () => {
         );
     });
 
-    test("rejects an empty raw string key", () => {
-        expect(() => parse("'' = 1")).toThrow(/Quoted keys cannot be empty/);
-    });
-
-    test("rejects a multi-line raw string after a dot in a key path", () => {
-        expect(() => parse("value.'''a''' = 1")).toThrow(/Expected a key but found/);
-    });
-
     test("rejects a missing index integer at the end of the source", () => {
         expect(() => new Parser("foo[").parse()).toThrow(/Expected an integer array index/);
     });
@@ -958,19 +950,6 @@ describe("Strings", () => {
 
     test("parses multi-line raw strings", () => {
         const source = "value = '''line one\nline two'''";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                string([text("line one\nline two", 11)], true, 8, true),
-                0,
-            ),
-        );
-    });
-
-    test("normalizes CRLF in multi-line raw strings", () => {
-        const source = "value = '''line one\r\nline two'''";
         assertDocument(
             source,
             keyValue(

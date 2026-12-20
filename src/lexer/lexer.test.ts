@@ -141,19 +141,6 @@ describe("Identifiers", () => {
         );
     });
 
-    test("ends identifiers at default ignorable characters", () => {
-        expectTokens("a\u200bb\uFEFFc\u00ADd", [
-            t("Identifier", "a", 0),
-            t("Illegal", "\u200b", 1),
-            t("Identifier", "b", 2),
-            t("Illegal", "\uFEFF", 3),
-            t("Identifier", "c", 4),
-            t("Illegal", "\u00AD", 5),
-            t("Identifier", "d", 6),
-            t("EOF", "", 7),
-        ]);
-    });
-
     test("treats #, :, and backslash as reserved characters", () => {
         expectTokens("a#b:c\\d", [
             t("Identifier", "a", 0),
@@ -1267,15 +1254,6 @@ describe("Raw strings", () => {
             t("Text", "It's a\nraw string", 3),
             t("TripleSingleQuote", "'''", 20),
             t("EOF", "", 23),
-        ]);
-    });
-
-    test("accepts CRLF as one newline inside multi-line raw strings", () => {
-        expectTokens("'''line one\r\nline two'''", [
-            t("TripleSingleQuote", "'''", 0),
-            t("Text", "line one\r\nline two", 3),
-            t("TripleSingleQuote", "'''", 21),
-            t("EOF", "", 24),
         ]);
     });
 

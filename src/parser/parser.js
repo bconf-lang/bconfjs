@@ -83,6 +83,7 @@ const KEY_START = new Set([
     "Null",
     "Variable",
     "DoubleQuote",
+    "SingleQuote",
 ]);
 
 /** @type {ReadonlySet<TokenType>} Values that can contain other values */
@@ -94,7 +95,12 @@ const NESTING = new Set([
     "Directive",
     "DoubleQuote",
     "TripleQuote",
+    "SingleQuote",
+    "TripleSingleQuote",
 ]);
+
+/** @type {ReadonlySet<TokenType>} Tokens that open and close a string. */
+const QUOTES = new Set(["DoubleQuote", "TripleQuote", "SingleQuote", "TripleSingleQuote"]);
 
 /** @type {ReadonlySet<TokenType>} */
 const SPREADABLE = new Set([
@@ -617,7 +623,7 @@ class TokenCursor {
 
             if (type === expected.at(-1)) {
                 expected.pop();
-            } else if (type === "DoubleQuote" || type === "TripleQuote") {
+            } else if (QUOTES.has(type)) {
                 expected.push(type);
             } else {
                 const close = OPEN_TO_CLOSE.get(type);
@@ -882,7 +888,8 @@ function readKey(cursor) {
         case "Variable":
             cursor.advance();
             return cursor.finish({ type: "variableKey", name: token.literal, start: token.offset });
-        case "DoubleQuote": {
+        case "DoubleQuote":
+        case "SingleQuote": {
             const key = readString(cursor);
 
             if (key.type === "string" && key.chunks.length === 0) {
@@ -954,6 +961,8 @@ function readValueOfType(cursor, token) {
     switch (token.type) {
         case "DoubleQuote":
         case "TripleQuote":
+        case "SingleQuote":
+        case "TripleSingleQuote":
             return readString(cursor);
         case "Integer":
         case "Float":
@@ -1277,6 +1286,8 @@ function readSpread(cursor) {
  */
 function readString(cursor) {
     const open = cursor.advance();
+    const isMulti = open.type === "TripleQuote" || open.type === "TripleSingleQuote";
+    const isRaw = open.type === "SingleQuote" || open.type === "TripleSingleQuote";
     /** @type {StringChunk[]} */
     const chunks = [];
 
@@ -1284,21 +1295,23 @@ function readString(cursor) {
         const token = cursor.peek();
 
         switch (token.type) {
-            case open.type:
+            case open.type: {
                 cursor.advance();
                 return cursor.finish({
                     type: "string",
                     // Copying it frees the room that `push` reserved for more items.
-                    chunks: chunks.slice(),
-                    isMulti: open.type === "TripleQuote",
+                    chunks: isMulti ? trimMultiLine(chunks) : chunks.slice(),
+                    isMulti,
+                    isRaw,
                     start: open.offset,
                 });
+            }
             case "Text":
                 cursor.advance();
                 chunks.push(
                     cursor.finish({
                         type: "textChunk",
-                        text: token.literal.replaceAll("\r\n", "\n"),
+                        text: isMulti ? token.literal : token.literal.replaceAll("\r\n", "\n"),
                         start: token.offset,
                     }),
                 );
@@ -1378,6 +1391,44 @@ function readEmbeddedValue(cursor) {
 
     cursor.leave();
     return cursor.finish(chunk);
+}
+
+/**
+ * Removes the whitespace at the start and the end of a multi-line string, then turns each CRLF into
+ * LF. Only text is trimmed: an escape sequence or embedded value at either end stays.
+ *
+ * @param {StringChunk[]} chunks
+ * @returns {StringChunk[]}
+ */
+function trimMultiLine(chunks) {
+    const first = chunks[0];
+    if (first?.type === "textChunk") {
+        const text = first.text.replace(/^[ \t\r\n]+/, "");
+        first.start += first.text.length - text.length;
+        first.text = text;
+    }
+
+    const last = chunks.at(-1);
+    if (last?.type === "textChunk") {
+        const text = last.text.replace(/[ \t\r\n]+$/, "");
+        if (last.end !== undefined) {
+            last.end -= last.text.length - text.length;
+        }
+        last.text = text;
+    }
+
+    /** @type {StringChunk[]} */
+    const result = [];
+    for (const chunk of chunks) {
+        if (chunk.type !== "textChunk") {
+            result.push(chunk);
+        } else if (chunk.text !== "") {
+            chunk.text = chunk.text.replaceAll("\r\n", "\n");
+            result.push(chunk);
+        }
+    }
+
+    return result;
 }
 
 /**

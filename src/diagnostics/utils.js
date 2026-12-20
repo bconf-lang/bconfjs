@@ -61,6 +61,8 @@ export function describeToken(token) {
             return "a comment";
         case "DoubleQuote":
         case "TripleQuote":
+        case "SingleQuote":
+        case "TripleSingleQuote":
             return "a string";
         case "EscapeSequence":
             return `escape sequence ${quoteLiteral(token.literal)}`;

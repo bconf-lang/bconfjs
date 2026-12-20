@@ -11,7 +11,7 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { isFloatNumberSource, VALID_NUMBER_REGEX } from "./utils.js";
+import { isFloatNumberSource, isIdentifierChar, VALID_NUMBER_REGEX } from "./utils.js";
 
 const EOF = -1;
 
@@ -39,6 +39,7 @@ const Char = Object.freeze({
     LParen: cp("("),
     RParen: cp(")"),
     DQuote: cp('"'),
+    SingleQuote: cp("'"),
     Dollar: cp("$"),
     At: cp("@"),
     ForwardSlash: cp("/"),
@@ -162,15 +163,18 @@ export class Lexer {
      * @returns {boolean}
      */
     #atStringDelimiter(codepoint, delim) {
-        if (delim === "TripleQuote") {
-            return (
-                codepoint === Char.DQuote &&
-                this.#peek(1) === Char.DQuote &&
-                this.#peek(2) === Char.DQuote
-            );
+        const quote =
+            delim === "DoubleQuote" || delim === "TripleQuote" ? Char.DQuote : Char.SingleQuote;
+
+        if (codepoint !== quote) {
+            return false;
         }
 
-        return codepoint === Char.DQuote;
+        return (
+            delim === "DoubleQuote" ||
+            delim === "SingleQuote" ||
+            (this.#peek(1) === quote && this.#peek(2) === quote)
+        );
     }
 
     /** @param {number} max */
@@ -215,6 +219,8 @@ export class Lexer {
      */
     #readString(delim) {
         const offset = this.#offset;
+        const isMulti = delim === "TripleQuote" || delim === "TripleSingleQuote";
+        const isRaw = delim === "SingleQuote" || delim === "TripleSingleQuote";
 
         while (true) {
             const char = this.#peek();
@@ -227,7 +233,7 @@ export class Lexer {
                 break;
             }
 
-            if (char === Char.Backslash) {
+            if (!isRaw && char === Char.Backslash) {
                 if (this.#offset > offset) {
                     break;
                 }
@@ -236,7 +242,7 @@ export class Lexer {
             }
 
             // Need to allow for bare $ (or at least ones that arent for embedded values)
-            if (char === Char.Dollar && this.#peek(1) === Char.LCurlyBrace) {
+            if (!isRaw && char === Char.Dollar && this.#peek(1) === Char.LCurlyBrace) {
                 if (this.#offset > offset) {
                     break;
                 }
@@ -247,7 +253,7 @@ export class Lexer {
                 return { type: "DollarLeftCurlyBrace", literal: "${", offset };
             }
 
-            if (delim === "TripleQuote" && char === Char.CR && this.#peek(1) === Char.LF) {
+            if (isMulti && char === Char.CR && this.#peek(1) === Char.LF) {
                 this.#advance();
                 continue;
             }
@@ -419,7 +425,7 @@ export class Lexer {
                 }
                 return this.#unexpected("/", offset);
 
-            case Char.DQuote:
+            case Char.DQuote: {
                 const isTriple = this.#peek() === Char.DQuote && this.#peek(1) === Char.DQuote;
                 const type = isTriple ? "TripleQuote" : "DoubleQuote";
                 if (isTriple) {
@@ -433,6 +439,23 @@ export class Lexer {
                 }
 
                 return { type, literal: isTriple ? `"""` : `"`, offset };
+            }
+            case Char.SingleQuote: {
+                const isTriple =
+                    this.#peek() === Char.SingleQuote && this.#peek(1) === Char.SingleQuote;
+                const type = isTriple ? "TripleSingleQuote" : "SingleQuote";
+                if (isTriple) {
+                    this.#offset += 2;
+                }
+
+                if (this.#quote === type) {
+                    this.#leave();
+                } else {
+                    this.#enter(type);
+                }
+
+                return { type, literal: isTriple ? `'''` : `'`, offset };
+            }
 
             case Char.Dollar:
                 return isIdentifierChar(this.#peek())
@@ -495,42 +518,24 @@ function isHexDigit(codepoint) {
 
 /**
  * @param {number} codepoint
- * @returns {boolean}
- */
-function isIdentifierChar(codepoint) {
-    return (
-        codepoint === 0x21 ||
-        codepoint === 0x23 ||
-        (codepoint >= 0x25 && codepoint <= 0x26) ||
-        (codepoint >= 0x2a && codepoint <= 0x2b) ||
-        codepoint === 0x2d ||
-        (codepoint >= 0x30 && codepoint <= 0x3a) ||
-        (codepoint >= 0x41 && codepoint <= 0x5a) ||
-        codepoint === 0x5c ||
-        (codepoint >= 0x5e && codepoint <= 0x5f) ||
-        (codepoint >= 0x61 && codepoint <= 0x7a) ||
-        codepoint === 0x7e ||
-        // The gaps from here on are Unicode whitespace, surrogates and the byte order mark.
-        (codepoint >= 0xa1 && codepoint <= 0x167f) ||
-        (codepoint >= 0x1681 && codepoint <= 0x1fff) ||
-        (codepoint >= 0x200b && codepoint <= 0x2027) ||
-        (codepoint >= 0x202a && codepoint <= 0x202e) ||
-        (codepoint >= 0x2030 && codepoint <= 0x205e) ||
-        (codepoint >= 0x2060 && codepoint <= 0x2fff) ||
-        (codepoint >= 0x3001 && codepoint <= 0xd7ff) ||
-        (codepoint >= 0xe000 && codepoint <= 0xfefe) ||
-        (codepoint >= 0xff00 && codepoint <= 0x10ffff)
-    );
-}
-
-/**
- * @param {number} codepoint
  * @param {Quote} type
  * @returns {boolean}
  */
 function isAllowedStringChar(codepoint, type) {
+    const isMulti = type === "TripleQuote" || type === "TripleSingleQuote";
+    const isRaw = type === "SingleQuote" || type === "TripleSingleQuote";
+
+    if (isRaw) {
+        return (
+            (isMulti && (codepoint === Char.Tab || codepoint === Char.LF)) ||
+            (codepoint >= 0x20 && codepoint <= 0x7e) ||
+            (codepoint >= 0xa0 && codepoint <= 0xd7ff) ||
+            (codepoint >= 0xe000 && codepoint <= 0x10ffff)
+        );
+    }
+
     return (
-        (type === "TripleQuote" && (codepoint === Char.Tab || codepoint === Char.LF)) ||
+        (isMulti && (codepoint === Char.Tab || codepoint === Char.LF)) ||
         codepoint === 0x20 ||
         codepoint === 0x21 ||
         (codepoint >= 0x23 && codepoint <= 0x5b) ||

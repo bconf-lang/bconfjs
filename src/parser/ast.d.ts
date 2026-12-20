@@ -112,6 +112,7 @@ export type StringLiteralNode = NodeRange & {
     type: "string";
     chunks: StringChunk[];
     isMulti: boolean;
+    isRaw: boolean;
 };
 
 export type TextChunk = NodeRange & {

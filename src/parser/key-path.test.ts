@@ -29,6 +29,12 @@ describe("Key paths", () => {
         );
     });
 
+    test("parses single-line raw quoted keys", () => {
+        expect(parseKeyPath("'a.b'.c")).toStrictEqual(
+            keyPath([string([text("a.b", 1)], false, 0, true), identifier("c", 6)], 0),
+        );
+    });
+
     test("accepts escapes and comment-like text inside quoted keys", () => {
         for (const source of [String.raw`"a\nb"`, '"a // b"']) {
             const path = parseKeyPath(source);
@@ -64,6 +70,7 @@ describe("Key paths", () => {
     test.each([
         ["", "Expected a key but found end of input"],
         ["[0]", "Expected a key but found `[`"],
+        ["'''a'''", "Expected a key but found a string"],
         [" a", "Unexpected whitespace before the key path"],
         ["\uFEFFa", "Unexpected whitespace before the key path"],
         ["// c\na", "Expected a key but found a comment"],

@@ -4,6 +4,37 @@ export const VALID_NUMBER_REGEX = new RegExp(
     `^${VALID_INT_REGEX.source}(?:\\.\\d+(?:_\\d+)*)?(?:[eE][+-]?\\d+(?:_\\d+)*)?$`,
 );
 
+const UNICODE_NON_IDENTIFIER = /[\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
+
+/**
+ * Whether a code point can be part of an identifier: a printable character that is not whitespace,
+ * a default ignorable code point, or one of the reserved characters.
+ *
+ * @param {number} codepoint
+ * @returns {boolean}
+ */
+export function isIdentifierChar(codepoint) {
+    if (codepoint < 0x80) {
+        return (
+            codepoint === 0x21 /** ! */ ||
+            (codepoint >= 0x25 /** % */ && codepoint <= 0x26) /** & */ ||
+            (codepoint >= 0x2a /** * */ && codepoint <= 0x2b) /** + */ ||
+            codepoint === 0x2d /** - */ ||
+            (codepoint >= 0x30 /** 0 */ && codepoint <= 0x39) /** 9 */ ||
+            (codepoint >= 0x41 /** A */ && codepoint <= 0x5a) /** Z */ ||
+            (codepoint >= 0x5e /** ^ */ && codepoint <= 0x5f) /** _ */ ||
+            (codepoint >= 0x61 /** A */ && codepoint <= 0x7a) /** Z */ ||
+            codepoint === 0x7e /** ~ */
+        );
+    }
+
+    return (
+        codepoint >= 0xa0 &&
+        (codepoint < 0xd800 || codepoint > 0xdfff) &&
+        !UNICODE_NON_IDENTIFIER.test(String.fromCodePoint(codepoint))
+    );
+}
+
 /**
  * @param {string} source
  * @returns {boolean}

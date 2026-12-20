@@ -87,13 +87,13 @@ describe("Identifiers", () => {
 
     test("reads identifier until excluded or reserved characters", () => {
         expectTokens(
-            "ident1$  ident2'  ident3(  ident4)  ident5,  ident6. ident7/  ident8;  ident9<  ident10=  ident11>  ident12?  ident13@  ident14[  ident15]  ident16`  ident17{  ident18|  ident19} ident20\"",
+            'ident1$  ident2$  ident3(  ident4)  ident5,  ident6. ident7/  ident8;  ident9<  ident10=  ident11>  ident12?  ident13@  ident14[  ident15]  ident16`  ident17{  ident18|  ident19} ident20"',
             [
                 t("Identifier", "ident1", 0),
                 // Illegal since `$` is not a valid variable token on its own
                 t("Illegal", "$", 6),
                 t("Identifier", "ident2", 9),
-                t("Illegal", "'", 15),
+                t("Illegal", "$", 15),
                 t("Identifier", "ident3", 18),
                 t("LeftParen", "(", 24),
                 t("Identifier", "ident4", 27),
@@ -137,9 +137,17 @@ describe("Identifiers", () => {
         );
     });
 
-    test("keeps zero-width characters in identifiers", () => {
-        // Zero-width characters do not have the White_Space property.
-        expectTokens("a\u200bb", [t("Identifier", "a\u200bb", 0), t("EOF", "", 3)]);
+    test("treats #, :, and backslash as reserved characters", () => {
+        expectTokens("a#b:c\\d", [
+            t("Identifier", "a", 0),
+            t("Illegal", "#", 1),
+            t("Identifier", "b", 2),
+            t("Illegal", ":", 3),
+            t("Identifier", "c", 4),
+            t("Illegal", "\\", 5),
+            t("Identifier", "d", 6),
+            t("EOF", "", 7),
+        ]);
     });
 
     test("consumes all whitespace (space and tab) as a separator between identifier tokens", () => {
@@ -1174,6 +1182,51 @@ describe("Strings", () => {
     });
 });
 
+describe("Raw strings", () => {
+    test("tokenizes single-line raw strings without escapes or embedded values", () => {
+        expectTokens(String.raw`'C:\Users\me'`, [
+            t("SingleQuote", "'", 0),
+            t("Text", String.raw`C:\Users\me`, 1),
+            t("SingleQuote", "'", 12),
+            t("EOF", "", 13),
+        ]);
+        expectTokens("'Hello, ${name}!'", [
+            t("SingleQuote", "'", 0),
+            t("Text", "Hello, ${name}!", 1),
+            t("SingleQuote", "'", 16),
+            t("EOF", "", 17),
+        ]);
+    });
+
+    test("tokenizes multi-line raw strings with apostrophes and newlines", () => {
+        expectTokens("'''It's a\nraw string'''", [
+            t("TripleSingleQuote", "'''", 0),
+            t("Text", "It's a\nraw string", 3),
+            t("TripleSingleQuote", "'''", 20),
+            t("EOF", "", 23),
+        ]);
+    });
+
+    test("rejects control characters in raw strings", () => {
+        expectTokens("'a\x01b'", [
+            t("SingleQuote", "'", 0),
+            t("Text", "a", 1),
+            t("Illegal", "\x01", 2),
+            t("Text", "b", 3),
+            t("SingleQuote", "'", 4),
+            t("EOF", "", 5),
+        ]);
+        expectTokens("'''a\x7Fb'''", [
+            t("TripleSingleQuote", "'''", 0),
+            t("Text", "a", 3),
+            t("Illegal", "\x7F", 4),
+            t("Text", "b", 5),
+            t("TripleSingleQuote", "'''", 6),
+            t("EOF", "", 9),
+        ]);
+    });
+});
+
 describe("Comments", () => {
     test("consumes all characters until end of line (LF)", () => {
         expectTokens("foo\n// comment \nbar", [
@@ -1514,8 +1567,10 @@ describe("Allowed characters", () => {
     }
 
     // The rules as the spec words them, so they do not repeat the ranges in the lexer.
-    const notInIdentifiers = /[\p{Cc}\p{White_Space}\uFEFF"$'(),./;<=>?@[\]`{|}]/u;
+    const notInIdentifiers =
+        /[\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}"#$'(),./:;<=>?@[\\\]`{|}]/u;
     const notInStrings = /[\p{Cc}"\\]/u;
+    const notInRawSingle = /[\p{Cc}']/u;
     const notInComments = /[^\P{Cc}\t]/u;
 
     test("an identifier allows every character the spec does not exclude", () => {
@@ -1524,19 +1579,26 @@ describe("Allowed characters", () => {
         expectTokens(name, [t("Identifier", name, 0), t("EOF", "", name.length)]);
     });
 
-    test("an identifier ends at every control and whitespace character", () => {
+    test("an identifier ends at every control, whitespace, and default ignorable character", () => {
         // Spaces, tabs and newlines separate tokens instead of being illegal.
         const rejected = characters.filter(
-            (char) => /[\p{Cc}\p{White_Space}\uFEFF]/u.test(char) && !" \t\n".includes(char),
+            (char) =>
+                /[\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}]/u.test(char) &&
+                !" \t\n".includes(char),
         );
+        /** @type {Token[]} */
+        const expected = [];
+        let offset = 0;
 
-        expectTokens(rejected.map((char) => `a${char}`).join(""), [
-            ...rejected.flatMap((char, index) => [
-                t("Identifier", "a", index * 2),
-                t("Illegal", char, index * 2 + 1),
-            ]),
-            t("EOF", "", rejected.length * 2),
-        ]);
+        for (const char of rejected) {
+            expected.push(t("Identifier", "a", offset));
+            offset += 1;
+            expected.push(t("Illegal", char, offset));
+            offset += char.length;
+        }
+
+        expected.push(t("EOF", "", offset));
+        expectTokens(rejected.map((char) => `a${char}`).join(""), expected);
     });
 
     test("a string allows every character except control characters, quotes and backslashes", () => {
@@ -1547,6 +1609,35 @@ describe("Allowed characters", () => {
             t("Text", content, 1),
             t("DoubleQuote", '"', content.length + 1),
             t("EOF", "", content.length + 2),
+        ]);
+    });
+
+    test("a raw single-line string allows every character except control characters and apostrophes", () => {
+        const content = characters.filter((char) => !notInRawSingle.test(char)).join("");
+
+        expectTokens(`'${content}'`, [
+            t("SingleQuote", "'", 0),
+            t("Text", content, 1),
+            t("SingleQuote", "'", content.length + 1),
+            t("EOF", "", content.length + 2),
+        ]);
+    });
+
+    test("a raw multi-line string allows every character except other control characters", () => {
+        const content = characters
+            .filter((char) => {
+                if (char === "\t" || char === "\n") {
+                    return true;
+                }
+                return !/\p{Cc}/u.test(char);
+            })
+            .join("");
+
+        expectTokens(`'''${content}'''`, [
+            t("TripleSingleQuote", "'''", 0),
+            t("Text", content, 3),
+            t("TripleSingleQuote", "'''", content.length + 3),
+            t("EOF", "", content.length + 6),
         ]);
     });
 

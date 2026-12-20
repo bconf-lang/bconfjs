@@ -136,6 +136,20 @@ describe("Keys", () => {
         });
     });
 
+    test("evaluates identifier examples from the spec", async () => {
+        expect(
+            await evalSource(
+                'key = "value"\nbare-key = "value"\n1234 = "value"\nサーバー設定 = "value"',
+            ),
+        ).toStrictEqual({
+            key: "value",
+            "bare-key": "value",
+            1234: "value",
+            サーバー設定: "value",
+        });
+        await rejectSource("#port = 8080", /Unexpected character `#`/);
+    });
+
     test("evaluates quoted keys with embedded values and rejects empty resolved keys", async () => {
         expect(
             await evalSource(`
@@ -730,6 +744,50 @@ world"""
         });
     });
 
+    test("evaluates raw strings without escapes or embedded values", async () => {
+        const source = [
+            "path = 'C:\\Users\\me'",
+            "pattern = '^\"\\d+\"$'",
+            "template = 'Hello, ${name}!'",
+            "script = '''It's \"quoted\"'''",
+        ].join("\n");
+
+        expect(await evalSource(source)).toStrictEqual({
+            path: "C:\\Users\\me",
+            pattern: '^"\\d+"$',
+            template: "Hello, ${name}!",
+            script: 'It\'s "quoted"',
+        });
+    });
+
+    test("trims whitespace at both ends of multi-line strings", async () => {
+        const source = [
+            'message = """',
+            "    Hello",
+            "      world",
+            '    """',
+            'inline = """  Hello  """',
+            'crlf = """\r\n    a\r\n\r\n    b\r\n    """',
+            "script = '''",
+            "    #!/bin/sh",
+            '    echo "It\'s ${HOME}"',
+            "    '''",
+        ].join("\n");
+
+        expect(await evalSource(source)).toStrictEqual({
+            message: "Hello\n      world",
+            inline: "Hello",
+            crlf: "a\n\n    b",
+            script: '#!/bin/sh\n    echo "It\'s ${HOME}"',
+        });
+    });
+
+    test("keeps escapes and embedded values at the ends of multi-line strings", async () => {
+        const source = ['$name = "world"', 's = """\\n  ${$name}  \\t"""'].join("\n");
+
+        expect(await evalSource(source)).toStrictEqual({ s: "\n  world  \t" });
+    });
+
     test("evaluates embedded primitive values and bare dollars", async () => {
         expect(
             await evalSource(`
@@ -1089,6 +1147,15 @@ describe("Errors", () => {
     test("reports key path syntax errors without a duplicated location", async () => {
         const error = await getRejection(evalSource('value = ref("x..y")'));
         expect(error.message).toBe("Invalid key path `x..y`: Expected a key but found `.` at 1:16");
+    });
+
+    test("locates invalid key paths in trimmed multi-line strings", async () => {
+        const marked = 'value = ref("""\n    a.^.b\n    """)';
+        const error = await getRejection(evalSource(marked.replace("^", "")));
+
+        expect(error.code).toBe("eval.invalid-key");
+        expect(error.reason).toBe("Invalid key path `a..b`: Expected a key but found `.`");
+        expect(error.loc?.offset).toBe(marked.indexOf("^"));
     });
 
     test.each([

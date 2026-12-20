@@ -34,10 +34,12 @@ export type TokenType =
     | "Comment" // //
     | "DoubleQuote" // "
     | "TripleQuote" // """
+    | "SingleQuote" // '
+    | "TripleSingleQuote" // '''
     | "EscapeSequence"; // \n, \t, \uXXXX, \UXXXXXXXX, etc.;
 
 /** What opens and closes a string. */
-export type Quote = "DoubleQuote" | "TripleQuote";
+export type Quote = "DoubleQuote" | "TripleQuote" | "SingleQuote" | "TripleSingleQuote";
 
 export type Token = {
     type: TokenType;

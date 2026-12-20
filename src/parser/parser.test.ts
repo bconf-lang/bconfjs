@@ -268,10 +268,9 @@ describe("Key-value pairs", () => {
         );
     });
 
-    test("reports text without quotes at the text", () => {
-        expect(() => parse("a = http://example.com")).toThrow(
-            "Expected a value but found identifier `http:` at 1:5",
-        );
+    test("reports a reserved character in unquoted text at that character", () => {
+        expect(() => parse("a = http://example.com")).toThrow("Unexpected character `:` at 1:9");
+        expect(() => parse("#port = 8080")).toThrow("Unexpected character `#` at 1:1");
     });
 });
 
@@ -516,6 +515,20 @@ describe("Keys", () => {
 
     test("rejects a multi-line string as a key", () => {
         expect(() => parse('"""key""" = 1')).toThrow(/Expected a statement/);
+        expect(() => parse("'''key''' = 1")).toThrow(/Expected a statement/);
+    });
+
+    test("parses a single-line raw string as a key", () => {
+        const source = "'example.com' = 1";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([string([text("example.com", 1)], false, 0, true)], 0),
+                "=",
+                int(1, 16),
+                0,
+            ),
+        );
     });
 
     test("rejects a missing index integer at the end of the source", () => {
@@ -898,6 +911,56 @@ describe("Strings", () => {
                 keyPath([identifier("value", 0)], 0),
                 "=",
                 string([text("line one\nline two", 11)], true, 8),
+                0,
+            ),
+        );
+    });
+
+    test("parses single-line raw strings without escapes or embedded values", () => {
+        const source = String.raw`value = 'C:\Users\me'`;
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                string([text(String.raw`C:\Users\me`, 9)], false, 8, true),
+                0,
+            ),
+        );
+
+        const embeddedLike = "value = 'Hello, ${name}!'";
+        assertDocument(
+            embeddedLike,
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                string([text("Hello, ${name}!", 9)], false, 8, true),
+                0,
+            ),
+        );
+    });
+
+    test("parses multi-line raw strings", () => {
+        const source = "value = '''line one\nline two'''";
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("value", 0)], 0),
+                "=",
+                string([text("line one\nline two", 11)], true, 8, true),
+                0,
+            ),
+        );
+    });
+
+    test("trims whitespace at both ends of multi-line strings", () => {
+        const source = 'message = """\n    Hello\n      world\n    """';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("message", 0)], 0),
+                "=",
+                string([text("Hello\n      world", 18)], true, 10),
                 0,
             ),
         );

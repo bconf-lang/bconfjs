@@ -196,6 +196,18 @@ describe("End positions", () => {
             path: ["body", 0, "value", "chunks", 0],
             expected: "x\r\ny",
         },
+        {
+            name: "trimmed multi-line string",
+            source: 'a = """\n    hello\n    world\n    """',
+            path: ["body", 0, "value"],
+            expected: '"""\n    hello\n    world\n    """',
+        },
+        {
+            name: "text chunk of a trimmed multi-line string",
+            source: 'a = """\n    hello\n    world\n    """',
+            path: ["body", 0, "value", "chunks", 0],
+            expected: "hello\n    world",
+        },
         { name: "array", source: "a = [1, 2]", path: ["body", 0, "value"], expected: "[1, 2]" },
         {
             name: "array with comment",
@@ -329,6 +341,8 @@ describe("End positions", () => {
         "@import [1, 2] { $host }\nnext = 1\n",
         'value = "Hello, ${$name} ${trim(" x ")} ${(true => "a" | "b")}"',
         'value = """line one\r\nline two ${$x}"""',
+        'value = """\n    line one ${$x}\n    line two\n    """',
+        "value = '''\n    raw line\n    '''",
         'foo[0].bar["key"] = $config.hosts[1].name',
         String.raw`value = "\n\u0041"`,
         "// lead\nvalue = 1 // tail\n// footer\n",

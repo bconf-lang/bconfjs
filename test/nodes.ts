@@ -79,8 +79,13 @@ export function nullLiteral(start: number): NullLiteralNode {
     return { type: "null", start };
 }
 
-export function string(chunks: StringChunk[], isMulti: boolean, start: number): StringLiteralNode {
-    return { type: "string", chunks, isMulti, start };
+export function string(
+    chunks: StringChunk[],
+    isMulti: boolean,
+    start: number,
+    isRaw = false,
+): StringLiteralNode {
+    return { type: "string", chunks, isMulti, isRaw, start };
 }
 
 export function text(value: string, start: number): TextChunk {

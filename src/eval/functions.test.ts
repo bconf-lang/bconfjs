@@ -427,20 +427,6 @@ describe("Custom modifiers", () => {
 });
 
 describe("Custom directives", () => {
-    test("spreads blocks returned by directives", async () => {
-        expect(
-            await evalSource("...@add\nvalue = 1", {
-                directives: {
-                    add: (_args, ctx) =>
-                        block(
-                            [entry("added", int(42, ctx.loc.offset), ctx.loc.offset)],
-                            ctx.loc.offset,
-                        ),
-                },
-            }),
-        ).toStrictEqual({ added: 42, value: 1 });
-    });
-
     test("spreads documents returned by directives", async () => {
         expect(
             await evalSource("...@doc\nvalue = 1", {

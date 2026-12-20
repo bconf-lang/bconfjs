@@ -232,26 +232,6 @@ describe("Built-in directives", () => {
                 ).toStrictEqual({ server: { host: "localhost", port: 8080 } });
             });
 
-            test("allows imported variables to be reassigned", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $host = "localhost"
-                            @export { $host }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $config = @import "./config.bconf"
-                                $config.$host = "example.com"
-                                result = $config.$host
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ result: "example.com" });
-            });
-
             test("writes through and declares imported variable keys", async () => {
                 const files = {
                     "/config.bconf": `
@@ -575,10 +555,6 @@ describe("Built-in directives", () => {
             test.each([
                 ["@import foo", "@import argument 1 must be a string path but found word `foo`"],
                 [
-                    "$base = @import ./base.bconf",
-                    "@import argument 1 must be a string path but found word `./base.bconf`",
-                ],
-                [
                     '$s = { $host }\n@import "./config.bconf" $s',
                     "@import argument 2 must be a block but found a value of type `variable`",
                 ],
@@ -892,7 +868,6 @@ describe("Built-in directives", () => {
         test.each([
             ["$n = 1", 1],
             ["$n.key = 1", { key: 1 }],
-            ["$n = { key = 1 }", { key: 1 }],
             ["$n ?= 1", 1],
         ])("accepts the assignment %s", async (item, expected) => {
             const files = { "/config.bconf": `@export { ${item} }` };

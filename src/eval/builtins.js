@@ -14,7 +14,6 @@
  * } from "./types.d.ts"
  */
 
-import { BconfError } from "../diagnostics/errors.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { classifyLiteral, literalKind, parseNumericLiteral, toInteger } from "../lexer/utils.js";
 import { isRemote } from "./loaders/remote.js";
@@ -25,7 +24,7 @@ import {
     describeValue,
     primitiveToString,
 } from "./operations.js";
-import { ArrayValue, BlockValue, FloatValue, freeze } from "./values.js";
+import { ArrayValue, BlockValue, FloatValue } from "./values.js";
 
 /** The bconf versions this implementation supports. */
 const SUPPORTED_VERSIONS = new Set(["0.6.0"]);
@@ -656,16 +655,13 @@ export const builtinDirectives = {
 
         // Loaders get the full URL of a remote file, so they never have to resolve one to check it.
         const specifier = toRemote ? url.href : path;
-        try {
-            const file = await ctx.load(specifier);
-            return new BlockValue(new Map(freeze(file.block).entries), new Map(file.exports));
-        } catch (error) {
-            if (optional && error instanceof BconfError && error.code === "eval.file-load-failed") {
-                ctx.warn(`Optional file ${quoteLiteral(specifier)} could not be loaded`);
-                return new BlockValue();
-            }
-            throw error;
+        const file = await ctx.load(specifier, { optional });
+        if (file === undefined) {
+            ctx.warn(`Optional file ${quoteLiteral(specifier)} could not be loaded`);
+            return new BlockValue();
         }
+
+        return new BlockValue(new Map(file.block.entries), new Map(file.exports));
     },
 
     async export(args, ctx) {

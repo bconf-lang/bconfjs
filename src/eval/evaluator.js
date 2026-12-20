@@ -1,12 +1,12 @@
 /**
  * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {DocumentNode} from "../parser/ast.d.ts"
- * @import {ImportedFile} from "./internal.d.ts"
  * @import {
  *   DirectiveFn,
  *   Evaluation,
  *   EvaluatorOpts,
  *   FileLoader,
+ *   ImportedFile,
  *   Logger,
  *   ModifierFn,
  *   ResolvedObject
@@ -117,12 +117,31 @@ export class Evaluator {
     /**
      * Loads and evaluates a file that keeps runtime values.
      *
+     * @overload
      * @param {string} specifier
      * @param {Source} from Where the file is loaded from
      * @param {() => SourceLocation} [locate] Location to report if it cannot be loaded
      * @returns {Promise<ImportedFile>}
      */
-    async run(specifier, from, locate) {
+    /**
+     * Loads and evaluates a file that keeps runtime values. Resolves to `undefined` when `optional`
+     * is set and the loader fails; any other error is still thrown.
+     *
+     * @overload
+     * @param {string} specifier
+     * @param {Source} from
+     * @param {(() => SourceLocation) | undefined} locate
+     * @param {boolean} optional
+     * @returns {Promise<ImportedFile | undefined>}
+     */
+    /**
+     * @param {string} specifier
+     * @param {Source} from
+     * @param {() => SourceLocation} [locate]
+     * @param {boolean} [optional]
+     * @returns {Promise<ImportedFile | undefined>}
+     */
+    async run(specifier, from, locate, optional = false) {
         const { filename, chain: outer } = from;
         if (this.#loadFile === null) {
             throw new BconfError(
@@ -146,6 +165,10 @@ export class Evaluator {
         } catch (error) {
             if (error instanceof BconfError) {
                 throw error;
+            }
+
+            if (optional) {
+                return undefined;
             }
 
             throw fileLoadError(specifier, filename, locate?.(), error);

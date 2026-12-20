@@ -15,12 +15,6 @@ import type { BlockValue, FloatValue } from "./values.js";
 /** A key path segment whose name is known. Quoted keys are evaluated to an identifier. */
 export type PathSegment = IdentifierNode | VariableKeyComponent | IndexKeyComponent;
 
-/** An evaluated file that keeps runtime values, for built-ins such as `@import`. */
-export type ImportedFile = {
-    block: BlockValue;
-    exports: ReadonlyMap<string, Value>;
-};
-
 /**
  * One call of a modifier or directive.
  *

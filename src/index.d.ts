@@ -15,6 +15,7 @@ export type {
     EvaluatedValue,
     FileLoader,
     FunctionContext,
+    ImportedFile,
     LoadedFile,
     Logger,
     ModifierFn,

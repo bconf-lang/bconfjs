@@ -86,7 +86,7 @@ export type Logger = {
 /** Context passed to custom modifiers and directives. Nodes are evaluated in the calling scope. */
 export type FunctionContext = {
     /** The call. */
-    node: ModifierNode | DirectiveNode;
+    readonly node: ModifierNode | DirectiveNode;
     /** Source location of the call. */
     loc: SourceLocation;
     /** The `env` option. */
@@ -120,18 +120,23 @@ export type FunctionContext = {
     /** Converts a runtime value or plain JavaScript value to an evaluated node. */
     toNode(value: ValueInput): EvaluatedValue;
     /**
-     * Loads and evaluates a file relative to the calling document. Throws `eval.file-load-failed`
-     * only when the loader itself fails.
+     * Loads and evaluates a file relative to the calling document. When the loader fails, it throws
+     * `eval.file-load-failed`, or with `optional` resolves to `undefined`. Other errors, including
+     * those from files it imports, are always thrown.
      */
-    load(specifier: string): Promise<{ block: BlockValue; exports: ReadonlyMap<string, Value> }>;
+    load(specifier: string): Promise<ImportedFile>;
+    load(specifier: string, opts: { optional?: boolean }): Promise<ImportedFile | undefined>;
     /**
      * Logs a warning at the call through the `logger` option. `once` logs a given message only the
      * first time per evaluation, imports included.
      */
     warn(message: string, opts?: { once?: boolean }): void;
     /** Adds a variable, including its `$`, to the document's exports. */
-    export(name: string, value: Value): void;
+    export(name: string, value: ValueInput): void;
 };
+
+/** A file evaluated by `FunctionContext.load`. */
+export type ImportedFile = { block: BlockValue; exports: ReadonlyMap<string, Value> };
 
 /** What a document evaluates to. */
 export type Evaluation<T extends object = ResolvedObject> = {

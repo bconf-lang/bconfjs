@@ -1525,6 +1525,35 @@ describe("Custom function context", () => {
         expect(evaluation.exports).toStrictEqual(new Map([["$fromFunction", 2]]));
     });
 
+    test.each([
+        ["$bad", new Date(0), "Cannot export a Date as `$bad`"],
+        ["bad", 1, "Expected an export name starting with `$` but found `bad`"],
+    ])("export rejects %j = %o at the call", async (name, value, reason) => {
+        const error = await getRejection(
+            evalSource("a = 1\nvalue = exportValue()", {
+                modifiers: {
+                    exportValue: (_args, ctx): null => {
+                        ctx.export(name, value as ResolvedValue);
+                        return null;
+                    },
+                },
+            }),
+        );
+
+        expect(error.code).toBe("eval.function-failed");
+        expect(error.reason).toBe(reason);
+        expect(error.loc).toStrictEqual({ offset: 14, row: 2, col: 9 });
+    });
+
+    test("a stack overflow in a function is reported as too deep", async () => {
+        const recurse = (depth: number): number => recurse(depth + 1) + 1;
+        const error = await getRejection(
+            evalSource("value = overflow()", { modifiers: { overflow: () => recurse(0) } }),
+        );
+
+        expect(error.code).toBe("eval.too-deep");
+    });
+
     describe("lookup", () => {
         test("looks up a nested path", async () => {
             expect(await lookupWithModifier('server = { host = "localhost" }', "server.host")).toBe(

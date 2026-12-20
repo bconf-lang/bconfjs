@@ -15,7 +15,6 @@
  * } from "../parser/ast.d.ts"
  * @import {
  *   Call,
- *   ImportedFile,
  *   InternalDirectiveFn
  * } from "./internal.d.ts"
  * @import {Scope} from "./scope.js"
@@ -26,6 +25,7 @@
  *   EvaluatedValue,
  *   EvaluationState,
  *   FunctionContext,
+ *   ImportedFile,
  *   MaybePromise,
  *   ModifierFn,
  *   Value,
@@ -36,6 +36,7 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { evaluateCustomNode, invalidResult, lookup } from "./evaluate.js";
+import { isStackOverflow } from "./scope.js";
 import { warn as logWarn } from "./log.js";
 import { toNode } from "./operations.js";
 import { freeze, isValue, toValue } from "./values.js";
@@ -134,7 +135,8 @@ export function directiveResult(returned, node, scope) {
  * @returns {unknown}
  */
 export function functionError(node, scope, error) {
-    if (error instanceof BconfError) {
+    // A stack overflow is the evaluator's limit rather than the function's fault.
+    if (error instanceof BconfError || isStackOverflow(error)) {
         return error;
     }
 
@@ -246,13 +248,30 @@ export class FunctionContextImpl {
     }
 
     /**
+     * @overload
      * @param {string} specifier
      * @returns {Promise<ImportedFile>}
      */
-    load(specifier) {
-        return this.#scope.source.evaluator.run(specifier, this.#scope.source, () =>
-            this.#scope.at(this.node),
+    /**
+     * @overload
+     * @param {string} specifier
+     * @param {{ optional?: boolean }} opts
+     * @returns {Promise<ImportedFile | undefined>}
+     */
+    /**
+     * @param {string} specifier
+     * @param {{ optional?: boolean }} [opts]
+     * @returns {Promise<ImportedFile | undefined>}
+     */
+    async load(specifier, opts) {
+        const scope = this.#scope;
+        const file = await scope.source.evaluator.run(
+            specifier,
+            scope.source,
+            () => scope.at(this.node),
+            opts?.optional ?? false,
         );
+        return file && { block: freeze(file.block), exports: file.exports };
     }
 
     /**
@@ -274,11 +293,29 @@ export class FunctionContextImpl {
 
     /**
      * @param {string} name
-     * @param {Value} value
+     * @param {ValueInput} value
      * @returns {void}
      */
     export(name, value) {
-        this.#scope.source.exports.set(name, freeze(value));
+        const { loc } = this;
+        if (!name.startsWith("$")) {
+            throw new BconfError(
+                "eval.function-failed",
+                `Expected an export name starting with \`$\` but found ${quoteLiteral(name)}`,
+                { loc },
+            );
+        }
+
+        const exported = toValue(
+            value,
+            (actual) =>
+                new BconfError(
+                    "eval.function-failed",
+                    `Cannot export ${actual} as ${quoteLiteral(name)}`,
+                    { loc },
+                ),
+        );
+        this.#scope.source.exports.set(name, freeze(exported));
     }
 
     /**

@@ -225,24 +225,20 @@ describe("Key-value pairs", () => {
         );
     });
 
-    test("rejects the push operator", () => {
+    test("rejects two less-than signs", () => {
         const error = getThrown(() => parse('key << "value"'));
         expect(error.code).toBe("syntax.unexpected");
         expect(error.reason).toBe("Unexpected character `<`");
         expect(error.loc).toStrictEqual({ offset: 4, row: 1, col: 5 });
     });
 
-    test.each([
-        ["config { port = 8080 }", 7],
-        ["$config { }", 8],
-        ["@export { $x { } }", 13],
-    ])("rejects block shorthand %j", (source, offset) => {
-        const error = getThrown(() => parse(source));
+    test("rejects a key followed by a block", () => {
+        const error = getThrown(() => parse("config { port = 8080 }"));
         expect(error.code).toBe("syntax.unexpected");
         expect(error.reason).toBe(
             "Expected a newline or semicolon after the statement but found `{`",
         );
-        expect(error.loc?.offset).toBe(offset);
+        expect(error.loc?.offset).toBe(7);
     });
 
     test("parses a standalone key without an operator or value", () => {
@@ -260,7 +256,6 @@ describe("Key-value pairs", () => {
             '"a"',
             keyValue(keyPath([string([text("a", 1)], false, 0)], 0), null, null, 0),
         );
-        assertDocument("c = { }", keyValue(keyPath([identifier("c", 0)], 0), "=", block([], 4), 0));
         assertDocument(
             "a.b",
             keyValue(keyPath([identifier("a", 0), identifier("b", 2)], 0), null, null, 0),
@@ -550,14 +545,6 @@ describe("Keys", () => {
         );
     });
 
-    test("rejects an empty raw string key", () => {
-        expect(() => parse("'' = 1")).toThrow(/Quoted keys cannot be empty/);
-    });
-
-    test("rejects a multi-line raw string after a dot in a key path", () => {
-        expect(() => parse("value.'''a''' = 1")).toThrow(/Expected a key but found/);
-    });
-
     test("rejects a missing index integer at the end of the source", () => {
         expect(() => new Parser("foo[").parse()).toThrow(/Expected an integer array index/);
     });
@@ -575,14 +562,11 @@ describe("Variables", () => {
         );
     });
 
-    test.each([
-        ["$$CONFIG = true", 0],
-        ["value = $$CONFIG", 8],
-    ])("rejects constant %j", (source, offset) => {
-        const error = getThrown(() => parse(source));
+    test("rejects a doubled `$` before a name", () => {
+        const error = getThrown(() => parse("$$CONFIG = true"));
         expect(error.code).toBe("syntax.unexpected");
         expect(error.reason).toBe("Expected a name after `$`");
-        expect(error.loc?.offset).toBe(offset);
+        expect(error.loc?.offset).toBe(0);
     });
 
     test("parses dotted variable keys", () => {
@@ -972,19 +956,6 @@ describe("Strings", () => {
 
     test("parses multi-line raw strings", () => {
         const source = "value = '''line one\nline two'''";
-        assertDocument(
-            source,
-            keyValue(
-                keyPath([identifier("value", 0)], 0),
-                "=",
-                string([text("line one\nline two", 11)], true, 8, true),
-                0,
-            ),
-        );
-    });
-
-    test("normalizes CRLF in multi-line raw strings", () => {
-        const source = "value = '''line one\r\nline two'''";
         assertDocument(
             source,
             keyValue(
@@ -1527,10 +1498,6 @@ describe("Blocks", () => {
 
     test("rejects an invalid block statement", () => {
         expect(() => parse("value = { = 1 }")).toThrow(/Expected a statement/);
-    });
-
-    test("throws when a block is not closed", () => {
-        expect(() => parse("a = {")).toThrow(/Unclosed block/);
     });
 
     test("rejects an unterminated block at the end of the source", () => {

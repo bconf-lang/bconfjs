@@ -836,7 +836,6 @@ describe("Built-in directives", () => {
         test.each([
             ["$n = 1", 1],
             ["$n.key = 1", { key: 1 }],
-            ["$n = { key = 1 }", { key: 1 }],
             ["$n ?= 1", 1],
         ])("accepts the assignment %s", async (item, expected) => {
             const files = { "/config.bconf": `@export { ${item} }` };

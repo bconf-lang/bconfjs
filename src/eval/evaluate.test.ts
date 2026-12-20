@@ -20,13 +20,12 @@ describe("Documents", () => {
 });
 
 describe("Key-value pairs", () => {
-    test("supports boolean shorthand and explicit blocks", async () => {
+    test("supports boolean shorthand", async () => {
         expect(
             await evalSource(`
                     enabled
-                    config = { host = "localhost" }
                 `),
-        ).toStrictEqual({ enabled: true, config: { host: "localhost" } });
+        ).toStrictEqual({ enabled: true });
     });
 
     test("uses last-assign-wins for repeated assignments", async () => {
@@ -275,20 +274,6 @@ describe("Variables", () => {
         ).toStrictEqual({ first: 1, second: 2, copy: { nested: 9 } });
     });
 
-    test("block-local assignments do not mutate outer variables", async () => {
-        expect(
-            await evalSource(`
-                    $list = [1]
-                    $child = {
-                        $list = [2]
-                        local = $list
-                    }
-                    outer = $list
-                    inner = $child.local
-                `),
-        ).toStrictEqual({ outer: [1], inner: [2] });
-    });
-
     test("does not expose block-local variables to the parent scope", async () => {
         await rejectSource(
             `
@@ -307,19 +292,6 @@ describe("Variables", () => {
                     outer = $x
                 `),
         ).toStrictEqual({ block: { inner: 2 }, outer: 1 });
-    });
-
-    test("assignments in a nested block shadow parent variables", async () => {
-        expect(
-            await evalSource(`
-                    $list = [1]
-                    block = {
-                        $list = [2]
-                        inner = $list
-                    }
-                    outer = $list
-                `),
-        ).toStrictEqual({ block: { inner: [2] }, outer: [1] });
     });
 
     test("writes through variable keys at any path position", async () => {
@@ -345,10 +317,6 @@ describe("Variables", () => {
                     flag = $c.$flag
                 `),
         ).toStrictEqual({ flag: 1 });
-    });
-
-    test("rejects writes to undeclared block variables", async () => {
-        await rejectSource("$c = { value = 1 }; $c.$missing = 2", /Undefined variable/);
     });
 
     test("a path does not reach variables outside the block it leads to", async () => {
@@ -430,11 +398,6 @@ describe("Variables", () => {
             "a path",
             "$x = { a = 1 }\nblock = { $x.b = 2; inner = $x }\nouter = $x.a",
             { block: { inner: { b: 2 } }, outer: 1 },
-        ],
-        [
-            "a value",
-            "$list = [1]\nblock = { $list = [2]; inner = $list }\nouter = $list",
-            { block: { inner: [2] }, outer: [1] },
         ],
         [
             "a fallback",

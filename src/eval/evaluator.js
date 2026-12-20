@@ -10,6 +10,7 @@
  *   Evaluation,
  *   EvaluatorOpts,
  *   FileLoader,
+ *   Logger,
  *   ResolvedObject
  * } from "./types.d.ts"
  */
@@ -22,6 +23,7 @@ import { Parser } from "../parser/parser.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { evaluateStatements } from "./evaluate.js";
 import { adaptDirective, adaptModifier } from "./functions.js";
+import { warn } from "./log.js";
 import { Scope, Source } from "./scope.js";
 import { BlockValue, toPlain } from "./values.js";
 
@@ -48,6 +50,7 @@ export class Evaluator {
     directives;
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
+    /** @type {Logger | undefined} */ logger;
     /** @type {string | undefined} */ #filename;
     /** @type {FileLoader | null} */ #loadFile;
     /** @type {number} */ #maxImportDepth;
@@ -68,6 +71,7 @@ export class Evaluator {
 
         this.env = opts.env ?? {};
         this.state = opts.state ?? {};
+        this.logger = opts.logger;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
         this.#loadFile = opts.loadFile === undefined ? defaultFileLoader : opts.loadFile;
         this.#maxImportDepth = opts.maxImportDepth ?? DEFAULT_MAX_IMPORT_DEPTH;
@@ -134,6 +138,12 @@ export class Evaluator {
             }
 
             if (optional) {
+                warn(
+                    this,
+                    `Optional file ${quoteLiteral(specifier)} could not be loaded`,
+                    locate?.(),
+                    filename,
+                );
                 return { block: new BlockValue(), exports: new Map() };
             }
 

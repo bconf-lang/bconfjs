@@ -16,6 +16,7 @@ export type {
     FileLoader,
     FunctionContext,
     LoadedFile,
+    Logger,
     ModifierFn,
     ResolvedObject,
     ResolvedValue,

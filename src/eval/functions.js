@@ -14,11 +14,6 @@
  *   WordNode
  * } from "../parser/ast.d.ts"
  * @import {
- *   Call,
- *   InternalDirectiveFn
- * } from "./internal.d.ts"
- * @import {Scope} from "./scope.js"
- * @import {
  *   DirectiveDefinition,
  *   DirectiveFn,
  *   DirectiveResult,
@@ -28,29 +23,19 @@
  *   ImportedFile,
  *   MaybePromise,
  *   ModifierFn,
+ *   ScopedContext,
  *   Value,
  *   ValueInput
  * } from "./types.d.ts"
  */
 
-import { BconfError } from "../diagnostics/errors.js";
+import { attachFilename, BconfError } from "../diagnostics/errors.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { evaluateCustomNode, invalidResult, lookup } from "./evaluate.js";
-import { isStackOverflow } from "./scope.js";
+import { evaluateCustomNode, evaluateStatements, invalidResult, lookup } from "./evaluate.js";
 import { warn as logWarn } from "./log.js";
 import { toNode } from "./operations.js";
-import { freeze, isValue, toValue } from "./values.js";
-
-/**
- * Directives that ship with the package outside the core, such as `@type`. They are passed to the
- * `directives` option like custom ones.
- *
- * Temporary: `@type` and `@schema` still run on the internal shape until they move to
- * `FunctionContext`.
- *
- * @type {WeakMap<object, { run: InternalDirectiveFn; discardable: boolean }>}
- */
-export const shippedDirectives = new WeakMap();
+import { isStackOverflow, Scope } from "./scope.js";
+import { BlockValue, freeze, isValue, toValue } from "./values.js";
 
 /**
  * Normalizes a directive definition to the registered shape.
@@ -59,13 +44,6 @@ export const shippedDirectives = new WeakMap();
  * @returns {{ run: DirectiveFn; discardable: boolean }}
  */
 export function normalizeDirective(definition) {
-    const shipped = shippedDirectives.get(definition);
-    if (shipped !== undefined) {
-        /** @type {DirectiveFn} */
-        const run = (args, ctx) => shipped.run(args, internalCall(ctx));
-        return { run, discardable: shipped.discardable };
-    }
-
     return typeof definition === "function"
         ? { run: definition, discardable: false }
         : { run: definition.run, discardable: definition.discardable ?? false };
@@ -202,11 +180,16 @@ export class FunctionContextImpl {
      * @returns {never}
      */
     fail(message, opts) {
-        throw new BconfError(opts?.code ?? "eval.custom", message, {
-            loc: this.#scope.at(opts?.at ?? this.node),
-            related: opts?.related,
-            cause: opts?.cause,
-        });
+        // The filename is attached here, because a callback of `after` runs outside the attribution
+        // of its document.
+        throw attachFilename(
+            new BconfError(opts?.code ?? "eval.custom", message, {
+                loc: this.#scope.at(opts?.at ?? this.node),
+                related: opts?.related,
+                cause: opts?.cause,
+            }),
+            this.#scope.source.filename,
+        );
     }
 
     /**
@@ -319,26 +302,45 @@ export class FunctionContextImpl {
     }
 
     /**
-     * Temporary: the internal call shape that `@type` and `@schema` still expect.
-     *
-     * @param {FunctionContext} ctx
-     * @returns {Call}
+     * @param {(block: BlockValue) => void} callback
+     * @returns {void}
      */
-    static callOf(ctx) {
-        if (!(ctx instanceof FunctionContextImpl)) {
-            throw new TypeError("Expected a bconf function context");
-        }
+    after(callback) {
+        const { block, source } = this.#scope;
+        block.checked = true;
+        source.after.push(() => callback(block));
+    }
 
-        return { node: ctx.node, scope: ctx.#scope };
+    /** @returns {ScopedContext} */
+    scoped() {
+        return new ScopedContextImpl(this.node, this.#scope);
     }
 }
 
 /**
- * Temporary: exposes `{ node, scope }` to the `@type` and `@schema` bridge.
+ * A context for a private block nested in the scope of the call.
  *
- * @param {FunctionContext} ctx
- * @returns {Call}
+ * @implements {ScopedContext}
  */
-function internalCall(ctx) {
-    return FunctionContextImpl.callOf(ctx);
+class ScopedContextImpl extends FunctionContextImpl {
+    /** @type {Scope} */
+    #inner;
+
+    /**
+     * @param {ModifierNode | DirectiveNode} node
+     * @param {Scope} scope
+     */
+    constructor(node, scope) {
+        const inner = new Scope(new BlockValue(), scope, scope.source);
+        super(node, inner);
+        this.#inner = inner;
+    }
+
+    /**
+     * @param {Statement[]} statements
+     * @returns {Promise<void>}
+     */
+    run(statements) {
+        return evaluateStatements(statements, this.#inner);
+    }
 }

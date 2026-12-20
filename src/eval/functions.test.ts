@@ -1279,6 +1279,7 @@ describe("Custom function context", () => {
     });
 
     const contextMembers = new Set([
+        "after",
         "env",
         "evaluate",
         "export",
@@ -1289,6 +1290,7 @@ describe("Custom function context", () => {
         "lookup",
         "node",
         "resolve",
+        "scoped",
         "state",
         "toNode",
         "warn",
@@ -1552,6 +1554,105 @@ describe("Custom function context", () => {
         );
 
         expect(error.code).toBe("eval.too-deep");
+    });
+
+    describe("after", () => {
+        const hook: EvaluatorOpts["directives"] = {
+            hook: async ([name], ctx) => {
+                const label = name === undefined ? "" : toPlain(await ctx.resolve(name));
+                ctx.after(() => {
+                    log.push(`after ${typeof label === "string" ? label : ""}`);
+                });
+                return undefined;
+            },
+        };
+        const log: string[] = [];
+
+        test("runs once the whole evaluation has finished, imports included", async () => {
+            log.length = 0;
+            await evalSource('@hook "main"\n...@import "/child.bconf"\nlast = mark()', {
+                filename: "/main.bconf",
+                loadFile: makeLoader({ "/child.bconf": '@hook "child"\nvalue = mark()' }),
+                modifiers: {
+                    mark: () => {
+                        log.push("evaluated");
+                        return 1;
+                    },
+                },
+                directives: hook,
+            });
+
+            expect(log).toStrictEqual(["evaluated", "evaluated", "after main", "after child"]);
+        });
+
+        test("passes the calling block in its final state, which a copy does not freeze", async () => {
+            let seen: BlockValue | undefined;
+            const result = await evalSource(
+                "$x = { a = 1\n @snap\n b = 2 }\ncopy = $x\n$x.a = 3\nlast = $x",
+                {
+                    directives: {
+                        snap: (_args, ctx) => {
+                            ctx.after((calling) => {
+                                seen = calling;
+                            });
+                            return undefined;
+                        },
+                    },
+                },
+            );
+
+            expect(result).toStrictEqual({ copy: { a: 1, b: 2 }, last: { a: 3, b: 2 } });
+            expect(seen && toPlain(seen)).toStrictEqual({ a: 3, b: 2 });
+        });
+
+        test.each([
+            ["the main file", '@hook\n...@import "/child.bconf"', "main.bconf", 1],
+            ["an imported file", '...@import "/child.bconf"', "/child.bconf", 2],
+        ])("fail keeps the location and filename in %s", async (_label, main, filename, row) => {
+            const error = await getRejection(
+                evalSource(main, {
+                    filename: "main.bconf",
+                    loadFile: makeLoader({ "/child.bconf": "a = 1\n@hook" }),
+                    directives: {
+                        hook: (_args, ctx) => {
+                            ctx.after(() => ctx.fail("late failure"));
+                            return undefined;
+                        },
+                    },
+                }),
+            );
+
+            expect(error.code).toBe("eval.custom");
+            expect(error.reason).toBe("late failure");
+            expect(error.filename).toBe(filename);
+            expect(error.loc?.row).toBe(row);
+        });
+    });
+
+    describe("scoped", () => {
+        const layout: EvaluatorOpts["directives"] = {
+            layout: async ([layoutBlock, expression], ctx) => {
+                const scoped = ctx.scoped();
+                if (layoutBlock?.type === "block") {
+                    await scoped.run(layoutBlock.body);
+                }
+                return expression === undefined ? undefined : scoped.resolve(expression);
+            },
+        };
+
+        test("variables from run are visible to resolve on the scoped context", async () => {
+            expect(
+                await evalSource("value = @layout { $x = 5 } $x", { directives: layout }),
+            ).toStrictEqual({ value: 5 });
+        });
+
+        test("variables from run do not reach the document", async () => {
+            const error = await getRejection(
+                evalSource("@layout { $x = 5 }\nvalue = $x", { directives: layout }),
+            );
+
+            expect(error.code).toBe("eval.undefined-variable");
+        });
     });
 
     describe("lookup", () => {

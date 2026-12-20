@@ -10,6 +10,7 @@ import type {
     ModifierNode,
     NullLiteralNode,
     SpreadNode,
+    Statement,
     StringLiteralNode,
     WordNode,
 } from "../parser/ast.d.ts";
@@ -133,6 +134,24 @@ export type FunctionContext = {
     warn(message: string, opts?: { once?: boolean }): void;
     /** Adds a variable, including its `$`, to the document's exports. */
     export(name: string, value: ValueInput): void;
+    /**
+     * Runs `callback` once the whole evaluation has finished, imports included, with the block the
+     * call is in, in its final state. The block is never frozen in place or shared, so that a copy
+     * of it cannot change what the callback sees. Errors thrown through `fail` keep the filename of
+     * the call.
+     */
+    after(callback: (block: BlockValue) => void): void;
+    /**
+     * A context for a new, private block nested in the calling scope. It sees the variables
+     * declared in it, and nothing of it reaches the document.
+     */
+    scoped(): ScopedContext;
+};
+
+/** A context for a private block, which `run` fills with statements. */
+export type ScopedContext = FunctionContext & {
+    /** Evaluates statements into the private block, such as `$name = value`. */
+    run(statements: Statement[]): Promise<void>;
 };
 
 /** A file evaluated by `FunctionContext.load`. */

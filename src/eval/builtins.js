@@ -11,13 +11,7 @@
 
 import { BconfError } from "../diagnostics/errors.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import {
-    isFloatNumberSource,
-    parseIntegerLiteral,
-    parseNumericLiteral,
-    toInteger,
-    VALID_NUMBER_REGEX,
-} from "../lexer/utils.js";
+import { classifyLiteral, literalKind, parseNumericLiteral, toInteger } from "../lexer/utils.js";
 import {
     evaluate,
     evaluateBlock,
@@ -213,9 +207,11 @@ function unwrapFloat(value) {
  */
 function toNumber(value) {
     if (typeof value === "string") {
-        return VALID_NUMBER_REGEX.test(value) && !isFloatNumberSource(value)
-            ? parseIntegerLiteral(value)
-            : readFloat(value);
+        const literal = classifyLiteral(value);
+        if (literal?.type === "int") {
+            return literal.value;
+        }
+        return literal?.type === "float" ? new FloatValue(literal.value) : undefined;
     }
 
     if (typeof value === "boolean") {
@@ -232,7 +228,8 @@ function toNumber(value) {
  * @returns {FloatValue | undefined}
  */
 function readFloat(source) {
-    const value = VALID_NUMBER_REGEX.test(source) ? parseNumericLiteral(source) : Number.NaN;
+    const kind = literalKind(source);
+    const value = kind === "int" || kind === "float" ? parseNumericLiteral(source) : Number.NaN;
     return Number.isFinite(value) ? new FloatValue(value) : undefined;
 }
 

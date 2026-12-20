@@ -11,14 +11,7 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import {
-    endsWord,
-    isFloatNumberSource,
-    isIdentifierChar,
-    isWordStart,
-    VALID_NUMBER_REGEX,
-    wordEnd,
-} from "./utils.js";
+import { endsWord, isIdentifierChar, isWordStart, literalKind, wordEnd } from "./utils.js";
 
 const EOF = -1;
 
@@ -350,19 +343,17 @@ export class Lexer {
 
         if (isIdentifierChar(this.#peek())) {
             const ident = this.#readIdentifier();
-
-            if (ident === "true" || ident === "false") {
-                return { type: "Boolean", literal: ident, offset };
-            }
-
-            if (ident === "null") {
-                return { type: "Null", literal: ident, offset };
-            }
-
-            // Numbers start with a sign or digit, so most identifiers skip the slower regex.
-            if (ident.charCodeAt(0) <= 0x39 && VALID_NUMBER_REGEX.test(ident)) {
-                const type = isFloatNumberSource(ident) ? "Float" : "Integer";
-                return { type, literal: ident, offset };
+            switch (literalKind(ident)) {
+                case "boolean":
+                    return { type: "Boolean", literal: ident, offset };
+                case "null":
+                    return { type: "Null", literal: ident, offset };
+                case "int":
+                    return { type: "Integer", literal: ident, offset };
+                case "float":
+                    return { type: "Float", literal: ident, offset };
+                case undefined:
+                    break;
             }
 
             return { type: "Identifier", literal: ident, offset };
@@ -578,11 +569,7 @@ function isHexDigit(codepoint) {
  * @returns {boolean}
  */
 function isModifierName(text) {
-    if (text === "true" || text === "false" || text === "null") {
-        return false;
-    }
-
-    if ((text.codePointAt(0) ?? 0) <= 0x39 && VALID_NUMBER_REGEX.test(text)) {
+    if (literalKind(text) !== undefined) {
         return false;
     }
 

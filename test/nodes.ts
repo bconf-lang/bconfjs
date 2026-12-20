@@ -1,4 +1,5 @@
 /** Builders that keep the expected nodes in tests short. */
+import { classifyLiteral } from "../src/lexer/utils.js";
 import type {
     ArrayLiteralNode,
     BadExpression,
@@ -129,8 +130,21 @@ export function identifier(name: string, start: number): IdentifierNode {
     return { type: "identifier", name, start };
 }
 
-export function word(value: string, start: number): WordNode {
-    return { type: "word", text: value, start };
+export function word(source: string, start: number): WordNode {
+    const literal = classifyLiteral(source);
+
+    switch (literal?.type) {
+        case "int":
+            return { type: "word", text: source, value: int(literal.value, start), start };
+        case "float":
+            return { type: "word", text: source, value: float(literal.value, start), start };
+        case "boolean":
+            return { type: "word", text: source, value: bool(literal.value, start), start };
+        case "null":
+            return { type: "word", text: source, value: nullLiteral(start), start };
+        default:
+            return { type: "word", text: source, value: null, start };
+    }
 }
 
 export function varKey(name: string, start: number): VariableKeyComponent {

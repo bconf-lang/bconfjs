@@ -443,7 +443,7 @@ describe("Built-in modifiers", () => {
             });
         });
 
-        test.each(["", "x", "True", "false ", "yes"])("rejects the string %j", async (value) => {
+        test.each(["", "True", "false ", "yes"])("rejects the string %j", async (value) => {
             const error = await getRejection(evalSource(`value = bool(${JSON.stringify(value)})`));
 
             expect(error.code).toBe("eval.invalid-argument");

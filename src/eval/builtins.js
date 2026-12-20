@@ -1,10 +1,6 @@
 /**
  * @import {ErrorCode} from "../diagnostics/types.d.ts"
- * @import {
- *   BlockLiteralNode,
- *   Expression,
- *   WordNode
- * } from "../parser/ast.d.ts"
+ * @import {BlockLiteralNode} from "../parser/ast.d.ts"
  * @import {
  *   Call,
  *   InternalDirectiveFn,
@@ -22,7 +18,13 @@ import {
     toInteger,
     VALID_NUMBER_REGEX,
 } from "../lexer/utils.js";
-import { evaluate, evaluateStatements, lookup, undefinedVariable } from "./evaluate.js";
+import {
+    evaluate,
+    evaluateBlock,
+    evaluateStatements,
+    lookup,
+    undefinedVariable,
+} from "./evaluate.js";
 import { isRemote } from "./loaders/remote.js";
 import { Scope } from "./scope.js";
 import {
@@ -538,43 +540,60 @@ async function exportVariables(block, ctx) {
     return undefined;
 }
 
+/**
+ * Evaluates an options block that allows only one option, and returns its value.
+ *
+ * @param {Call} ctx
+ * @param {BlockLiteralNode} node
+ * @param {string} option
+ * @param {"string" | "boolean"} type
+ * @returns {Promise<Value | undefined>}
+ */
+async function readOption(ctx, node, option, type) {
+    const values = await evaluateBlock(node, ctx.scope);
+    for (const [name, value] of values.entries) {
+        if (name !== option) {
+            invalidArgument(
+                ctx,
+                `only the option \`${option}\` is valid but found ${quoteLiteral(name)}`,
+                node,
+            );
+        }
+
+        if (typeof value !== type) {
+            invalidArgument(
+                ctx,
+                `option \`${option}\` must be a ${type} but found ${describeValue(value)}`,
+                node,
+            );
+        }
+    }
+
+    return values.entries.get(option);
+}
+
 /** @type {Record<string, InternalDirectiveFn>} */
 export const builtinDirectives = {
     async bconf(args, ctx) {
         expectArgs(ctx, args, 1);
-        const [options] = /** @type {[WordNode | Expression]} */ (args);
+        const [options] = args;
 
-        if (options.type !== "block") {
-            return wrongType(ctx, 0, "a block", describeNode(options));
+        if (options?.type !== "block") {
+            return wrongType(
+                ctx,
+                0,
+                "a block",
+                options === undefined ? "nothing" : describeNode(options),
+            );
         }
 
-        const values = await evaluate(options, ctx.scope);
-        if (!(values instanceof BlockValue)) {
-            return wrongType(ctx, 0, "a block", describeValue(values));
-        }
-
-        for (const [name, value] of values.entries) {
-            if (name !== "version") {
-                return invalidArgument(
-                    ctx,
-                    `only the option \`version\` is valid but found ${quoteLiteral(name)}`,
-                    options,
-                );
-            }
-
-            if (typeof value !== "string") {
-                return invalidArgument(
-                    ctx,
-                    `option \`version\` must be a string but found ${describeValue(value)}`,
-                    options,
-                );
-            }
-
-            const normalized = /^\d+\.\d+$/.test(value) ? `${value}.0` : value;
+        const version = await readOption(ctx, options, "version", "string");
+        if (typeof version === "string") {
+            const normalized = /^\d+\.\d+$/.test(version) ? `${version}.0` : version;
             if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(normalized)) {
                 return invalidArgument(
                     ctx,
-                    `option \`version\` must be in the form \`major.minor\` or \`major.minor.patch\` but found ${quoteLiteral(value)}`,
+                    `option \`version\` must be in the form \`major.minor\` or \`major.minor.patch\` but found ${quoteLiteral(version)}`,
                     options,
                 );
             }
@@ -583,7 +602,7 @@ export const builtinDirectives = {
                 return fail(
                     ctx,
                     "eval.unsupported-version",
-                    `Unsupported bconf version ${quoteLiteral(value)}: supported versions are ${[...SUPPORTED_VERSIONS].map(quoteLiteral).join(", ")}`,
+                    `Unsupported bconf version ${quoteLiteral(version)}: supported versions are ${[...SUPPORTED_VERSIONS].map(quoteLiteral).join(", ")}`,
                     options,
                 );
             }
@@ -594,11 +613,15 @@ export const builtinDirectives = {
 
     async import(args, ctx) {
         expectArgs(ctx, args, 1, 2);
-        const [pathNode, options] =
-            /** @type {[WordNode | Expression, (WordNode | Expression)?]} */ (args);
+        const [pathNode, options] = args;
 
-        if (pathNode.type === "word") {
-            return wrongType(ctx, 0, "a string path", describeNode(pathNode));
+        if (pathNode === undefined || pathNode.type === "word") {
+            return wrongType(
+                ctx,
+                0,
+                "a string path",
+                pathNode === undefined ? "nothing" : describeNode(pathNode),
+            );
         }
 
         const path = await evaluate(pathNode, ctx.scope);
@@ -639,30 +662,7 @@ export const builtinDirectives = {
                 return wrongType(ctx, 1, "a block", describeNode(options));
             }
 
-            const values = await evaluate(options, ctx.scope);
-            if (!(values instanceof BlockValue)) {
-                return wrongType(ctx, 1, "a block", describeValue(values));
-            }
-
-            for (const [name, value] of values.entries) {
-                if (name !== "optional") {
-                    return invalidArgument(
-                        ctx,
-                        `only the option \`optional\` is valid but found ${quoteLiteral(name)}`,
-                        options,
-                    );
-                }
-
-                if (typeof value !== "boolean") {
-                    return invalidArgument(
-                        ctx,
-                        `option \`optional\` must be a boolean but found ${describeValue(value)}`,
-                        options,
-                    );
-                }
-
-                optional = value;
-            }
+            optional = (await readOption(ctx, options, "optional", "boolean")) === true;
         }
 
         // Loaders get the full URL of a remote file, so they never have to resolve one to check it.
@@ -678,10 +678,15 @@ export const builtinDirectives = {
 
     async export(args, ctx) {
         expectArgs(ctx, args, 1);
-        const [block] = /** @type {[WordNode | Expression]} */ (args);
+        const [block] = args;
 
-        if (block.type !== "block") {
-            return wrongType(ctx, 0, "a block", describeNode(block));
+        if (block?.type !== "block") {
+            return wrongType(
+                ctx,
+                0,
+                "a block",
+                block === undefined ? "nothing" : describeNode(block),
+            );
         }
 
         return exportVariables(block, ctx);

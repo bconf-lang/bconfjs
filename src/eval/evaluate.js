@@ -212,6 +212,19 @@ function evaluateNumber(node, scope) {
 }
 
 /**
+ * Evaluates a block literal.
+ *
+ * @param {BlockLiteralNode} node
+ * @param {Scope} scope
+ * @returns {Promise<BlockValue>}
+ */
+export async function evaluateBlock(node, scope) {
+    const container = new BlockValue();
+    await evaluateStatements(node.body, new Scope(container, scope, scope.source));
+    return container;
+}
+
+/**
  * @param {ArrayLiteralNode | BlockLiteralNode} node
  * @param {Scope} scope
  * @returns {Promise<ArrayValue | BlockValue>}
@@ -223,9 +236,7 @@ async function evaluateContainer(node, scope) {
         return container;
     }
 
-    const container = new BlockValue();
-    await evaluateStatements(node.body, new Scope(container, scope, scope.source));
-    return container;
+    return evaluateBlock(node, scope);
 }
 
 /**

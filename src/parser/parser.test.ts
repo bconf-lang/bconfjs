@@ -982,6 +982,29 @@ describe("Strings", () => {
         );
     });
 
+    test("removes indentation from multi-line strings", () => {
+        const source = 'message = """\n    Hello\n      world\n    """';
+        assertDocument(
+            source,
+            keyValue(
+                keyPath([identifier("message", 0)], 0),
+                "=",
+                string([text("Hello\n", 18), text("  world\n", 28)], true, 10),
+                0,
+            ),
+        );
+    });
+
+    test("rejects a line that does not start with the closing quotes' indentation", () => {
+        const error = getThrown(() => parse('invalid = """\n    Hello\n  world\n    """'));
+
+        expect(error.code).toBe("syntax.unexpected");
+        expect(error.reason).toBe(
+            "Expected indentation `    ` at the start of the line but found `  world`",
+        );
+        expect(error.loc).toStrictEqual({ offset: 24, row: 3, col: 1 });
+    });
+
     test("parses all simple escape sequences", () => {
         const source = String.raw`value = "\b\f\n\r\t\"\$\\"`;
         assertDocument(

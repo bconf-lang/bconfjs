@@ -399,6 +399,22 @@ describe("Error recovery", () => {
         );
     });
 
+    test("reports wrong indentation in a multi-line string and continues", () => {
+        const source = 'a = """\n    Hello\n  world\n    """\nb = 2';
+        const { document, diagnostics } = parseRecovering(source);
+
+        expect(diagnostics).toHaveLength(1);
+        expect(diagnostics[0]).toMatchObject({
+            code: "syntax.unexpected",
+            reason: "Expected indentation `    ` at the start of the line but found `  world`",
+            loc: { offset: 18, row: 3, col: 1 },
+        });
+        expect(document.body.map(({ type, start }) => ({ type, start }))).toStrictEqual([
+            { type: "keyValue", start: 0 },
+            { type: "keyValue", start: 34 },
+        ]);
+    });
+
     test("recovers after a name that is not a value", () => {
         const { document, diagnostics } = parseRecovering(
             "a = yes\nb = [no, 1]\nc = trim (1)\nd = 2",

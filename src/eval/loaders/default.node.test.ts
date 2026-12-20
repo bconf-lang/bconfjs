@@ -73,12 +73,12 @@ describe("node loader", () => {
 
 describe("remote files", () => {
     const files: Record<string, string> = {
-        "/config/main.bconf": '@import "./shared/base.bconf"\n@import "/root.bconf"',
-        "/config/shared/base.bconf": '@import "../colors.bconf"\nbase = true',
+        "/config/main.bconf": '...@import "./shared/base.bconf"\n...@import "/root.bconf"',
+        "/config/shared/base.bconf": '...@import "../colors.bconf"\nbase = true',
         "/config/colors.bconf": 'color = "red"',
         "/root.bconf": "root = true",
-        "/loop.bconf": '@import "/old-loop.bconf"',
-        "/local.bconf": `@import ${JSON.stringify(import.meta.url)}`,
+        "/loop.bconf": '...@import "/old-loop.bconf"',
+        "/local.bconf": `...@import ${JSON.stringify(import.meta.url)}`,
     };
     const redirects: Record<string, string> = {
         "/old/main.bconf": "/config/main.bconf",
@@ -111,7 +111,7 @@ describe("remote files", () => {
     });
 
     test("a local document imports a remote file, which imports others", async () => {
-        const source = `@import "${origin}/config/main.bconf"`;
+        const source = `...@import "${origin}/config/main.bconf"`;
 
         await expect(bconf.parse(source)).resolves.toStrictEqual({
             color: "red",

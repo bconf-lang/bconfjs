@@ -31,7 +31,7 @@ describe("default export", () => {
         const filename = new URL("file:///etc/main.bconf");
         const calls: [string, string | undefined][] = [];
 
-        const value = await bconf.parse('@import "./base.bconf"', {
+        const value = await bconf.parse('...@import "./base.bconf"', {
             filename,
             loadFile: (specifier, from) => {
                 calls.push([specifier, from]);

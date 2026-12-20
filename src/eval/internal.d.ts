@@ -49,3 +49,9 @@ export type InternalDirectiveFn = (
     args: (WordNode | Expression)[],
     call: Call,
 ) => MaybePromise<BlockValue | EvaluatedValue | DocumentNode | undefined>;
+
+/** A registered directive, with whether a statement may drop its result without evaluating it. */
+export type InternalDirective = {
+    run: InternalDirectiveFn;
+    discardable: boolean;
+};

@@ -30,7 +30,7 @@
 
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
-import { quoteLiteral } from "../diagnostics/utils.js";
+import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import {
     isFloatNumberSource,
     parseIntegerLiteral,
@@ -344,7 +344,7 @@ async function evaluateResolver(node, scope) {
 /**
  * @param {DirectiveNode} node
  * @param {Scope} scope
- * @returns {ReturnType<InternalDirectiveFn>}
+ * @returns {{ result: ReturnType<InternalDirectiveFn>; discardable: boolean }}
  */
 function callDirective(node, scope) {
     const { name } = node;
@@ -355,7 +355,10 @@ function callDirective(node, scope) {
         });
     }
 
-    return directive(node.args, { node, scope });
+    return {
+        result: directive.run(node.args, { node, scope }),
+        discardable: directive.discardable,
+    };
 }
 
 /**
@@ -364,7 +367,8 @@ function callDirective(node, scope) {
  * @returns {Promise<Value>}
  */
 async function evaluateDirective(node, scope) {
-    const result = await callDirective(node, scope);
+    const { result: pending } = callDirective(node, scope);
+    const result = await pending;
 
     if (result === undefined) {
         return null;
@@ -378,40 +382,33 @@ async function evaluateDirective(node, scope) {
 }
 
 /**
- * Merges the block a directive returned into the block it is called in.
+ * Evaluates a directive used as a statement. A directive that is not discardable must produce no
+ * result, because nothing would use it.
  *
  * @param {DirectiveNode} node
  * @param {Scope} scope
  * @returns {Promise<void>}
  */
 async function evaluateDirectiveStatement(node, scope) {
-    const result = await callDirective(node, scope);
+    const { result: pending, discardable } = callDirective(node, scope);
+    const result = await pending;
 
-    if (result === undefined) {
-        return undefined;
+    if (result === undefined || discardable) {
+        return;
     }
 
-    if (result instanceof BlockValue) {
-        for (const [name, value] of result.entries) {
-            scope.block.entries.set(name, value);
-        }
+    const produced =
+        result instanceof BlockValue
+            ? "a block"
+            : result.type === "doc"
+              ? "a document"
+              : describeNode(result);
 
-        for (const [name, value] of result.variables ?? []) {
-            assign(scope, [{ type: "variableKey", name, start: node.start }], value);
-        }
-
-        return undefined;
-    }
-
-    if (result.type === "doc") {
-        return evaluateCustomDocument(result, node, scope);
-    }
-
-    if (result.type === "block") {
-        return evaluateStatements(result.body, scope);
-    }
-
-    throw invalidResult(node, "a block or nothing", result.type, scope);
+    throw new BconfError(
+        "eval.function-failed",
+        `Directive ${quoteLiteral(node.name)} must produce no result as a statement but produced ${produced}`,
+        { loc: scope.at(node) },
+    );
 }
 
 /**

@@ -9,6 +9,7 @@ export type {
     SourceLocation,
 } from "./diagnostics/index.js";
 export type {
+    DirectiveDefinition,
     DirectiveFn,
     DirectiveResult,
     EvaluatedValue,

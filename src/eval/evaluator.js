@@ -3,7 +3,7 @@
  * @import {DocumentNode} from "../parser/ast.d.ts"
  * @import {
  *   ImportedFile,
- *   InternalDirectiveFn,
+ *   InternalDirective,
  *   InternalModifierFn
  * } from "./internal.d.ts"
  * @import {
@@ -44,8 +44,8 @@ const DEFAULT_MAX_IMPORT_DEPTH = 20;
 export class Evaluator {
     /** @type {Map<string, InternalModifierFn>} */
     modifiers = new Map(Object.entries(builtinModifiers));
-    /** @type {Map<string, InternalDirectiveFn>} */
-    directives = new Map(Object.entries(builtinDirectives));
+    /** @type {Map<string, InternalDirective>} */
+    directives;
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
     /** @type {string | undefined} */ #filename;
@@ -55,6 +55,10 @@ export class Evaluator {
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
+        this.directives = new Map();
+        for (const [name, run] of Object.entries(builtinDirectives)) {
+            this.directives.set(name, { run, discardable: false });
+        }
         for (const [name, modifier] of Object.entries(opts.modifiers ?? {})) {
             this.modifiers.set(name, adaptModifier(modifier));
         }

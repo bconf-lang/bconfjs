@@ -7,7 +7,6 @@
  * } from "../parser/ast.d.ts"
  * @import {
  *   Call,
- *   ImportedFile,
  *   InternalDirectiveFn,
  *   InternalModifierFn,
  *   Value
@@ -34,6 +33,9 @@ import {
     freeze,
     primitiveToString,
 } from "./values.js";
+
+/** The bconf versions this implementation supports. */
+const SUPPORTED_VERSIONS = new Set(["0.6.0"]);
 
 const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
 // `trim()` in JavaScript keeps U+0085 and removes U+FEFF, which is not what `White_Space` says.
@@ -357,6 +359,17 @@ export const builtinModifiers = {
     bool(args, ctx) {
         expectArgs(ctx, args, 1);
         const value = arg(args, 0);
+
+        if (typeof value === "string") {
+            if (value === "true") {
+                return true;
+            }
+            if (value === "false") {
+                return false;
+            }
+            return invalidConversion(ctx, value, "a boolean");
+        }
+
         const primitive = unwrapFloat(value);
 
         return typeof primitive === "object" && primitive !== null
@@ -525,103 +538,63 @@ async function exportVariables(block, ctx) {
     return undefined;
 }
 
-/**
- * Picks what the block in `@import "path" { ... }` names from the imported file. A `...$rest` at
- * the end collects everything it does not name.
- *
- * @param {BlockLiteralNode} selection
- * @param {ImportedFile} file
- * @param {string} path
- * @param {Call} ctx
- * @returns {Promise<BlockValue>}
- */
-async function selectImports(selection, { block, exports }, path, ctx) {
-    /** @type {Map<string, Value>} */
-    const entries = new Map();
-    /** @type {Map<string, Value>} */
-    const variables = new Map();
+/** @type {Record<string, InternalDirectiveFn>} */
+export const builtinDirectives = {
+    async bconf(args, ctx) {
+        expectArgs(ctx, args, 1);
+        const [options] = /** @type {[WordNode | Expression]} */ (args);
 
-    for (const [index, item] of selection.body.entries()) {
-        if (item.type === "spread") {
-            const segments = item.source.type === "variable" ? item.source.segments : [];
-            const name = segments[0];
-
-            if (segments.length !== 1 || name?.type !== "variableKey") {
-                return invalidArgument(ctx, "a rest binding must use a variable key");
-            }
-
-            if (index < selection.body.length - 1) {
-                return invalidArgument(ctx, "a rest binding must be the last item");
-            }
-
-            const rest = new BlockValue(
-                without(freeze(block).entries, entries),
-                without(exports, variables),
-            );
-            variables.set(name.name, rest);
-            break;
+        if (options.type !== "block") {
+            return wrongType(ctx, 0, "a block", describeNode(options));
         }
 
-        if (item.type !== "keyValue") {
-            return invalidArgument(ctx, "only keys, variables, and a rest binding are allowed");
+        const values = await evaluate(options, ctx.scope);
+        if (!(values instanceof BlockValue)) {
+            return wrongType(ctx, 0, "a block", describeValue(values));
         }
 
-        const { segments } = item.path;
-        const key = segments[0];
-
-        if (segments.length !== 1 || key === undefined || item.value !== null) {
-            return invalidArgument(ctx, "a selected key must be a single name without a value");
-        }
-
-        if (key.type === "variableKey") {
-            const variable = exports.get(key.name);
-            if (variable === undefined) {
-                return fail(
+        for (const [name, value] of values.entries) {
+            if (name !== "version") {
+                return invalidArgument(
                     ctx,
-                    "eval.not-exported",
-                    `Variable ${quoteLiteral(key.name)} is not exported by ${quoteLiteral(path)}`,
+                    `only the option \`version\` is valid but found ${quoteLiteral(name)}`,
+                    options,
                 );
             }
 
-            variables.set(key.name, variable);
-            continue;
+            if (typeof value !== "string") {
+                return invalidArgument(
+                    ctx,
+                    `option \`version\` must be a string but found ${describeValue(value)}`,
+                    options,
+                );
+            }
+
+            const normalized = /^\d+\.\d+$/.test(value) ? `${value}.0` : value;
+            if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(normalized)) {
+                return invalidArgument(
+                    ctx,
+                    `option \`version\` must be in the form \`major.minor\` or \`major.minor.patch\` but found ${quoteLiteral(value)}`,
+                    options,
+                );
+            }
+
+            if (!SUPPORTED_VERSIONS.has(normalized)) {
+                return fail(
+                    ctx,
+                    "eval.unsupported-version",
+                    `Unsupported bconf version ${quoteLiteral(value)}: supported versions are ${[...SUPPORTED_VERSIONS].map(quoteLiteral).join(", ")}`,
+                    options,
+                );
+            }
         }
 
-        if (key.type !== "identifier" && key.type !== "string") {
-            return invalidArgument(ctx, "a selected key must be a name");
-        }
+        return undefined;
+    },
 
-        // oxlint-disable-next-line no-await-in-loop -- selection keys are evaluated in order
-        const name = key.type === "identifier" ? key.name : await evaluate(key, ctx.scope);
-        if (typeof name !== "string" || name === "") {
-            return fail(ctx, "eval.invalid-key", "Quoted key cannot resolve to an empty string");
-        }
-
-        const selected = block.entries.get(name);
-        if (selected === undefined) {
-            return fail(ctx, "eval.undefined-key", `Undefined key ${quoteLiteral(name)}`);
-        }
-
-        entries.set(name, freeze(selected));
-    }
-
-    return new BlockValue(entries, variables);
-}
-
-/**
- * @param {ReadonlyMap<string, Value>} all
- * @param {ReadonlyMap<string, Value>} taken
- * @returns {Map<string, Value>}
- */
-function without(all, taken) {
-    return new Map([...all].filter(([name]) => !taken.has(name)));
-}
-
-/** @type {Record<string, InternalDirectiveFn>} */
-export const builtinDirectives = {
     async import(args, ctx) {
         expectArgs(ctx, args, 1, 2);
-        const [pathNode, selection] =
+        const [pathNode, options] =
             /** @type {[WordNode | Expression, (WordNode | Expression)?]} */ (args);
 
         if (pathNode.type === "word") {
@@ -660,18 +633,47 @@ export const builtinDirectives = {
             );
         }
 
-        if (selection !== undefined && selection.type !== "block") {
-            return wrongType(ctx, 1, "a block", describeNode(selection));
+        let optional = false;
+        if (options !== undefined) {
+            if (options.type !== "block") {
+                return wrongType(ctx, 1, "a block", describeNode(options));
+            }
+
+            const values = await evaluate(options, ctx.scope);
+            if (!(values instanceof BlockValue)) {
+                return wrongType(ctx, 1, "a block", describeValue(values));
+            }
+
+            for (const [name, value] of values.entries) {
+                if (name !== "optional") {
+                    return invalidArgument(
+                        ctx,
+                        `only the option \`optional\` is valid but found ${quoteLiteral(name)}`,
+                        options,
+                    );
+                }
+
+                if (typeof value !== "boolean") {
+                    return invalidArgument(
+                        ctx,
+                        `option \`optional\` must be a boolean but found ${describeValue(value)}`,
+                        options,
+                    );
+                }
+
+                optional = value;
+            }
         }
 
         // Loaders get the full URL of a remote file, so they never have to resolve one to check it.
         const specifier = toRemote ? url.href : path;
-        const file = await scope.source.evaluator.run(specifier, scope.source, () =>
-            scope.at(node),
+        const file = await scope.source.evaluator.run(
+            specifier,
+            scope.source,
+            () => scope.at(node),
+            optional,
         );
-        return selection === undefined
-            ? new BlockValue(new Map(freeze(file.block).entries), new Map(file.exports))
-            : selectImports(selection, file, path, ctx);
+        return new BlockValue(new Map(freeze(file.block).entries), new Map(file.exports));
     },
 
     async export(args, ctx) {

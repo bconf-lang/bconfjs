@@ -23,7 +23,7 @@ import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { evaluateStatements } from "./evaluate.js";
 import { adaptDirective, adaptModifier } from "./functions.js";
 import { Scope, Source } from "./scope.js";
-import { toPlain } from "./values.js";
+import { BlockValue, toPlain } from "./values.js";
 
 /**
  * A file that is loaded directly is not named in any document.
@@ -105,9 +105,10 @@ export class Evaluator {
      * @param {string} specifier
      * @param {Source} from Where the file is loaded from
      * @param {() => SourceLocation} [locate] Location to report if it cannot be loaded
+     * @param {boolean} [optional] Return an empty file when the loader fails
      * @returns {Promise<ImportedFile>}
      */
-    async run(specifier, { filename, chain: outer }, locate) {
+    async run(specifier, { filename, chain: outer }, locate, optional = false) {
         if (this.#loadFile === null) {
             throw new BconfError(
                 "eval.no-file-loader",
@@ -125,19 +126,25 @@ export class Evaluator {
         }
 
         let file;
-        let text;
         try {
             file = await this.#loadFile(specifier, filename);
+        } catch (error) {
+            if (error instanceof BconfError) {
+                throw error;
+            }
+
+            if (optional) {
+                return { block: new BlockValue(), exports: new Map() };
+            }
+
+            throw fileLoadError(specifier, filename, locate?.(), error);
+        }
+
+        let text;
+        try {
             text = typeof file.source === "string" ? file.source : decoder.decode(file.source);
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            throw new BconfError(
-                "eval.file-load-failed",
-                `Failed to load ${quoteLiteral(specifier)}${
-                    filename ? ` from ${quoteLiteral(filename)}` : ""
-                }: ${message}`,
-                { loc: locate?.(), filename, cause: error },
-            );
+            throw fileLoadError(specifier, filename, locate?.(), error);
         }
 
         const chain = [...outer, file.id];
@@ -168,6 +175,22 @@ export class Evaluator {
         const lines = new LineIndex(document.source);
         return new Source(this, filename, (offset) => lines.locationAt(offset), chain);
     }
+}
+
+/**
+ * @param {string} specifier
+ * @param {string | undefined} filename
+ * @param {SourceLocation | undefined} loc
+ * @param {unknown} error
+ * @returns {BconfError}
+ */
+function fileLoadError(specifier, filename, loc, error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return new BconfError(
+        "eval.file-load-failed",
+        `Failed to load ${quoteLiteral(specifier)}${filename ? ` from ${quoteLiteral(filename)}` : ""}: ${message}`,
+        { loc, filename, cause: error },
+    );
 }
 
 /**

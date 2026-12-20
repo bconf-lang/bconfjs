@@ -22,6 +22,8 @@ export type ErrorCode =
     | "eval.type-mismatch"
     /** Wrong number of arguments, or one whose value is not accepted. */
     | "eval.invalid-argument"
+    /** A `@bconf` version this implementation does not support. */
+    | "eval.unsupported-version"
     /** A custom function threw, or returned something that is not allowed. */
     | "eval.function-failed"
     | "eval.missing-env"

@@ -148,6 +148,12 @@ describe("remote files", () => {
         await expect(bconf.load(`${origin}/missing.bconf`)).rejects.toThrow(/status 404/);
     });
 
+    test("an optional import ignores a 404 response", async () => {
+        const source = `...@import "${origin}/missing.bconf" { optional }\nkept = true`;
+
+        await expect(bconf.parse(source)).resolves.toStrictEqual({ kept: true });
+    });
+
     test("a remote file cannot read from disk", async () => {
         await expect(bconf.load(`${origin}/local.bconf`)).rejects.toMatchObject({
             code: "eval.invalid-import",

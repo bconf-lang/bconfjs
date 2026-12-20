@@ -48,14 +48,6 @@ export type ParseResult = {
     diagnostics: Diagnostic[];
 };
 
-/** Text of a multi-line string that has not become a chunk yet. */
-export type TextRun = {
-    type: "textRun";
-    text: string;
-    start: number;
-    end: number;
-};
-
 /** Something with an opening and a closing token. */
 export type Container = {
     /** Used in error messages. */

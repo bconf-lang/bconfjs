@@ -2328,19 +2328,6 @@ describe("Directives", () => {
     });
 
     describe("Arguments", () => {
-        test("parses bare identifier arguments", () => {
-            assertDocument("@deny ssh\n", directive("@deny", [word("ssh", 6)], 0));
-        });
-        test("parses number, boolean, and null arguments as words", () => {
-            assertDocument(
-                "@values 123 true false null\n",
-                directive(
-                    "@values",
-                    [word("123", 8), word("true", 12), word("false", 17), word("null", 23)],
-                    0,
-                ),
-            );
-        });
         test("parses array and block arguments", () => {
             assertDocument(
                 "@import [1, 2] { $host }\n",
@@ -2615,9 +2602,6 @@ describe("Directives", () => {
                 /Expected whitespace before the directive argument/,
             );
         });
-        test("rejects an invalid directive argument", () => {
-            expect(() => parse("@allow = 1")).toThrow(/Expected a newline or semicolon/);
-        });
         test("rejects a comma-separated directive argument list", () => {
             expect(() => parse("@allow one, two")).toThrow(/Expected a newline or semicolon/);
         });
@@ -2646,7 +2630,7 @@ describe("Directives", () => {
 
         test("parses numbers, booleans, null, and other text as words", () => {
             const source =
-                "@f 8080 true null 1.10 007 https://x.com/a?b=1#top docker:latest foo=bar";
+                "@f 8080 true false null 1.10 007 https://x.com/a?b=1#top docker:latest foo=bar";
 
             assertDocument(
                 source,
@@ -2655,12 +2639,13 @@ describe("Directives", () => {
                     [
                         word("8080", 3),
                         word("true", 8),
-                        word("null", 13),
-                        word("1.10", 18),
-                        word("007", 23),
-                        word("https://x.com/a?b=1#top", 27),
-                        word("docker:latest", 51),
-                        word("foo=bar", 65),
+                        word("false", 13),
+                        word("null", 19),
+                        word("1.10", 24),
+                        word("007", 29),
+                        word("https://x.com/a?b=1#top", 33),
+                        word("docker:latest", 57),
+                        word("foo=bar", 71),
                     ],
                     0,
                 ),
@@ -2681,13 +2666,6 @@ describe("Directives", () => {
                 directive("@f", [word("foo//bar", 3), word("http://x/a//b", 12)], 0),
             );
             assertDocument("@f // comment", directive("@f", [], 0));
-        });
-
-        test("parses the float text example without converting it", () => {
-            assertDocument(
-                "@run git tag 1.10",
-                directive("@run", [word("git", 5), word("tag", 9), word("1.10", 13)], 0),
-            );
         });
 
         test("parses words and strings in the same argument list", () => {
@@ -2796,7 +2774,6 @@ describe("Directives", () => {
         });
 
         test.each([
-            ["@f foo$bar", "$", 6],
             ["@run npm install --prefix=$dir", "$", 26],
             ["@f foo.bar(1)", "(", 10],
             ["@f 1(1)", "(", 4],

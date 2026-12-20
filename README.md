@@ -53,7 +53,20 @@ Integers that a JavaScript number cannot hold exactly are returned as a `bigint`
 | `state`          | An object that custom modifiers and directives can share.                           |
 | `loadFile`       | A [custom file loader](docs/file-loading.md), or `null` to turn off file access.    |
 | `maxImportDepth` | How deep imports can nest. 20 by default.                                           |
-| `checkSchemas`   | Check `@schema` directives. Off by default, so they are skipped.                    |
+| `logger`         | An object such as `console` that receives warnings. Nothing is logged by default.   |
+
+### Types and schemas
+
+`@type` and `@schema` come from a separate import, so they only add to your bundle if you use them.
+Without it, they do nothing and send a warning to the `logger`.
+
+```js
+import { typeDirectives } from "bconfjs/types";
+
+const config = await bconf.load("./config.bconf", { directives: typeDirectives });
+```
+
+With them registered, every `@schema` in the document and the files it imports is checked.
 
 ### Errors
 

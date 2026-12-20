@@ -33,8 +33,7 @@
  *   List,
  *   NodeType,
  *   ParseResult,
- *   ParserOpts,
- *   TextRun
+ *   ParserOpts
  * } from "./types.d.ts"
  */
 
@@ -402,11 +401,6 @@ class TokenCursor {
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
     }
 
-    /** @returns {string} */
-    get source() {
-        return this.#source;
-    }
-
     /**
      * @param {number} [offset]
      * @returns {Token}
@@ -513,15 +507,14 @@ class TokenCursor {
      *
      * @template {{ type: NodeType; start: number; end?: number }} T
      * @param {T} node
-     * @param {number} [end] Source offset to use instead of the last consumed token's end
      * @returns {T}
      */
-    finish(node, end) {
+    finish(node) {
         if (this.#endPositions) {
             // A bad node that consumed nothing can start past the last token. Moving the end there
             // keeps it inside its parents.
             this.#end = Math.max(node.start, this.#end);
-            node.end = end === undefined ? this.#end : Math.max(node.start, end);
+            node.end = this.#end;
         }
 
         return node;
@@ -1415,13 +1408,11 @@ function readString(cursor) {
 
         switch (token.type) {
             case open.type: {
-                const finalChunks = isMulti
-                    ? processMultiLineChunks(cursor, open, token, chunks)
-                    : chunks.slice();
                 cursor.advance();
                 return cursor.finish({
                     type: "string",
-                    chunks: finalChunks,
+                    // Copying it frees the room that `push` reserved for more items.
+                    chunks: isMulti ? trimMultiLine(chunks) : chunks.slice(),
                     isMulti,
                     isRaw,
                     start: open.offset,
@@ -1515,271 +1506,41 @@ function readEmbeddedValue(cursor) {
 }
 
 /**
- * Applies the newline and indentation rules to the chunks of a multi-line string.
+ * Removes the whitespace at the start and the end of a multi-line string, then turns each CRLF into
+ * LF. Only text is trimmed: an escape sequence or embedded value at either end stays.
  *
- * @param {TokenCursor} cursor
- * @param {Token} open
- * @param {Token} close
  * @param {StringChunk[]} chunks
  * @returns {StringChunk[]}
  */
-function processMultiLineChunks(cursor, open, close, chunks) {
+function trimMultiLine(chunks) {
     const first = chunks[0];
-    let skipOpening = 0;
-
-    if (first?.type === "textChunk" && first.start === open.offset + open.literal.length) {
-        if (first.text.startsWith("\r\n")) {
-            skipOpening = 2;
-        } else if (first.text.startsWith("\n")) {
-            skipOpening = 1;
-        }
+    if (first?.type === "textChunk") {
+        const text = first.text.replace(/^[ \t\r\n]+/, "");
+        first.start += first.text.length - text.length;
+        first.text = text;
     }
 
-    if (first === undefined || first.type !== "textChunk" || skipOpening === 0) {
-        for (const chunk of chunks) {
-            if (chunk.type === "textChunk") {
-                chunk.text = chunk.text.replaceAll("\r\n", "\n");
-            }
+    const last = chunks.at(-1);
+    if (last?.type === "textChunk") {
+        const text = last.text.replace(/[ \t\r\n]+$/, "");
+        if (last.end !== undefined) {
+            last.end -= last.text.length - text.length;
         }
-
-        return chunks;
+        last.text = text;
     }
-
-    /** @type {string | null} */
-    let trailing = "";
-    for (const chunk of chunks) {
-        if (chunk.type !== "textChunk") {
-            trailing = null;
-            continue;
-        }
-
-        const text = chunk.text;
-        for (let i = 0; i < text.length; i++) {
-            const code = text.charCodeAt(i);
-            if (code === 0x0a) {
-                trailing = "";
-            } else if (code === 0x0d && text.charCodeAt(i + 1) === 0x0a) {
-                trailing = "";
-                i++;
-            } else if (trailing !== null && (code === 0x20 || code === 0x09)) {
-                trailing += text.charAt(i);
-            } else {
-                trailing = null;
-            }
-        }
-    }
-
-    if (trailing === null) {
-        const rest = first.text.slice(skipOpening);
-        if (rest === "") {
-            chunks.shift();
-        } else {
-            first.text = rest;
-            first.start += skipOpening;
-        }
-
-        for (const chunk of chunks) {
-            if (chunk.type === "textChunk") {
-                chunk.text = chunk.text.replaceAll("\r\n", "\n");
-            }
-        }
-
-        return chunks;
-    }
-
-    const content = chunks.slice();
-    const rest = first.text.slice(skipOpening);
-    if (rest === "") {
-        content.shift();
-    } else {
-        content[0] = { type: "textChunk", text: rest, start: first.start + skipOpening };
-    }
-
-    /** @type {(StringChunk | TextRun)[]} */
-    const parts = [];
-    /** @type {(StringChunk | TextRun)[]} */
-    let line = [];
-    let lineStart = open.offset + open.literal.length + skipOpening;
-
-    for (const chunk of content) {
-        if (chunk.type !== "textChunk") {
-            line.push(chunk);
-            continue;
-        }
-
-        const text = chunk.text;
-        let segmentStart = 0;
-        for (let i = 0; i < text.length; i++) {
-            let newlineEnd = 0;
-            if (text.charCodeAt(i) === 0x0a) {
-                newlineEnd = i + 1;
-            } else if (text.charCodeAt(i) === 0x0d && text.charCodeAt(i + 1) === 0x0a) {
-                newlineEnd = i + 2;
-            } else {
-                continue;
-            }
-
-            if (i > segmentStart) {
-                line.push({
-                    type: "textRun",
-                    text: text.slice(segmentStart, i),
-                    start: chunk.start + segmentStart,
-                    end: chunk.start + i,
-                });
-            }
-
-            const newlineStart = chunk.start + i;
-            const newlineOffsetEnd = chunk.start + newlineEnd;
-            appendIndentedLine(cursor, parts, line, lineStart, newlineStart, trailing);
-            appendTextRun(parts, newlineStart, newlineOffsetEnd, "\n");
-            line = [];
-            lineStart = newlineOffsetEnd;
-            i = newlineEnd - 1;
-            segmentStart = newlineEnd;
-        }
-
-        if (segmentStart < text.length) {
-            line.push({
-                type: "textRun",
-                text: text.slice(segmentStart),
-                start: chunk.start + segmentStart,
-                end: chunk.start + text.length,
-            });
-        }
-    }
-
-    appendIndentedLine(cursor, parts, line, lineStart, close.offset, trailing);
 
     /** @type {StringChunk[]} */
     const result = [];
-    for (const part of parts) {
-        if (part.type === "textRun") {
-            result.push(
-                cursor.finish({ type: "textChunk", text: part.text, start: part.start }, part.end),
-            );
-        } else {
-            result.push(part);
+    for (const chunk of chunks) {
+        if (chunk.type !== "textChunk") {
+            result.push(chunk);
+        } else if (chunk.text !== "") {
+            chunk.text = chunk.text.replaceAll("\r\n", "\n");
+            result.push(chunk);
         }
     }
 
     return result;
-}
-
-/**
- * Appends a line of an indented multi-line string, removing its indentation and checking it.
- *
- * @param {TokenCursor} cursor
- * @param {(StringChunk | TextRun)[]} parts
- * @param {(StringChunk | TextRun)[]} line Pieces of the line, without its newline
- * @param {number} lineStart Source offset where the line starts
- * @param {number} lineEnd Source offset where the line ends, before its newline or the close
- * @param {string} indent
- */
-function appendIndentedLine(cursor, parts, line, lineStart, lineEnd, indent) {
-    let isBlank = true;
-    for (const piece of line) {
-        if (piece.type !== "textRun") {
-            isBlank = false;
-            break;
-        }
-
-        for (let i = 0; i < piece.text.length; i++) {
-            const code = piece.text.charCodeAt(i);
-            if (code !== 0x20 && code !== 0x09) {
-                isBlank = false;
-                break;
-            }
-        }
-
-        if (!isBlank) {
-            break;
-        }
-    }
-
-    if (isBlank) {
-        return;
-    }
-
-    let valid = true;
-    if (indent !== "") {
-        let matched = 0;
-        for (const piece of line) {
-            if (matched === indent.length) {
-                break;
-            }
-
-            if (piece.type !== "textRun") {
-                valid = false;
-                break;
-            }
-
-            const take = Math.min(indent.length - matched, piece.text.length);
-            if (piece.text.slice(0, take) !== indent.slice(matched, matched + take)) {
-                valid = false;
-                break;
-            }
-
-            matched += take;
-        }
-
-        if (matched !== indent.length) {
-            valid = false;
-        }
-    }
-
-    if (!valid) {
-        const found = cursor.source.slice(lineStart, lineEnd);
-        cursor.raise(
-            { offset: lineStart },
-            "syntax.unexpected",
-            `Expected indentation ${quoteLiteral(indent)} at the start of the line but found ${quoteLiteral(found)}`,
-        );
-
-        for (const piece of line) {
-            if (piece.type === "textRun") {
-                appendTextRun(parts, piece.start, piece.end, piece.text);
-            } else {
-                parts.push(piece);
-            }
-        }
-
-        return;
-    }
-
-    let remaining = indent.length;
-    for (const piece of line) {
-        if (piece.type !== "textRun") {
-            parts.push(piece);
-            continue;
-        }
-
-        if (remaining >= piece.text.length) {
-            remaining -= piece.text.length;
-            continue;
-        }
-
-        const start = piece.start + remaining;
-        const text = piece.text.slice(remaining);
-        remaining = 0;
-        appendTextRun(parts, start, piece.end, text);
-    }
-}
-
-/**
- * @param {(StringChunk | TextRun)[]} parts
- * @param {number} start
- * @param {number} end
- * @param {string} text
- */
-function appendTextRun(parts, start, end, text) {
-    const last = parts.at(-1);
-
-    if (last?.type === "textRun" && last.end === start) {
-        last.text += text;
-        last.end = end;
-    } else {
-        parts.push({ type: "textRun", text, start, end });
-    }
 }
 
 /**

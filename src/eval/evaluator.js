@@ -21,8 +21,8 @@ import { Parser } from "../parser/parser.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { evaluateStatements } from "./evaluate.js";
 import { normalizeDirective } from "./functions.js";
-import { Scope, Source } from "./scope.js";
-import { toPlain } from "./values.js";
+import { Scope, Session, Source } from "./scope.js";
+import { BlockValue, toPlain } from "./values.js";
 
 /**
  * A file that is loaded directly is not named in any document.
@@ -86,14 +86,10 @@ export class Evaluator {
     async evaluate(document) {
         const filename = this.#filename ?? document.filename;
         // The chain always starts with the document, so that its length is the import depth.
-        const source = this.#source(document, filename, [filename ?? "<document>"]);
-        return source.attribute(async () => {
-            const file = await evaluateDocument(document, source);
-            for (const hook of source.after) {
-                hook();
-            }
-            return plain(file);
-        });
+        const source = this.#source(document, new Session(this), filename, [
+            filename ?? "<document>",
+        ]);
+        return finish(source, () => evaluateDocument(document, source));
     }
 
     /**
@@ -104,14 +100,15 @@ export class Evaluator {
      * @returns {Promise<Evaluation<T>>}
      */
     async load(specifier) {
-        const source = new Source(this, this.#filename, NOWHERE, []);
-        return source.attribute(async () => {
-            const file = await this.run(String(specifier), source);
-            for (const hook of source.after) {
-                hook();
-            }
-            return plain(file);
-        });
+        const source = new Source(
+            new Session(this),
+            this.#filename,
+            NOWHERE,
+            [],
+            new BlockValue(),
+            new Map(),
+        );
+        return finish(source, () => this.run(String(specifier), source));
     }
 
     /**
@@ -200,30 +197,27 @@ export class Evaluator {
             this.#documents.set(file.id, document);
         }
 
-        return evaluateDocument(
-            document,
-            this.#source(document, file.id, chain, from.warned, from.after),
-        );
+        return evaluateDocument(document, this.#source(document, from.session, file.id, chain));
     }
 
     /**
+     * A source for a document with its own root and exports.
+     *
      * @param {DocumentNode} document
+     * @param {Session} session
      * @param {string | undefined} filename
      * @param {readonly string[]} chain
-     * @param {Set<string>} [warned] Warnings already logged by the document that imports this one
-     * @param {(() => void)[]} [after] Callbacks of the document that imports this one
      * @returns {Source}
      */
-    #source(document, filename, chain, warned, after) {
+    #source(document, session, filename, chain) {
         const lines = new LineIndex(document.source);
         return new Source(
-            this,
+            session,
             filename,
             (offset) => lines.locationAt(offset),
             chain,
-            undefined,
-            warned,
-            after,
+            new BlockValue(),
+            new Map(),
         );
     }
 }
@@ -253,6 +247,24 @@ async function evaluateDocument(document, source) {
     const { root, exports } = source;
     await source.attribute(() => evaluateStatements(document.body, new Scope(root, null, source)));
     return { block: root, exports };
+}
+
+/**
+ * Runs an evaluation for an entry point, then the callbacks that wait for it to finish.
+ *
+ * @template {object} T
+ * @param {Source} source
+ * @param {() => Promise<ImportedFile>} evaluate
+ * @returns {Promise<Evaluation<T>>}
+ */
+function finish(source, evaluate) {
+    return source.attribute(async () => {
+        const file = await evaluate();
+        for (const hook of source.session.after) {
+            hook();
+        }
+        return plain(file);
+    });
 }
 
 /**

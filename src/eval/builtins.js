@@ -27,10 +27,14 @@ import {
 } from "./evaluate.js";
 import { isRemote } from "./loaders/remote.js";
 import { Scope } from "./scope.js";
+import { typeDirective } from "./typing.js";
 import {
     ArrayValue,
     BlockValue,
     FloatValue,
+    codePointLength,
+    compareCodePoints,
+    constrainedEqual,
     describeValue,
     freeze,
     primitiveToString,
@@ -38,8 +42,6 @@ import {
 
 /** The bconf versions this implementation supports. */
 const SUPPORTED_VERSIONS = new Set(["0.6.0"]);
-
-const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
 // `trim()` in JavaScript keeps U+0085 and removes U+FEFF, which is not what `White_Space` says.
 const LEADING_SPACE = /^\p{White_Space}+/u;
 // The lookbehind only lets a match start where the spaces do. Without it, a long run of spaces
@@ -73,28 +75,6 @@ function nameOf({ node }) {
  */
 function invalidArgument(ctx, detail, at) {
     return fail(ctx, "eval.invalid-argument", `${nameOf(ctx)}: ${detail}`, at);
-}
-
-/**
- * Orders entries by the Unicode code points of their names. `<` compares UTF-16 code units, which
- * puts characters above U+FFFF before U+E000-U+FFFF.
- *
- * @param {[string, Value]} left
- * @param {[string, Value]} right
- * @returns {number}
- */
-function compareNames([left], [right]) {
-    const length = Math.min(left.length, right.length);
-
-    for (let index = 0; index < length; index += 1) {
-        const difference = (left.codePointAt(index) ?? 0) - (right.codePointAt(index) ?? 0);
-
-        if (difference !== 0) {
-            return difference;
-        }
-    }
-
-    return left.length - right.length;
 }
 
 /**
@@ -194,7 +174,7 @@ function sortedEntries(ctx, args) {
     }
 
     const entries = [...value.entries];
-    entries.sort(compareNames);
+    entries.sort(([left], [right]) => compareCodePoints(left, right));
     return entries;
 }
 
@@ -225,28 +205,6 @@ function pickNumber(ctx, args, wins) {
  */
 function unwrapFloat(value) {
     return value instanceof FloatValue ? value.value : value;
-}
-
-/**
- * Returns what `===` can compare. A whole float becomes the integer it is equal to.
- *
- * @param {Value} value
- * @returns {Exclude<Value, FloatValue>}
- */
-function comparable(value) {
-    return value instanceof FloatValue ? (toInteger(value.value) ?? value.value) : value;
-}
-
-/**
- * @param {Value} left
- * @param {Value} right
- * @returns {boolean}
- */
-function constrainedEqual(left, right) {
-    const value = comparable(left);
-
-    // Arrays and blocks are never equal, not even to themselves.
-    return value === comparable(right) && (value === null || typeof value !== "object");
 }
 
 /**
@@ -435,8 +393,7 @@ export const builtinModifiers = {
         const value = arg(args, 0);
 
         if (typeof value === "string") {
-            // Strings count UTF-16 code units, and a code point above U+FFFF has two.
-            return value.length - (value.match(SURROGATE_PAIRS)?.length ?? 0);
+            return codePointLength(value);
         }
 
         return value instanceof ArrayValue
@@ -574,6 +531,8 @@ async function readOption(ctx, node, option, type) {
 
 /** @type {Record<string, InternalDirectiveFn>} */
 export const builtinDirectives = {
+    type: typeDirective,
+
     async bconf(args, ctx) {
         expectArgs(ctx, args, 1);
         const [options] = args;

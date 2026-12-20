@@ -26,6 +26,8 @@ export type ErrorCode =
     | "eval.unsupported-version"
     /** A custom function threw, or returned something that is not allowed. */
     | "eval.function-failed"
+    /** Type data or a layout that does not describe a valid type. */
+    | "eval.invalid-type"
     | "eval.missing-env"
     | "eval.not-exported"
     /** A URL that cannot be imported, or a local file that a remote one imports. */

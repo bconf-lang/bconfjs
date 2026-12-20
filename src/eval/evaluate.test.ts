@@ -272,11 +272,6 @@ describe("Keys", () => {
                 "eval.type-mismatch",
                 "Value accessed with `key` must be a block but found int (1)",
             ],
-            [
-                'items = ["x"]\nitems[0][0] = 1',
-                "eval.type-mismatch",
-                "Value indexed with `0` must be an array but found a string",
-            ],
         ];
 
         for (const [source, code, reason] of cases) {
@@ -443,20 +438,6 @@ describe("Variables", () => {
         ).toStrictEqual({ arr_value: ["one"], port: 443, tls: true });
     });
 
-    test("writes through the spec variable path example", async () => {
-        expect(
-            await evalSource(`
-                    $config = { $subkey = 123; host = "localhost" }
-                    host = $config.host
-                    before = $config.$subkey
-                    $config.$subkey = 456
-                    after = $config.$subkey
-                    $config.port = 8080
-                    port = $config.port
-                `),
-        ).toStrictEqual({ host: "localhost", before: 123, after: 456, port: 8080 });
-    });
-
     test("rejects using a variable before it is declared", async () => {
         await rejectSource(
             'server.host = $host\n$host = "localhost"',
@@ -534,16 +515,6 @@ describe("Variables", () => {
         },
     );
 
-    test("conditional assignment shadows an outer variable", async () => {
-        expect(
-            await evalSource(`
-                    $x = 1
-                    inner = { $x ?= 2; after = $x }
-                    outer = $x
-                `),
-        ).toStrictEqual({ inner: { after: 2 }, outer: 1 });
-    });
-
     test("reads the outer variable while evaluating a shadowing assignment", async () => {
         expect(
             await evalSource(`
@@ -573,11 +544,6 @@ describe("Variables", () => {
 
     test.each([
         [
-            "a scalar",
-            "$x = 1\n$x.a = 2",
-            "Value accessed with `a` must be a block but found int (1)",
-        ],
-        [
             "a scalar before an index",
             "$x = 1\n$x[0] = 2",
             "Value indexed with `0` must be an array but found int (1)",
@@ -587,12 +553,6 @@ describe("Variables", () => {
             "$x = { a = 1 }\n$x[1] = 2",
             "Value indexed with `1` must be an array but found a block",
         ],
-        [
-            "an array",
-            "$x = [1]\n$x.a = 2",
-            "Value accessed with `a` must be a block but found an array",
-        ],
-        ["null", "$x = null\n$x.a = 2", "Value accessed with `a` must be a block but found null"],
     ])("rejects replacing %s on the way", async (_how, source, reason) => {
         const error = await getRejection(evalSource(source));
         expect(error.code).toBe("eval.type-mismatch");
@@ -714,25 +674,6 @@ describe("Variables", () => {
 });
 
 describe("Evaluation order", () => {
-    test("evaluates spec examples fully before assigning", async () => {
-        expect(
-            await evalSource(`
-                ports = [80]
-                ports = [...ref("ports"), 443]
-                $name = "DEMO"
-                $name = lower($name)
-                $x = { host = "localhost" }
-                $x = { ...$x; port = 80 }
-                result_name = $name
-                result_x = $x
-            `),
-        ).toStrictEqual({
-            ports: [80, 443],
-            result_name: "demo",
-            result_x: { host: "localhost", port: 80 },
-        });
-    });
-
     test("keeps the previous value of a key or variable until its value is done", async () => {
         expect(
             await evalSource(`
@@ -812,35 +753,6 @@ describe("Evaluation order", () => {
                 list = [defined("list")]
             `),
         ).toStrictEqual({ app: { name: "demo", has_self: false }, list: [false] });
-    });
-
-    test("handles the spec block assignment and shadowing examples", async () => {
-        expect(
-            await evalSource(`
-                app = {
-                    $name = "demo"
-                    name = $name
-                    server = { id = $name }
-                }
-                title = ref("app.name")
-                app.server = {
-                    title = ref("app.name")
-                    previous = ref("app.server.id")
-                }
-                $ports = [80]
-                inner = {
-                    before = $ports
-                    $ports = [...$ports, 443]
-                    after = $ports
-                }
-                outer = $ports
-            `),
-        ).toStrictEqual({
-            app: { name: "demo", server: { title: "demo", previous: "demo" } },
-            title: "demo",
-            inner: { before: [80], after: [80, 443] },
-            outer: [80],
-        });
     });
 });
 

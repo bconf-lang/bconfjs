@@ -25,6 +25,7 @@ import {
     text,
     varKey,
     variable,
+    word,
 } from "../../test/nodes.ts";
 import type { Statement } from "./ast.d.ts";
 
@@ -1192,11 +1193,7 @@ describe("Strings", () => {
                 keyValue(
                     keyPath([identifier("value", 0)], 0),
                     "=",
-                    string(
-                        [embedded(directive("@exec", [identifier("pwd", 17)], 11), 9)],
-                        false,
-                        8,
-                    ),
+                    string([embedded(directive("@exec", [word("pwd", 17)], 11), 9)], false, 8),
                     0,
                 ),
             );
@@ -1823,7 +1820,7 @@ describe("Modifiers", () => {
             keyValue(
                 keyPath([identifier("value", 0)], 0),
                 "=",
-                modifier("string", [directive("@exec", [identifier("pwd", 21)], 15)], 8),
+                modifier("string", [directive("@exec", [word("pwd", 21)], 15)], 8),
                 0,
             ),
         );
@@ -2263,7 +2260,7 @@ describe("Directives", () => {
             keyValue(
                 keyPath([identifier("result", 0)], 0),
                 "=",
-                directive("@emit", [identifier("ok", 15)], 9),
+                directive("@emit", [word("ok", 15)], 9),
                 0,
             ),
         );
@@ -2297,7 +2294,7 @@ describe("Directives", () => {
                 "=",
                 block(
                     [
-                        directive("@allow", [identifier("localhost", 18)], 11),
+                        directive("@allow", [word("localhost", 18)], 11),
                         keyValue(keyPath([identifier("port", 29)], 29), "=", int(8080, 36), 29),
                     ],
                     8,
@@ -2319,14 +2316,14 @@ describe("Directives", () => {
 
     describe("Arguments", () => {
         test("parses bare identifier arguments", () => {
-            assertDocument("@deny ssh\n", directive("@deny", [identifier("ssh", 6)], 0));
+            assertDocument("@deny ssh\n", directive("@deny", [word("ssh", 6)], 0));
         });
-        test("parses number, boolean, and null arguments", () => {
+        test("parses number, boolean, and null arguments as words", () => {
             assertDocument(
                 "@values 123 true false null\n",
                 directive(
                     "@values",
-                    [int(123, 8), bool(true, 12), bool(false, 17), nullLiteral(23)],
+                    [word("123", 8), word("true", 12), word("false", 17), word("null", 23)],
                     0,
                 ),
             );
@@ -2378,7 +2375,7 @@ describe("Directives", () => {
         test("parses a directive argument that is itself a directive", () => {
             assertDocument(
                 "@wrapper @inner arg\n",
-                directive("@wrapper", [directive("@inner", [identifier("arg", 16)], 9)], 0),
+                directive("@wrapper", [directive("@inner", [word("arg", 16)], 9)], 0),
             );
         });
         test("parses nested directives left to right", () => {
@@ -2387,8 +2384,8 @@ describe("Directives", () => {
                 directive(
                     "@directive",
                     [
-                        identifier("arg1", 11),
-                        directive("@nested", [identifier("arg2", 24), identifier("arg3", 29)], 16),
+                        word("arg1", 11),
+                        directive("@nested", [word("arg2", 24), word("arg3", 29)], 16),
                     ],
                     0,
                 ),
@@ -2400,10 +2397,10 @@ describe("Directives", () => {
                 directive(
                     "@a",
                     [
-                        int(1, 3),
+                        word("1", 3),
                         directive(
                             "@b",
-                            [int(2, 8), directive("@c", [int(3, 13), int(4, 15)], 10)],
+                            [word("2", 8), directive("@c", [word("3", 13), word("4", 15)], 10)],
                             5,
                         ),
                     ],
@@ -2417,12 +2414,8 @@ describe("Directives", () => {
                 directive(
                     "@root",
                     [
-                        identifier("a", 6),
-                        directive(
-                            "@child",
-                            [identifier("b", 15), identifier("c", 17), identifier("d", 19)],
-                            8,
-                        ),
+                        word("a", 6),
+                        directive("@child", [word("b", 15), word("c", 17), word("d", 19)], 8),
                     ],
                     0,
                 ),
@@ -2433,14 +2426,14 @@ describe("Directives", () => {
 
             assertDocument(
                 source,
-                directive("@first", [identifier("one", 7)], 0),
+                directive("@first", [word("one", 7)], 0),
                 keyValue(keyPath([identifier("two", 11)], 11), "=", int(2, 17), 11),
             );
         });
         test("stops directive arguments at a semicolon", () => {
             assertDocument(
                 "@first one; two = 2",
-                directive("@first", [identifier("one", 7)], 0),
+                directive("@first", [word("one", 7)], 0),
                 keyValue(keyPath([identifier("two", 12)], 12), "=", int(2, 18), 12),
             );
         });
@@ -2451,7 +2444,7 @@ describe("Directives", () => {
                 keyValue(
                     keyPath([identifier("value", 0)], 0),
                     "=",
-                    block([directive("@allow", [identifier("one", 18)], 11)], 8),
+                    block([directive("@allow", [word("one", 18)], 11)], 8),
                     0,
                 ),
             );
@@ -2462,7 +2455,7 @@ describe("Directives", () => {
                 directive(
                     "@run",
                     [
-                        identifier("task", 5),
+                        word("task", 5),
                         modifier("trim", [string([text("name", 16)], false, 15)], 10),
                     ],
                     0,
@@ -2475,7 +2468,7 @@ describe("Directives", () => {
                 directive(
                     "@run",
                     [
-                        identifier("task", 5),
+                        word("task", 5),
                         resolver(
                             [
                                 branch(string([text("a", 20)], false, 19), bool(true, 11), 11),
@@ -2525,19 +2518,15 @@ describe("Directives", () => {
                         resolver(
                             [
                                 branch(
-                                    directive(
-                                        "@inner",
-                                        [identifier("a", 16), identifier("b", 18)],
-                                        9,
-                                    ),
+                                    directive("@inner", [word("a", 16), word("b", 18)], 9),
                                     undefined,
                                     9,
                                 ),
                             ],
                             8,
                         ),
-                        identifier("c", 21),
-                        identifier("d", 23),
+                        word("c", 21),
+                        word("d", 23),
                     ],
                     0,
                 ),
@@ -2555,7 +2544,7 @@ describe("Directives", () => {
                             [keyValue(keyPath([identifier("a", 11)], 11), "=", int(1, 15), 11)],
                             8,
                         ),
-                        identifier("extra", 19),
+                        word("extra", 19),
                     ],
                     0,
                 ),
@@ -2566,11 +2555,7 @@ describe("Directives", () => {
 
             assertDocument(
                 source,
-                directive(
-                    "@allow",
-                    [array([int(1, 10), int(2, 14)], 7), identifier("tail", 19)],
-                    0,
-                ),
+                directive("@allow", [array([int(1, 10), int(2, 14)], 7), word("tail", 19)], 0),
             );
         });
         test("keeps an argument after a multi-line modifier", () => {
@@ -2580,10 +2565,7 @@ describe("Directives", () => {
                 source,
                 directive(
                     "@allow",
-                    [
-                        modifier("trim", [string([text(" x ", 15)], false, 14)], 7),
-                        identifier("tail", 22),
-                    ],
+                    [modifier("trim", [string([text(" x ", 15)], false, 14)], 7), word("tail", 22)],
                     0,
                 ),
             );
@@ -2595,7 +2577,7 @@ describe("Directives", () => {
                 source,
                 directive(
                     "@allow",
-                    [string([text("hi\nthere", 10)], true, 7), identifier("tail", 22)],
+                    [string([text("hi\nthere", 10)], true, 7), word("tail", 22)],
                     0,
                 ),
             );
@@ -2628,6 +2610,213 @@ describe("Directives", () => {
         });
         test("rejects an unclosed resolver used as a directive argument", () => {
             expect(() => parse("@allow (true => 1")).toThrow(/Unclosed resolver/);
+        });
+    });
+
+    describe("Words", () => {
+        test("parses the command example as words", () => {
+            assertDocument(
+                "@run docker run -p 8080:80 nginx:latest",
+                directive(
+                    "@run",
+                    [
+                        word("docker", 5),
+                        word("run", 12),
+                        word("-p", 16),
+                        word("8080:80", 19),
+                        word("nginx:latest", 27),
+                    ],
+                    0,
+                ),
+            );
+        });
+
+        test("parses numbers, booleans, null, and other text as words", () => {
+            const source =
+                "@f 8080 true null 1.10 007 https://x.com/a?b=1#top docker:latest foo=bar";
+
+            assertDocument(
+                source,
+                directive(
+                    "@f",
+                    [
+                        word("8080", 3),
+                        word("true", 8),
+                        word("null", 13),
+                        word("1.10", 18),
+                        word("007", 23),
+                        word("https://x.com/a?b=1#top", 27),
+                        word("docker:latest", 51),
+                        word("foo=bar", 65),
+                    ],
+                    0,
+                ),
+            );
+        });
+
+        test("keeps // inside a word and starts a comment at the start of an argument", () => {
+            const source = "@fetch https://example.com/a?b=1#top  // comment\nnext = 1";
+
+            assertDocument(
+                source,
+                directive("@fetch", [word("https://example.com/a?b=1#top", 7)], 0),
+                keyValue(keyPath([identifier("next", 49)], 49), "=", int(1, 56), 49),
+            );
+
+            assertDocument(
+                "@f foo//bar http://x/a//b",
+                directive("@f", [word("foo//bar", 3), word("http://x/a//b", 12)], 0),
+            );
+            assertDocument("@f // comment", directive("@f", [], 0));
+        });
+
+        test("parses the float text example without converting it", () => {
+            assertDocument(
+                "@run git tag 1.10",
+                directive("@run", [word("git", 5), word("tag", 9), word("1.10", 13)], 0),
+            );
+        });
+
+        test("parses words and strings in the same argument list", () => {
+            const source = '@run npm install "@types/node" "--prefix=${$dir}"';
+
+            assertDocument(
+                source,
+                directive(
+                    "@run",
+                    [
+                        word("npm", 5),
+                        word("install", 9),
+                        string([text("@types/node", 18)], false, 17),
+                        string(
+                            [
+                                text("--prefix=", 32),
+                                embedded(variable([varKey("$dir", 43)], 43), 41),
+                            ],
+                            false,
+                            31,
+                        ),
+                    ],
+                    0,
+                ),
+            );
+        });
+
+        test("ends arguments at delimiters that belong to the enclosing value", () => {
+            assertDocument(
+                "value = [@f foo, 1]",
+                keyValue(
+                    keyPath([identifier("value", 0)], 0),
+                    "=",
+                    array([directive("@f", [word("foo", 12)], 9), int(1, 17)], 8),
+                    0,
+                ),
+            );
+            assertDocument(
+                "value = trim(@f foo)",
+                keyValue(
+                    keyPath([identifier("value", 0)], 0),
+                    "=",
+                    modifier("trim", [directive("@f", [word("foo", 16)], 13)], 8),
+                    0,
+                ),
+            );
+            assertDocument(
+                "value = [@f foo]",
+                keyValue(
+                    keyPath([identifier("value", 0)], 0),
+                    "=",
+                    array([directive("@f", [word("foo", 12)], 9)], 8),
+                    0,
+                ),
+            );
+            assertDocument(
+                "value = { @f foo }",
+                keyValue(
+                    keyPath([identifier("value", 0)], 0),
+                    "=",
+                    block([directive("@f", [word("foo", 13)], 10)], 8),
+                    0,
+                ),
+            );
+            assertDocument(
+                'value = (@f foo | "b")',
+                keyValue(
+                    keyPath([identifier("value", 0)], 0),
+                    "=",
+                    resolver(
+                        [
+                            branch(directive("@f", [word("foo", 12)], 9), undefined, 9),
+                            branch(string([text("b", 19)], false, 18), undefined, 18),
+                        ],
+                        8,
+                    ),
+                    0,
+                ),
+            );
+            assertDocument(
+                'value = (@f foo => "yes" | "no")',
+                keyValue(
+                    keyPath([identifier("value", 0)], 0),
+                    "=",
+                    resolver(
+                        [
+                            branch(
+                                string([text("yes", 20)], false, 19),
+                                directive("@f", [word("foo", 12)], 9),
+                                9,
+                            ),
+                            branch(string([text("no", 28)], false, 27), undefined, 27),
+                        ],
+                        8,
+                    ),
+                    0,
+                ),
+            );
+        });
+
+        test("treats an identifier followed immediately by ( as a modifier", () => {
+            assertDocument(
+                "@allow foo(1)",
+                directive("@allow", [modifier("foo", [int(1, 11)], 7)], 0),
+            );
+        });
+
+        test.each([
+            ["@f foo$bar", "$", 6],
+            ["@run npm install --prefix=$dir", "$", 26],
+            ["@f foo.bar(1)", "(", 10],
+            ["@f 1(1)", "(", 4],
+            ["@f true(1)", "(", 7],
+            ['@f foo"bar"', '"', 6],
+        ])("rejects %j directly after a word", (source, found, offset) => {
+            const error = getThrown(() => parse(source));
+
+            expect(error.code).toBe("syntax.unexpected");
+            expect(error.reason).toBe(
+                `Expected whitespace or a delimiter after the word but found \`${found}\``,
+            );
+            expect(error.loc?.offset).toBe(offset);
+        });
+
+        test.each([
+            ["@f = 1", "="],
+            ["@f ?= 1", "?="],
+            ["@f ...x", "..."],
+        ])("rejects %j starting a directive argument", (source, found) => {
+            const error = getThrown(() => parse(source));
+
+            expect(error.code).toBe("syntax.unexpected");
+            expect(error.reason).toBe(
+                `Expected a newline or semicolon after the statement but found \`${found}\``,
+            );
+        });
+
+        test("allows = and ? inside a word when they are not at its start", () => {
+            assertDocument(
+                "@f a=b foo?=bar ?query",
+                directive("@f", [word("a=b", 3), word("foo?=bar", 7), word("?query", 16)], 0),
+            );
         });
     });
 });

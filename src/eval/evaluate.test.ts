@@ -1263,7 +1263,7 @@ describe("Errors", () => {
             modifiers: { f: (args) => args[0] ?? null },
             directives: {
                 async use(args, ctx: FunctionContext): Promise<DirectiveResult> {
-                    const expressions = args.filter((arg) => arg.type !== "identifier");
+                    const expressions = args.filter((arg) => arg.type !== "word");
                     await Promise.all(expressions.map((arg) => ctx.evaluate(arg)));
 
                     return undefined;

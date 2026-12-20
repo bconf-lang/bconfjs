@@ -11,7 +11,13 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { isFloatNumberSource, isIdentifierChar, VALID_NUMBER_REGEX } from "./utils.js";
+import {
+    isFloatNumberSource,
+    isIdentifierChar,
+    isWordStart,
+    VALID_NUMBER_REGEX,
+    wordEnd,
+} from "./utils.js";
 
 const EOF = -1;
 
@@ -487,6 +493,98 @@ export class Lexer {
         return this.#quote === null ? this.#readToken() : this.#readString(this.#quote);
     }
 
+    /**
+     * Reads the next token where a directive argument can start, so unquoted words become `Word`
+     * tokens. An identifier directly followed by `(` is still an `Identifier` for a modifier.
+     *
+     * @returns {Token}
+     */
+    nextArgumentToken() {
+        if (this.#quote !== null) {
+            return this.#readString(this.#quote);
+        }
+
+        this.#skipWhitespace();
+        const offset = this.#offset;
+        return isWordStart(this.#input, offset) ? this.#readWord(offset) : this.#readToken();
+    }
+
+    /**
+     * @param {number} offset
+     * @returns {Token}
+     */
+    #readWord(offset) {
+        const end = wordEnd(this.#input, offset);
+        const text = this.#input.slice(offset, end);
+        this.#offset = end;
+
+        const next = this.#peek();
+        if (next === Char.LParen && isModifierName(text)) {
+            return { type: "Identifier", literal: text, offset };
+        }
+
+        if (!this.#endsWord(next)) {
+            const follower = String.fromCodePoint(next);
+            this.#illegal(
+                follower,
+                this.#offset,
+                `Expected whitespace or a delimiter after the word but found ${quoteLiteral(follower)}`,
+            );
+
+            // In recovery, skip the malformed text up to the next boundary.
+            while (true) {
+                const char = this.#peek();
+                if (
+                    char === EOF ||
+                    char === Char.Space ||
+                    char === Char.Tab ||
+                    this.#isNewline(char) ||
+                    char === Char.Comma ||
+                    char === Char.Semicolon ||
+                    char === Char.RParen ||
+                    char === Char.RSquareBracket ||
+                    char === Char.RCurlyBrace ||
+                    char === Char.Pipe ||
+                    (char === Char.Equals && this.#peek(1) === Char.GreaterThan)
+                ) {
+                    break;
+                }
+                this.#advance();
+            }
+        }
+
+        return { type: "Word", literal: text, offset };
+    }
+
+    /**
+     * @param {number} codepoint
+     * @returns {boolean}
+     */
+    #endsWord(codepoint) {
+        if (
+            codepoint === EOF ||
+            codepoint === Char.Space ||
+            codepoint === Char.Tab ||
+            this.#isNewline(codepoint)
+        ) {
+            return true;
+        }
+
+        switch (codepoint) {
+            case Char.Comma:
+            case Char.Semicolon:
+            case Char.RParen:
+            case Char.RSquareBracket:
+            case Char.RCurlyBrace:
+            case Char.Pipe:
+                return true;
+            case Char.Equals:
+                return this.#peek(1) === Char.GreaterThan;
+            default:
+                return false;
+        }
+    }
+
     /** @returns {TokenizeResult} */
     tokenize() {
         /** @type {Token[]} */
@@ -514,6 +612,34 @@ function isHexDigit(codepoint) {
         (codepoint >= 0x41 /** A */ && codepoint <= 0x46) /** F */ ||
         (codepoint >= 0x61 /** A */ && codepoint <= 0x66) /** F */
     );
+}
+
+/**
+ * Whether a word is also a valid modifier name: an identifier other than `true`, `false`, `null`,
+ * and one the lexer would not read as a number.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+function isModifierName(text) {
+    if (text === "true" || text === "false" || text === "null") {
+        return false;
+    }
+
+    if ((text.codePointAt(0) ?? 0) <= 0x39 && VALID_NUMBER_REGEX.test(text)) {
+        return false;
+    }
+
+    let index = 0;
+    while (index < text.length) {
+        const char = text.codePointAt(index);
+        if (char === undefined || !isIdentifierChar(char)) {
+            return false;
+        }
+        index += char > 0xffff ? 2 : 1;
+    }
+
+    return true;
 }
 
 /**

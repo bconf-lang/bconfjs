@@ -24,7 +24,7 @@ export type NodeRange = {
     end?: number;
 };
 
-export type Node = Statement | Expression;
+export type Node = Statement | Expression | WordNode;
 
 export type Statement = KeyValueNode | DirectiveNode | SpreadNode | BadStatement;
 
@@ -65,7 +65,7 @@ export type KeyValueNode = NodeRange & {
 export type DirectiveNode = NodeRange & {
     type: "directive";
     name: string;
-    args: (IdentifierNode | Expression)[];
+    args: (WordNode | Expression)[];
 };
 
 export type SpreadNode = NodeRange & {
@@ -106,6 +106,11 @@ export type BooleanLiteralNode = NodeRange & {
 
 export type NullLiteralNode = NodeRange & {
     type: "null";
+};
+
+export type WordNode = NodeRange & {
+    type: "word";
+    text: string;
 };
 
 export type StringLiteralNode = NodeRange & {

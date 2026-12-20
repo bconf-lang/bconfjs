@@ -42,7 +42,13 @@ import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { describeToken, quoteLiteral } from "../diagnostics/utils.js";
 import { Lexer } from "../lexer/lexer.js";
-import { parseIntegerLiteral, parseNumericLiteral, VALID_NUMBER_REGEX } from "../lexer/utils.js";
+import {
+    isWordStart,
+    parseIntegerLiteral,
+    parseNumericLiteral,
+    VALID_NUMBER_REGEX,
+    wordEnd,
+} from "../lexer/utils.js";
 
 /**
  * How many segments a key path can have, and how deep values can nest. Parsing and evaluation
@@ -114,7 +120,7 @@ const SPREADABLE = new Set([
 ]);
 
 /** @type {ReadonlySet<TokenType>} */
-const ARGUMENT_START = new Set([...KEY_START, ...NESTING]);
+const ARGUMENT_START = new Set([...KEY_START, ...NESTING, "Word"]);
 
 /** @type {ReadonlySet<TokenType>} Recovery stops at these where statements are read */
 const STATEMENT_STOP = new Set(["Newline", "Semicolon", "RightCurlyBrace", "EOF"]);
@@ -207,6 +213,7 @@ export class Parser {
         const lexer = new Lexer(this.#source, this.#opts);
         const { document, diagnostics } = readDocument(
             () => lexer.nextToken(),
+            () => lexer.nextArgumentToken(),
             this.#source,
             this.#opts,
         );
@@ -225,18 +232,53 @@ export class Parser {
  */
 export function parseTokens(tokens, source, opts = {}) {
     let index = 0;
-    return readDocument(() => tokens[index++] ?? END, source, opts);
+    return readDocument(
+        () => tokens[index++] ?? END,
+        () => {
+            const token = tokens[index] ?? END;
+
+            if (isWordStart(source, token.offset)) {
+                const end = wordEnd(source, token.offset);
+                const next = tokens[index + 1];
+                const isModifier =
+                    token.type === "Identifier" &&
+                    next !== undefined &&
+                    next.type === "LeftParen" &&
+                    next.offset === end;
+
+                if (isModifier) {
+                    index++;
+                    return token;
+                }
+
+                while (index < tokens.length && (tokens[index]?.offset ?? end) < end) {
+                    index++;
+                }
+                return {
+                    type: "Word",
+                    literal: source.slice(token.offset, end),
+                    offset: token.offset,
+                };
+            }
+
+            index++;
+            return token;
+        },
+        source,
+        opts,
+    );
 }
 
 /**
  * @param {() => Token} nextToken
+ * @param {(() => Token) | undefined} nextArgumentToken
  * @param {string} source
  * @param {ParserOpts} opts
  * @returns {ParseResult}
  */
-function readDocument(nextToken, source, opts) {
+function readDocument(nextToken, nextArgumentToken, source, opts) {
     const { filename, endPositions } = opts;
-    const cursor = new TokenCursor(nextToken, source, opts);
+    const cursor = new TokenCursor(nextToken, source, opts, nextArgumentToken);
     const body = readStatements(cursor, DOCUMENT);
     /** @type {DocumentNode} */
     const document = { type: "doc", body, source, start: 0 };
@@ -299,6 +341,7 @@ export function parseKeyPath(source) {
  */
 class TokenCursor {
     /** @type {() => Token} */ #nextToken;
+    /** @type {(() => Token) | undefined} */ #nextArgumentToken;
     /** @type {Token[]} The tokens around the current one */ #tokens = [];
     /** @type {string} */ #source;
     /** @type {LineIndex} */ #lines;
@@ -317,9 +360,11 @@ class TokenCursor {
      * @param {() => Token} nextToken
      * @param {string} source Source of the tokens
      * @param {ParserOpts} [opts]
+     * @param {() => Token} [nextArgumentToken]
      */
-    constructor(nextToken, source, opts = {}) {
+    constructor(nextToken, source, opts = {}, nextArgumentToken) {
         this.#nextToken = nextToken;
+        this.#nextArgumentToken = nextArgumentToken;
         this.#source = source;
         this.#lines = new LineIndex(source);
         this.#recover = opts.recover ?? false;
@@ -341,17 +386,26 @@ class TokenCursor {
         return this.#at(this.#pos + offset);
     }
 
+    /** @returns {Token} The next token, read in a directive argument position if possible. */
+    peekArgument() {
+        return this.#at(this.#pos, true);
+    }
+
     /**
      * @param {number} index
+     * @param {boolean} [argument]
      * @returns {Token}
      */
-    #at(index) {
+    #at(index, argument = false) {
         while (index >= this.#tokens.length) {
             if (this.#tokens.at(-1)?.type === "EOF") {
                 return END;
             }
 
-            const token = this.#nextToken();
+            const token =
+                argument && this.#nextArgumentToken !== undefined
+                    ? this.#nextArgumentToken()
+                    : this.#nextToken();
             this.#tokens.push(token);
 
             // A lexer that does not recover throws instead, so these come from `parseTokens`.
@@ -410,6 +464,14 @@ class TokenCursor {
         return (
             previous !== undefined && this.peek().offset > previous.offset + previous.literal.length
         );
+    }
+
+    /** @returns {string | undefined} The character directly after the last consumed token. */
+    charAfter() {
+        const previous = this.#tokens[this.#pos - 1];
+        return previous === undefined
+            ? undefined
+            : this.#source[previous.offset + previous.literal.length];
     }
 
     /** @returns {boolean} Whether the current token is the first one on its line. */
@@ -831,15 +893,25 @@ function readKeyPath(cursor) {
 }
 
 /**
- * Reads a key and the `.key` and `[0]` parts after it.
+ * Reads a key and the `.key` and `[0]` parts after it. Directly written rather than after
+ * whitespace only, except at the top level of a directive argument where whitespace starts the next
+ * argument.
  *
  * @param {TokenCursor} cursor
+ * @param {boolean} [argument]
  * @returns {KeyComponent[]}
  */
-function readSegments(cursor) {
+function readSegments(cursor, argument = false) {
     const segments = [readKey(cursor)];
 
     while (true) {
+        if (argument) {
+            const next = cursor.charAfter();
+            if (next !== "." && next !== "[") {
+                break;
+            }
+        }
+
         const { type } = cursor.peek();
         const isDot = type === "Dot";
 
@@ -948,15 +1020,16 @@ function readIndex(cursor) {
 
 /**
  * @param {TokenCursor} cursor
+ * @param {boolean} [argument] Whether this is the top level of a directive argument
  * @returns {Expression}
  */
-function readValue(cursor) {
+function readValue(cursor, argument = false) {
     if (cursor.depth >= cursor.maxDepth && NESTING.has(cursor.peek().type)) {
         return cursor.fail("syntax.too-deep", `Nesting is deeper than ${cursor.maxDepth} levels`);
     }
 
     cursor.depth++;
-    const value = readValueOfType(cursor, cursor.peek());
+    const value = readValueOfType(cursor, cursor.peek(), argument);
     cursor.depth--;
     return value;
 }
@@ -964,9 +1037,10 @@ function readValue(cursor) {
 /**
  * @param {TokenCursor} cursor
  * @param {Token} token
+ * @param {boolean} [argument]
  * @returns {Expression}
  */
-function readValueOfType(cursor, token) {
+function readValueOfType(cursor, token, argument = false) {
     switch (token.type) {
         case "DoubleQuote":
         case "TripleQuote":
@@ -989,7 +1063,7 @@ function readValueOfType(cursor, token) {
         case "Variable":
             return cursor.finish({
                 type: "variable",
-                segments: readSegments(cursor),
+                segments: readSegments(cursor, argument),
                 start: token.offset,
             });
         case "Identifier":
@@ -1155,9 +1229,12 @@ function readDirective(cursor) {
     const args = [];
 
     // An argument can end on a later line, and recovery inside one can read past its line.
-    while (ARGUMENT_START.has(cursor.peek().type) && !cursor.isFirstOnLine()) {
-        const { type, literal, offset } = cursor.peek();
-        const next = cursor.peek(1);
+    while (true) {
+        const token = cursor.peekArgument();
+        if (!ARGUMENT_START.has(token.type) || cursor.isFirstOnLine()) {
+            break;
+        }
+        const { type, literal, offset } = token;
 
         if (!cursor.isAfterGap()) {
             args.push(
@@ -1169,13 +1246,17 @@ function readDirective(cursor) {
             break;
         }
 
-        const isModifier = next.type === "LeftParen" && next.offset === offset + literal.length;
-
-        if (type === "Identifier" && !isModifier) {
+        if (
+            type === "Word" ||
+            type === "Integer" ||
+            type === "Float" ||
+            type === "Boolean" ||
+            type === "Null"
+        ) {
             cursor.advance();
-            args.push(cursor.finish({ type: "identifier", name: literal, start: offset }));
+            args.push(cursor.finish({ type: "word", text: literal, start: offset }));
         } else {
-            args.push(readValue(cursor));
+            args.push(readValue(cursor, true));
         }
     }
 

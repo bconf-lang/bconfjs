@@ -28,6 +28,7 @@ import type {
     TextChunk,
     VariableKeyComponent,
     VariablePathNode,
+    WordNode,
 } from "../src/parser/ast.d.ts";
 
 export function documentNode(body: Statement[], source: string, start: number): DocumentNode {
@@ -126,6 +127,10 @@ export function branch(
 
 export function identifier(name: string, start: number): IdentifierNode {
     return { type: "identifier", name, start };
+}
+
+export function word(value: string, start: number): WordNode {
+    return { type: "word", text: value, start };
 }
 
 export function varKey(name: string, start: number): VariableKeyComponent {

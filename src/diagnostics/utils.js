@@ -68,6 +68,8 @@ export function describeToken(token) {
             return `escape sequence ${quoteLiteral(token.literal)}`;
         case "Identifier":
             return `identifier ${quoteLiteral(token.literal)}`;
+        case "Word":
+            return `word ${quoteLiteral(token.literal)}`;
         case "Variable":
             return `variable ${quoteLiteral(token.literal)}`;
         case "Directive":
@@ -104,6 +106,8 @@ export function describeNode({ type, value }) {
         case "float":
         case "boolean":
             return `${type} (${String(value)})`;
+        case "word":
+            return "a word";
         default:
             return `a value of type ${quoteLiteral(type)}`;
     }

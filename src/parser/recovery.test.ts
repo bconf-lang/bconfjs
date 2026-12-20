@@ -21,6 +21,7 @@ import {
     text,
     varKey,
     variable,
+    word,
 } from "../../test/nodes.ts";
 import type { Statement } from "./ast.d.ts";
 
@@ -412,6 +413,34 @@ describe("Error recovery", () => {
         expect(document.body.map(({ type, start }) => ({ type, start }))).toStrictEqual([
             { type: "keyValue", start: 0 },
             { type: "keyValue", start: 34 },
+        ]);
+    });
+
+    test("keeps a directive's word arguments before the next statement", () => {
+        const source = "@run foo bar\nnext = 1";
+
+        assertRecoveringDocument(
+            source,
+            directive("@run", [word("foo", 5), word("bar", 9)], 0),
+            keyValue(keyPath([identifier("next", 13)], 13), "=", int(1, 20), 13),
+        );
+    });
+
+    test("recovers after an invalid character following a word", () => {
+        const { document, diagnostics } = parseRecovering("@f foo$bar\nnext = 1");
+
+        expect(document.body).toStrictEqual([
+            directive("@f", [word("foo", 3)], 0),
+            keyValue(keyPath([identifier("next", 11)], 11), "=", int(1, 18), 11),
+        ]);
+        expect(
+            diagnostics.map(({ code, reason, loc }) => [code, reason, loc?.offset]),
+        ).toStrictEqual([
+            [
+                "syntax.unexpected",
+                "Expected whitespace or a delimiter after the word but found `$`",
+                6,
+            ],
         ]);
     });
 

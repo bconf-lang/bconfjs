@@ -12,7 +12,7 @@ Pass `loadFile` to load files yourself:
 
 ```js
 const files = {
-    "/main.bconf": '@import "/base.bconf"',
+    "/main.bconf": '...@import "/base.bconf"',
     "/base.bconf": "port = 8080",
 };
 
@@ -28,6 +28,9 @@ it. Return these, or a promise of them:
 - `id`: the absolute path or URL of the file. Imports in the file resolve from it.
 - `source`: the content, as a string or a `Uint8Array`. Prefer bytes, because invalid UTF-8 in them
   is an error. Decoding them yourself usually hides it.
+
+If the loader throws, the file counts as one that cannot be loaded, so an optional import skips it
+and sends a warning to the `logger`. A `BconfError` is the exception: it always stops evaluation.
 
 ## Restricting remote files
 

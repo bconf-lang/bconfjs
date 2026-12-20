@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
-import { evalSource, getRejection } from "../../test/helpers.ts";
+import { Evaluator } from "./evaluator.js";
+import { evalSource, getRejection, parse } from "../../test/helpers.ts";
 import { typeDirectives } from "bconfjs/types";
 
 const withTypes = { directives: typeDirectives };
@@ -32,6 +33,25 @@ describe("@type", () => {
         expect(result).toStrictEqual({ out: null, other: null });
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith("Directive `@type` is not registered at main.bconf:1:6");
+    });
+
+    test("warns again on a second evaluation", async () => {
+        const warn = vi.fn();
+        const evaluator = new Evaluator({ filename: "main.bconf", logger: { warn } });
+        const document = parse("$a = @type int\nout = $a");
+
+        await evaluator.evaluate(document);
+        await evaluator.evaluate(document);
+
+        expect(warn).toHaveBeenCalledTimes(2);
+        expect(warn).toHaveBeenNthCalledWith(
+            1,
+            "Directive `@type` is not registered at main.bconf:1:6",
+        );
+        expect(warn).toHaveBeenNthCalledWith(
+            2,
+            "Directive `@type` is not registered at main.bconf:1:6",
+        );
     });
 
     describe("Built-in types", () => {
@@ -200,6 +220,25 @@ describe("@type", () => {
                 max: 3,
                 values: null,
             });
+        });
+    });
+
+    describe("Layout error locations", () => {
+        test.each([
+            ['out = @type int : { min = "x" }', 26],
+            ['out = @type int : { max = "x" }', 26],
+            ["out = @type int : { values = 1 }", 29],
+            ['out = @type int : { values = [1, "a"] }', 18],
+            ["out = @type array : { items = 1 }", 30],
+            ["out = @type modifier : { params = [1] }", 35],
+            ["out = @type modifier : { params = [{ optional = 1 }] }", 48],
+            ["out = @type modifier : { rest = { optional = true } }", 34],
+            ["out = @type modifier : { returns = @type void }", 35],
+            ['$d = { min = "x" }\nout = @type int : { ...$d }', 39],
+        ])("reports %s at the value", async (source, offset) => {
+            const error = await getRejection(evalSource(source, withTypes));
+            expect(error.code).toBe("eval.invalid-type");
+            expect(error.loc).toMatchObject({ offset });
         });
     });
 
@@ -669,6 +708,57 @@ describe("@type", () => {
                 name: "secret_number",
                 params: [{ name: "path" }, { name: "base", optional: true }],
             });
+        });
+
+        test("accepts hand-written modifier data with defaults", async () => {
+            expect(
+                await typeOf(
+                    '$hand = { kind = "modifier"; params = [{ name = "a" }] }\n$T = @type $hand',
+                ),
+            ).toStrictEqual({
+                kind: "modifier",
+                name: null,
+                desc: null,
+                params: [{ name: "a", desc: null, type: ANY, optional: false }],
+                rest: null,
+                returns: ANY,
+            });
+        });
+
+        test("accepts hand-written directive data with defaults", async () => {
+            expect(
+                await typeOf(
+                    '$hand = { kind = "directive"; params = [{ type = { kind = "word" } }]; rest = { name = "r" } }\n$T = @type $hand',
+                ),
+            ).toStrictEqual({
+                kind: "directive",
+                name: null,
+                desc: null,
+                params: [{ name: null, desc: null, type: { kind: "word" }, optional: false }],
+                rest: { name: "r", desc: null, type: ANY },
+                returns: ANY,
+                discardable: false,
+            });
+        });
+
+        test.each([
+            [
+                "a modifier with `optional` in `rest`",
+                '{ kind = "modifier"; rest = { optional = true } }',
+                "Expected `name`, `desc`, `type` in a parameter but found `optional`",
+            ],
+            [
+                "a directive with `optional` in `rest`",
+                '{ kind = "directive"; rest = { optional = true } }',
+                "Expected `name`, `desc`, `type` in a parameter but found `optional`",
+            ],
+            [
+                "a modifier parameter with type `word`",
+                '{ kind = "modifier"; params = [{ type = { kind = "word" } }] }',
+                "Expected a type that describes a value but found a type of the kind `word`",
+            ],
+        ])("rejects hand-written data for %s", async (_, data, message) => {
+            expect(await typeError(`$hand = ${data}\n$T = @type $hand`)).toBe(message);
         });
 
         test.each([

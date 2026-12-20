@@ -51,7 +51,6 @@ export class Evaluator {
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
     /** @type {Logger | undefined} */ logger;
-    /** @type {Set<string>} */ warned = new Set();
     /** @type {string | undefined} */ #filename;
     /** @type {FileLoader | null} */ #loadFile;
     /** @type {number} */ #maxImportDepth;
@@ -86,7 +85,6 @@ export class Evaluator {
      * @returns {Promise<Evaluation<T>>}
      */
     async evaluate(document) {
-        this.warned.clear();
         const filename = this.#filename ?? document.filename;
         // The chain always starts with the document, so that its length is the import depth.
         const source = this.#source(document, filename, [filename ?? "<document>"]);
@@ -101,7 +99,6 @@ export class Evaluator {
      * @returns {Promise<Evaluation<T>>}
      */
     async load(specifier) {
-        this.warned.clear();
         const source = new Source(this, this.#filename, NOWHERE, []);
         return source.attribute(async () => plain(await this.run(String(specifier), source)));
     }
@@ -115,7 +112,8 @@ export class Evaluator {
      * @param {boolean} [optional] Return an empty file when the loader fails
      * @returns {Promise<ImportedFile>}
      */
-    async run(specifier, { filename, chain: outer }, locate, optional = false) {
+    async run(specifier, from, locate, optional = false) {
+        const { filename, chain: outer } = from;
         if (this.#loadFile === null) {
             throw new BconfError(
                 "eval.no-file-loader",
@@ -175,18 +173,26 @@ export class Evaluator {
             this.#documents.set(file.id, document);
         }
 
-        return evaluateDocument(document, this.#source(document, file.id, chain));
+        return evaluateDocument(document, this.#source(document, file.id, chain, from.warned));
     }
 
     /**
      * @param {DocumentNode} document
      * @param {string | undefined} filename
      * @param {readonly string[]} chain
+     * @param {Set<string>} [warned] Warnings already logged by the document that imports this one
      * @returns {Source}
      */
-    #source(document, filename, chain) {
+    #source(document, filename, chain, warned) {
         const lines = new LineIndex(document.source);
-        return new Source(this, filename, (offset) => lines.locationAt(offset), chain);
+        return new Source(
+            this,
+            filename,
+            (offset) => lines.locationAt(offset),
+            chain,
+            undefined,
+            warned,
+        );
     }
 }
 

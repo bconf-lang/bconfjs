@@ -536,16 +536,15 @@ async function readOption(ctx, node, option, type) {
  * @type {InternalDirectiveFn}
  */
 function unregistered(_args, ctx) {
-    const { scope } = ctx;
-    const { evaluator } = scope.source;
+    const { source } = ctx.scope;
     const { name } = ctx.node;
-    if (!evaluator.warned.has(name)) {
-        evaluator.warned.add(name);
+    if (!source.warned.has(name)) {
+        source.warned.add(name);
         warn(
-            evaluator,
+            source.evaluator,
             `Directive ${quoteLiteral(name)} is not registered`,
-            scope.at(ctx.node),
-            scope.source.filename,
+            ctx.scope.at(ctx.node),
+            source.filename,
         );
     }
     return undefined;

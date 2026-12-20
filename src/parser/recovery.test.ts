@@ -536,7 +536,7 @@ describe("Recovering broken containers", () => {
         );
     });
 
-    test("recovers from block shorthand", () => {
+    test("recovers after a key followed by a block", () => {
         const source = "s { port = 1 }\nb = 3";
         const { document, diagnostics } = parseRecovering(source);
 

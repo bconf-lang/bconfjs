@@ -65,20 +65,28 @@ describe("Key-value pairs", () => {
                             $cfg = { host = "localhost" }
                             $cfg.host ?= env("MISSING")
                             $cfg.missing ?= "fallback"
-                            arr[0] = 1
+                            $cfg.$declared ?= "new"
+                            arr = [1]
                             arr[0] ?= env("MISSING")
-                            arr[1] ?= "second"
                             missing.value ?= "created"
                             cfg_missing = $cfg.missing
+                            cfg_declared = $cfg.$declared
                         `,
                     { env: {} },
                 ),
             ).toStrictEqual({
                 server: { port: 8080 },
-                arr: [1, "second"],
+                arr: [1],
                 missing: { value: "created" },
                 cfg_missing: "fallback",
+                cfg_declared: "new",
             });
+        });
+
+        test("conditional assignment rejects missing arrays and indexes", async () => {
+            await rejectSource('missing[0] ?= "x"', /Undefined key `missing`/);
+            await rejectSource("arr = [1]\narr[1] ?= 2", /Array index 1 is out of bounds/);
+            await rejectSource("arr = 1\narr[0] ?= 2", /must be an array/);
         });
 
         test("conditional assignment is lazy in variable declarations", async () => {
@@ -103,11 +111,12 @@ describe("Key-value pairs", () => {
                 await evalSource(`
                         a = null
                         a ?= 1
-                        arr[0] = null
+                        arr = [null]
                         arr[0] ?= 2
-                        missing[0] ?= "x"
+                        present ?= "set"
+                        present ?= "ignored"
                     `),
-            ).toStrictEqual({ a: null, arr: [null], missing: ["x"] });
+            ).toStrictEqual({ a: null, arr: [null], present: "set" });
         });
     });
 });
@@ -171,71 +180,111 @@ describe("Keys", () => {
     test("builds dotted keys and replaces block values on assignment", async () => {
         expect(
             await evalSource(`
-                    a."b".c = 1
-                    a.d = 2
+                    a.b.c = "value"
+                    a."b".c = "value"
+                    a."b".d = 1
                     before = ref("a")
                     a = { c = 321 }
                     after = ref("a")
                 `),
         ).toStrictEqual({
             a: { c: 321 },
-            before: { b: { c: 1 }, d: 2 },
+            before: { b: { c: "value", d: 1 } },
             after: { c: 321 },
         });
     });
 
-    test("handles positive, negative, padded, and multidimensional indexes", async () => {
-        expect(
-            await evalSource(`
-                    foo[0] = "first"
-                    foo[1] = "second"
-                    foo[+1] = "second"
-                    foo[4] = "third"
-                    foo[-2] = "fourth"
-                    foo[-7] = "fifth"
-                    multi[1][1] = "nested"
-                `),
-        ).toStrictEqual({
-            foo: ["fifth", null, "first", "second", null, "fourth", "third"],
-            multi: [null, [null, "nested"]],
-        });
-    });
-
-    test("limits how many items an index can add", async () => {
-        const { a, b } = (await evalSource("a[999999] = 1\nb[-1000000] = 1")) as {
-            a: unknown[];
-            b: unknown[];
-        };
-        expect([a.length, a.at(-1)]).toStrictEqual([1_000_000, 1]);
-        expect([b.length, b[0]]).toStrictEqual([1_000_000, 1]);
-
-        // The limit is on what is added, not on the length of the array.
-        const grown = (await evalSource("a[999999] = 1\na[1999999] = 1")) as { a: unknown[] };
-        expect(grown.a).toHaveLength(2_000_000);
-
-        const cases = [
-            ["1000000", "1000000"],
-            ["-1000001", "-1000001"],
-            ["300000000", "300000000"],
-            ["9".repeat(400), "Infinity"],
+    test("rejects a dotted key through a value that is not a block", async () => {
+        const cases: [source: string, reason: string][] = [
+            [
+                'name = "demo"\nname.first = "value"',
+                "Value accessed with `first` must be a block but found a string",
+            ],
+            [
+                "empty = null\nempty.child = 1",
+                "Value accessed with `child` must be a block but found null",
+            ],
+            [
+                "items = [1]\nitems.first = 1",
+                "Value accessed with `first` must be a block but found an array",
+            ],
+            [
+                "item = 1\nitem.first = 1",
+                "Value accessed with `first` must be a block but found int (1)",
+            ],
         ];
-        for (const [index, shown] of cases) {
-            // oxlint-disable-next-line no-await-in-loop -- one large array at a time
-            const error = await getRejection(evalSource(`x[${index}] = 1`));
-            expect(error.code).toBe("eval.invalid-key");
-            expect(error.message).toBe(
-                `Array index ${shown} adds more than 1000000 items to an array of length 0 at 1:2`,
-            );
+
+        for (const [source, reason] of cases) {
+            // oxlint-disable-next-line no-await-in-loop -- one small document at a time
+            const error = await getRejection(evalSource(source));
+            expect(error.code).toBe("eval.type-mismatch");
+            expect(error.reason).toBe(reason);
         }
     });
 
-    test("reports the existing array length when a negative index adds too many items", async () => {
-        const error = await getRejection(evalSource("a = [1]\na[-1000002] = 2"));
+    test("assigns existing items with positive, negative, and multidimensional indexes", async () => {
+        expect(
+            await evalSource(`
+                    foo = ["first", "second", "third"]
+                    foo[1] = "2nd"
+                    foo[-1] = "3rd"
+                    foo[+0] = "1st"
+                    multi = [[1, 2], [3, 4]]
+                    multi[1][0] = 0
+                    servers = [{ host = "localhost" }]
+                    servers[0].port = 8080
+                `),
+        ).toStrictEqual({
+            foo: ["1st", "2nd", "3rd"],
+            multi: [
+                [1, 2],
+                [0, 4],
+            ],
+            servers: [{ host: "localhost", port: 8080 }],
+        });
+    });
 
-        expect(error.code).toBe("eval.invalid-key");
-        expect(error.reason).toBe(
-            "Array index -1000002 adds more than 1000000 items to an array of length 1",
-        );
+    test("rejects index assignments that do not refer to existing items", async () => {
+        const cases: [source: string, code: string, reason: string][] = [
+            [
+                'foo = ["first", "second", "third"]\nfoo[3] = "4th"',
+                "eval.undefined-key",
+                "Array index 3 is out of bounds for an array of length 3",
+            ],
+            [
+                'foo = ["first"]\nfoo[-2] = "0th"',
+                "eval.undefined-key",
+                "Array index -2 is out of bounds for an array of length 1",
+            ],
+            ['bar[0] = "first"', "eval.undefined-key", "Undefined key `bar`"],
+            [
+                'bar = "x"\nbar[0] = "first"',
+                "eval.type-mismatch",
+                "Value indexed with `0` must be an array but found a string",
+            ],
+            [
+                "multi = [[1, 2]]\nmulti[1][0] = 0",
+                "eval.undefined-key",
+                "Array index 1 is out of bounds for an array of length 1",
+            ],
+            [
+                "items = [1]\nitems[0].key = 1",
+                "eval.type-mismatch",
+                "Value accessed with `key` must be a block but found int (1)",
+            ],
+            [
+                'items = ["x"]\nitems[0][0] = 1',
+                "eval.type-mismatch",
+                "Value indexed with `0` must be an array but found a string",
+            ],
+        ];
+
+        for (const [source, code, reason] of cases) {
+            // oxlint-disable-next-line no-await-in-loop -- one small document at a time
+            const error = await getRejection(evalSource(source));
+            expect(error.code).toBe(code);
+            expect(error.reason).toBe(reason);
+        }
     });
 
     test("treats __proto__ as an ordinary key", async () => {
@@ -347,16 +396,32 @@ describe("Variables", () => {
         ).toStrictEqual({ flag: 1 });
     });
 
-    test("rejects writes to undeclared block variables", async () => {
-        await rejectSource("$c = { value = 1 }; $c.$missing = 2", /Undefined variable/);
+    test("declares a block variable behind a variable key on assignment", async () => {
+        expect(
+            await evalSource(`
+                    $c = { value = 1 }
+                    $c.$missing = 2
+                    $c.$fallback ?= 3
+                    first = $c.$missing
+                    second = $c.$fallback
+                `),
+        ).toStrictEqual({ first: 2, second: 3 });
     });
 
     test("a path does not reach variables outside the block it leads to", async () => {
         const source = "$x = 1\n$block = { $own = 2 }\nblock = { key = 3 }\n";
 
         await rejectSource(`${source}value = $block.$x`, /Undefined variable `\$x`/);
-        await rejectSource(`${source}block.$x ?= 4`, /Undefined variable `\$x`/);
-        await rejectSource(`${source}block.$x = 4`, /Undefined variable `\$x`/);
+        expect(
+            await evalSource(`${source}block.$x = 4
+                    block.$x ?= 5
+                    inside = ref("block.$x")
+                    outer = $x`),
+        ).toStrictEqual({
+            block: { key: 3 },
+            inside: 4,
+            outer: 1,
+        });
         expect(await evalSource(`${source}value = $block.$own`)).toStrictEqual({
             block: { key: 3 },
             value: 2,
@@ -366,8 +431,8 @@ describe("Variables", () => {
     test("assigns through mutable variable paths", async () => {
         expect(
             await evalSource(`
-                    $arr = []
-                    $arr[1] = "one"
+                    $arr = ["zero"]
+                    $arr[0] = "one"
                     $cfg = { port = 8080 }
                     $cfg.port = 443
                     $cfg.tls = { enabled = true }
@@ -375,7 +440,28 @@ describe("Variables", () => {
                     port = $cfg.port
                     tls = $cfg.tls.enabled
                 `),
-        ).toStrictEqual({ arr_value: [null, "one"], port: 443, tls: true });
+        ).toStrictEqual({ arr_value: ["one"], port: 443, tls: true });
+    });
+
+    test("writes through the spec variable path example", async () => {
+        expect(
+            await evalSource(`
+                    $config = { $subkey = 123; host = "localhost" }
+                    host = $config.host
+                    before = $config.$subkey
+                    $config.$subkey = 456
+                    after = $config.$subkey
+                    $config.port = 8080
+                    port = $config.port
+                `),
+        ).toStrictEqual({ host: "localhost", before: 123, after: 456, port: 8080 });
+    });
+
+    test("rejects using a variable before it is declared", async () => {
+        await rejectSource(
+            'server.host = $host\n$host = "localhost"',
+            /Undefined variable `\$host`/,
+        );
     });
 
     test("reads variable arrays, negative indexes, and quoted properties", async () => {
@@ -463,7 +549,6 @@ describe("Variables", () => {
 
     test.each([
         ["a path", "$x.a = 1", "value = $x", { a: 1 }],
-        ["an index path", "$x[2] = 1", "value = $x", [null, null, 1]],
         ["a fallback", "$x ?= 1", "value = $x", 1],
     ])(
         "declares a variable with %s and nothing declared first",
@@ -472,30 +557,47 @@ describe("Variables", () => {
         },
     );
 
-    test.each([
-        ["a scalar", "$x = 1\n$x.a = 2", { a: 2 }],
-        ["a block", "$x = { a = 1 }\n$x[1] = 2", [null, 2]],
-        ["an array", "$x = [1]\n$x.a = 2", { a: 2 }],
-    ])("replaces %s on the way with an empty container", async (_how, source, expected) => {
-        expect(await evalSource(`${source}\nvalue = $x`)).toStrictEqual({ value: expected });
+    test("rejects an index path through a variable with no value", async () => {
+        await rejectSource("$x[0] = 1", /Undefined variable `\$x`/);
     });
 
-    test("replaces a scalar behind a variable key on the way", async () => {
-        expect(
-            await evalSource(`
+    test.each([
+        [
+            "a scalar",
+            "$x = 1\n$x.a = 2",
+            "Value accessed with `a` must be a block but found int (1)",
+        ],
+        [
+            "a scalar before an index",
+            "$x = 1\n$x[0] = 2",
+            "Value indexed with `0` must be an array but found int (1)",
+        ],
+        [
+            "a block",
+            "$x = { a = 1 }\n$x[1] = 2",
+            "Value indexed with `1` must be an array but found a block",
+        ],
+        [
+            "an array",
+            "$x = [1]\n$x.a = 2",
+            "Value accessed with `a` must be a block but found an array",
+        ],
+        ["null", "$x = null\n$x.a = 2", "Value accessed with `a` must be a block but found null"],
+    ])("rejects replacing %s on the way", async (_how, source, reason) => {
+        const error = await getRejection(evalSource(source));
+        expect(error.code).toBe("eval.type-mismatch");
+        expect(error.reason).toBe(reason);
+    });
+
+    test("rejects replacing a scalar behind a variable key on the way", async () => {
+        const error = await getRejection(
+            evalSource(`
                     $cfg = { $v = 1 }
                     $cfg.$v.a = 1
-                    whole = $cfg.$v
-                    value = $cfg.$v.a
                 `),
-        ).toStrictEqual({ whole: { a: 1 }, value: 1 });
-    });
-
-    test.each([
-        ["a write", "$cfg.$new = 1"],
-        ["a fallback", "$cfg.$new ?= 1"],
-    ])("rejects %s to an undeclared block variable", async (_how, statement) => {
-        await rejectSource(`$cfg = { value = 1 }\n${statement}`, /Undefined variable `\$new`/);
+        );
+        expect(error.code).toBe("eval.type-mismatch");
+        expect(error.reason).toBe("Value accessed with `a` must be a block but found int (1)");
     });
 
     test("does not change a variable shared by two importing files", async () => {
@@ -602,10 +704,28 @@ describe("Variables", () => {
 });
 
 describe("Evaluation order", () => {
-    test.each([
-        {
-            name: "a block can read the part of it that is done",
-            source: `
+    test("evaluates spec examples fully before assigning", async () => {
+        expect(
+            await evalSource(`
+                ports = [80]
+                ports = [...ref("ports"), 443]
+                $name = "DEMO"
+                $name = lower($name)
+                $x = { host = "localhost" }
+                $x = { ...$x; port = 80 }
+                result_name = $name
+                result_x = $x
+            `),
+        ).toStrictEqual({
+            ports: [80, 443],
+            result_name: "demo",
+            result_x: { host: "localhost", port: 80 },
+        });
+    });
+
+    test("keeps the previous value of a key or variable until its value is done", async () => {
+        expect(
+            await evalSource(`
                 config = { a = 1; b = 2 }
                 config = {
                     b = 3
@@ -614,93 +734,102 @@ describe("Evaluation order", () => {
                     copy = ref("config")
                     d = 4
                 }
-            `,
-            expected: {
-                config: {
-                    b: 3,
-                    had_a: false,
-                    c: 3,
-                    copy: { b: 3, had_a: false, c: 3 },
-                    d: 4,
-                },
-            },
-        },
-        {
-            name: "only the assigned key is emptied",
-            source: `
-                app = { name = "demo"; server = { port = 80 } }
+                app = { name = "demo"; server = { id = "s1"; port = 80 } }
+                title = ref("app.name")
                 app.server = {
                     title = ref("app.name")
+                    previous = ref("app.server.id")
                     had_port = defined("app.server.port")
                 }
-            `,
-            expected: { app: { name: "demo", server: { title: "demo", had_port: false } } },
-        },
-        {
-            name: "an array item is emptied and filled in",
-            source: `
-                servers[0] = { host = "localhost"; url = "http://\${ref("servers[0].host")}" }
-            `,
-            expected: { servers: [{ host: "localhost", url: "http://localhost" }] },
-        },
-        {
-            name: "array items can read the items before them but not themselves",
-            source: `
-                list = [1, 2, ref("list[0]")]
-                jobs = [{ id = 1 }, { id = 2; needs = ref("jobs[-1].id"); self = defined("jobs[1]") }]
-            `,
-            expected: {
-                list: [1, 2, 1],
-                jobs: [{ id: 1 }, { id: 2, needs: 1, self: false }],
-            },
-        },
-        {
-            name: "an array does not see its previous value",
-            source: 'ports = [80]\nports = [...ref("ports"), 443]',
-            expected: { ports: [443] },
-        },
-        {
-            name: "other values can read the previous value",
-            source: 'config = { host = "a" }\nconfig = ref("config.host")',
-            expected: { config: "a" },
-        },
-        {
-            name: "variables change once their value is done",
-            source: `
+                servers = [{ host = "old"; port = 80 }]
+                servers[0] = {
+                    host = "localhost"
+                    url = "http://\${ref("servers[0].host")}"
+                }
+                direct = { host = "a" }
+                direct = ref("direct.host")
                 $x = { host = "a" }
                 $x = { old = $x.host; mid = defined("$x.old"); ...$x }
                 $ports = [80]
                 $ports = [...$ports, 443]
-                x = $x
-                ports = $ports
-            `,
-            expected: { x: { old: "a", mid: false, host: "a" }, ports: [80, 443] },
-        },
-        {
-            name: "a path with a variable in it changes once its value is done",
-            source: `
                 a = { $x = { b = 1 } }
                 a.$x.b = { seen = ref("a.$x.b") }
-                b = ref("a.$x.b")
-            `,
-            expected: { a: {}, b: { seen: 1 } },
-        },
-    ])("$name", async ({ source, expected }) => {
-        expect(await evalSource(source)).toStrictEqual(expected);
-    });
-
-    test("a copy of a block that is being filled in stays as it was", async () => {
-        expect(
-            await evalSource(`
-                a = {
-                    list = [1, ref("a"), 2]
-                    $copy = ref("a")
-                    later = 1
-                    copy = $copy
-                }
+                path_b = ref("a.$x.b")
+                x = $x
+                ports = $ports
             `),
         ).toStrictEqual({
-            a: { list: [1, { list: [1] }, 2], later: 1, copy: { list: [1, { list: [1] }, 2] } },
+            config: {
+                b: 3,
+                had_a: true,
+                c: 2,
+                copy: { a: 1, b: 2 },
+                d: 4,
+            },
+            app: {
+                name: "demo",
+                server: { title: "demo", previous: "s1", had_port: true },
+            },
+            title: "demo",
+            servers: [{ host: "localhost", url: "http://old" }],
+            direct: "a",
+            a: {},
+            path_b: { seen: 1 },
+            x: { old: "a", mid: false, host: "a" },
+            ports: [80, 443],
+        });
+    });
+
+    test.each([
+        ["$y = { a = 1; b = $y.a }", /Undefined variable `\$y`/],
+        ["$list = [1, $list[0]]", /Undefined variable `\$list`/],
+        ['app = { name = "demo"; title = ref("app.name") }', /Undefined key `app\.name`/],
+    ])(
+        "rejects reading a container while its value is being evaluated: %s",
+        async (source, message) => {
+            await rejectSource(source, message);
+        },
+    );
+
+    test("defined() cannot see a block or array before it is assigned", async () => {
+        expect(
+            await evalSource(`
+                app = {
+                    $name = "demo"
+                    name = $name
+                    has_self = defined("app")
+                }
+                list = [defined("list")]
+            `),
+        ).toStrictEqual({ app: { name: "demo", has_self: false }, list: [false] });
+    });
+
+    test("handles the spec block assignment and shadowing examples", async () => {
+        expect(
+            await evalSource(`
+                app = {
+                    $name = "demo"
+                    name = $name
+                    server = { id = $name }
+                }
+                title = ref("app.name")
+                app.server = {
+                    title = ref("app.name")
+                    previous = ref("app.server.id")
+                }
+                $ports = [80]
+                inner = {
+                    before = $ports
+                    $ports = [...$ports, 443]
+                    after = $ports
+                }
+                outer = $ports
+            `),
+        ).toStrictEqual({
+            app: { name: "demo", server: { title: "demo", previous: "demo" } },
+            title: "demo",
+            inner: { before: [80], after: [80, 443] },
+            outer: [80],
         });
     });
 });

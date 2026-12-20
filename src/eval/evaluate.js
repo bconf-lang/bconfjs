@@ -525,14 +525,26 @@ async function resolveQuotedKeys(segments, scope) {
  * @returns {void}
  */
 function assign(scope, path, value) {
-    /** @type {Value} */
-    let container = scope.block;
+    /** @type {BlockValue} */
+    let block = scope.block;
+    /** @type {ArrayValue | undefined} */
+    let array;
 
     for (const [position, segment] of path.entries()) {
         const next = path[position + 1];
+        /** @type {Value[] | null} */
+        let items = null;
+        /** @type {Map<string, Value> | null} */
+        let map = null;
+        /** @type {number} */
+        let index = 0;
+        /** @type {number} */
+        let length = 0;
+        /** @type {string} */
+        let name = "";
 
         if (segment.type === "indexKey") {
-            if (!(container instanceof ArrayValue)) {
+            if (array === undefined) {
                 throw new BconfError(
                     "eval.invalid-node",
                     "Invalid node: a key path cannot start with an index",
@@ -540,87 +552,52 @@ function assign(scope, path, value) {
                 );
             }
 
-            /** @type {number} */
-            const length = container.items.length;
-            /** @type {number} */
+            length = array.items.length;
             const slot = segment.index < 0 ? length + segment.index : segment.index;
             if (slot < 0 || slot >= length) {
                 throw outOfBounds(segment, length, scope);
             }
-
-            if (next === undefined) {
-                container.items[slot] = value;
-                return;
-            }
-
-            /** @type {Value | undefined} */
-            const existing = container.items[slot];
-            if (existing === undefined) {
-                throw outOfBounds(segment, length, scope);
-            }
-            /** @type {ArrayValue | BlockValue} */
-            let child;
-
-            if (next.type === "indexKey") {
-                if (!(existing instanceof ArrayValue)) {
-                    throw typeMismatch(
-                        next,
-                        `Value indexed with \`${next.index}\``,
-                        "an array",
-                        existing,
-                        scope,
-                    );
-                }
-                child = own(existing);
-            } else {
-                if (!(existing instanceof BlockValue)) {
-                    throw typeMismatch(
-                        next,
-                        `Value accessed with \`${next.name}\``,
-                        "a block",
-                        existing,
-                        scope,
-                    );
-                }
-                child = own(existing);
-            }
-
-            if (child !== existing) {
-                container.items[slot] = child;
-            }
-            container = child;
-            continue;
-        }
-
-        if (!(container instanceof BlockValue)) {
-            throw new BconfError(
-                "eval.invalid-node",
-                "Invalid node: a key path cannot start with an index",
-                { loc: scope.at(segment) },
-            );
-        }
-
-        /** @type {Map<string, Value>} */
-        let map;
-        if (segment.type === "variableKey") {
-            container.variables ??= new Map();
-            map = container.variables;
+            items = array.items;
+            index = slot;
         } else {
-            map = container.entries;
+            if (segment.type === "variableKey") {
+                block.variables ??= new Map();
+                map = block.variables;
+            } else {
+                map = block.entries;
+            }
+            name = segment.name;
         }
 
         if (next === undefined) {
-            map.set(segment.name, value);
+            if (items !== null) {
+                items[index] = value;
+            } else if (map !== null) {
+                map.set(name, value);
+            }
             return;
         }
 
         /** @type {Value | undefined} */
-        const existing = map.get(segment.name);
+        let existing;
+        if (items !== null) {
+            existing = items[index];
+        } else if (map !== null) {
+            existing = map.get(name);
+        }
+
+        /** @type {ArrayValue | undefined} */
+        let nextArray;
+        /** @type {BlockValue | undefined} */
+        let nextBlock;
         /** @type {ArrayValue | BlockValue} */
         let child;
 
-        if (next.type === "indexKey") {
-            if (existing === undefined) {
+        if (existing === undefined) {
+            if (segment.type === "indexKey") {
+                throw outOfBounds(segment, length, scope);
+            }
+            if (next.type === "indexKey") {
                 throw segment.type === "variableKey"
                     ? undefinedVariable(segment, scope)
                     : new BconfError(
@@ -629,7 +606,9 @@ function assign(scope, path, value) {
                           { loc: scope.at(segment) },
                       );
             }
-
+            child = new BlockValue();
+            nextBlock = child;
+        } else if (next.type === "indexKey") {
             if (!(existing instanceof ArrayValue)) {
                 throw typeMismatch(
                     next,
@@ -640,10 +619,10 @@ function assign(scope, path, value) {
                 );
             }
             child = own(existing);
-        } else if (existing === undefined) {
-            child = new BlockValue();
+            nextArray = child;
         } else if (existing instanceof BlockValue) {
             child = own(existing);
+            nextBlock = child;
         } else {
             throw typeMismatch(
                 next,
@@ -655,9 +634,18 @@ function assign(scope, path, value) {
         }
 
         if (child !== existing) {
-            map.set(segment.name, child);
+            if (items !== null) {
+                items[index] = child;
+            } else if (map !== null) {
+                map.set(name, child);
+            }
         }
-        container = child;
+
+        if (nextArray !== undefined) {
+            array = nextArray;
+        } else if (nextBlock !== undefined) {
+            block = nextBlock;
+        }
     }
 }
 

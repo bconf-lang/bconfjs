@@ -534,6 +534,16 @@ describe("Variables", () => {
         },
     );
 
+    test("conditional assignment shadows an outer variable", async () => {
+        expect(
+            await evalSource(`
+                    $x = 1
+                    inner = { $x ?= 2; after = $x }
+                    outer = $x
+                `),
+        ).toStrictEqual({ inner: { after: 2 }, outer: 1 });
+    });
+
     test("reads the outer variable while evaluating a shadowing assignment", async () => {
         expect(
             await evalSource(`

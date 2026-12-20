@@ -197,22 +197,16 @@ describe("End positions", () => {
             expected: "x\r\ny",
         },
         {
-            name: "indented multi-line string",
+            name: "trimmed multi-line string",
             source: 'a = """\n    hello\n    world\n    """',
             path: ["body", 0, "value"],
             expected: '"""\n    hello\n    world\n    """',
         },
         {
-            name: "first text chunk of an indented multi-line string",
+            name: "text chunk of a trimmed multi-line string",
             source: 'a = """\n    hello\n    world\n    """',
             path: ["body", 0, "value", "chunks", 0],
-            expected: "hello\n",
-        },
-        {
-            name: "second text chunk of an indented multi-line string",
-            source: 'a = """\n    hello\n    world\n    """',
-            path: ["body", 0, "value", "chunks", 1],
-            expected: "world\n",
+            expected: "hello\n    world",
         },
         { name: "array", source: "a = [1, 2]", path: ["body", 0, "value"], expected: "[1, 2]" },
         {

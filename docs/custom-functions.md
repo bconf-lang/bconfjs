@@ -83,12 +83,16 @@ const config = await bconf.parse("@write\nvalue = 1", {
 
 Both kinds of function get the same context as their second argument:
 
-| Member                 | Description                                                                   |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `fail(message, opts?)` | Throws an error at the call, with the code `eval.custom`.                     |
-| `lookup(path)`         | Resolves to the runtime value at a key path from the root, or to `undefined`. |
-| `resolve(node)`        | Evaluates an expression or document, and resolves to a runtime value.         |
-| `evaluate(node)`       | The same, but resolves to a node.                                             |
-| `toNode(value)`        | Turns a runtime value or plain value into a node.                             |
-| `loc`, `filename`      | Where the call is.                                                            |
-| `env`, `state`         | The options with the same names.                                              |
+| Member                 | Description                                                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `node`                 | The call.                                                                                                                   |
+| `fail(message, opts?)` | Throws an error at the call, with code `eval.custom`. `opts` can set `code`, `at`, `related`, and `cause`.                  |
+| `lookup(path, opts?)`  | Resolves to the runtime value at a key path from the root, or to `undefined`. `opts.at` is the argument the path came from. |
+| `resolve(node)`        | Evaluates an expression or document, and resolves to a runtime value.                                                       |
+| `evaluate(node)`       | The same, but resolves to a node.                                                                                           |
+| `toNode(value)`        | Turns a runtime value or plain value into a node.                                                                           |
+| `load(specifier)`      | Loads and evaluates a file relative to the calling document. Resolves to `{ block, exports }`.                              |
+| `warn(message, opts?)` | Logs a warning at the call through `logger`. `opts.once` logs a message only once per evaluation, imports included.         |
+| `export(name, value)`  | Adds a variable, including its `$`, to the document's exports.                                                              |
+| `loc`, `filename`      | Where the call is.                                                                                                          |
+| `env`, `state`         | The options with the same names.                                                                                            |

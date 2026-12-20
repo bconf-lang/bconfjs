@@ -21,26 +21,25 @@ export type ImportedFile = {
     exports: ReadonlyMap<string, Value>;
 };
 
-/** One call of a modifier or directive. */
+/**
+ * One call of a modifier or directive.
+ *
+ * Temporary: only the `@type` and `@schema` bridge still uses this shape until they move to
+ * `FunctionContext`.
+ */
 export type Call = { node: ModifierNode | DirectiveNode; scope: Scope };
 
-/** How the evaluator calls every modifier. `adaptModifier` turns a custom one into this. */
-export type InternalModifierFn = (args: Value[], call: Call) => MaybePromise<Value>;
-
 /**
- * How the evaluator calls every directive. `adaptDirective` turns a custom one into this. A node is
- * returned unevaluated, so its dynamic parts are resolved in the scope of the call.
+ * How a directive is called internally. A node is returned unevaluated, so its dynamic parts are
+ * resolved in the scope of the call.
+ *
+ * Temporary: only the `@type` and `@schema` bridge still uses this shape until they move to
+ * `FunctionContext`.
  */
 export type InternalDirectiveFn = (
     args: (WordNode | Expression)[],
     call: Call,
 ) => MaybePromise<Value | EvaluatedValue | DocumentNode | undefined>;
-
-/** A registered directive, with whether a statement may drop its result without evaluating it. */
-export type InternalDirective = {
-    run: InternalDirectiveFn;
-    discardable: boolean;
-};
 
 /** An integer, or a float in its wrapper. */
 export type NumberValue = number | bigint | FloatValue;

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { Evaluator } from "./evaluator.js";
 import { ArrayValue, BlockValue, FloatValue, toPlain, typeOf } from "./index.js";
@@ -69,6 +69,12 @@ async function lookupWithModifier(source: string, path: string): Promise<Value |
     });
 
     return seen;
+}
+
+// Own and inherited member names, without the constructor.
+function members(ctx: object): Set<string> {
+    const inherited = Object.getOwnPropertyNames(Object.getPrototypeOf(ctx) as object);
+    return new Set([...Object.keys(ctx), ...inherited.filter((name) => name !== "constructor")]);
 }
 
 describe("Custom modifiers", () => {
@@ -1272,46 +1278,43 @@ describe("Custom function context", () => {
         expect(state).toStrictEqual({ marker: "shared" });
     });
 
-    const contextKeys = [
-        "loc",
+    const contextMembers = new Set([
         "env",
-        "state",
-        "filename",
-        "fail",
-        "lookup",
         "evaluate",
+        "export",
+        "fail",
+        "filename",
+        "load",
+        "loc",
+        "lookup",
+        "node",
         "resolve",
+        "state",
         "toNode",
-    ];
+        "warn",
+    ]);
 
-    test("custom modifiers receive only the public members", async () => {
-        let keys: string[] = [];
+    test("modifiers and directives receive only the public members", async () => {
+        let fromModifier = new Set<string>();
+        let fromDirective = new Set<string>();
 
-        await evalSource("value = probe()", {
+        await evalSource("value = probe()\n@probe", {
             modifiers: {
                 probe: (_args, ctx) => {
-                    keys = Object.keys(ctx);
+                    fromModifier = members(ctx);
                     return 1;
                 },
             },
-        });
-
-        expect(keys).toStrictEqual(contextKeys);
-    });
-
-    test("custom directives receive only the public members", async () => {
-        let keys: string[] = [];
-
-        await evalSource("@probe", {
             directives: {
                 probe: (_args, ctx) => {
-                    keys = Object.keys(ctx);
+                    fromDirective = members(ctx);
                     return undefined;
                 },
             },
         });
 
-        expect(keys).toStrictEqual(contextKeys);
+        expect(fromModifier).toStrictEqual(contextMembers);
+        expect(fromDirective).toStrictEqual(contextMembers);
     });
 
     test("ctx.loc is the call location for modifiers and directives", async () => {
@@ -1337,27 +1340,189 @@ describe("Custom function context", () => {
         expect(directiveLoc).toStrictEqual({ offset: 16, row: 2, col: 1 });
     });
 
-    test("overriding a built-in name receives only the public members", async () => {
-        const modifierSeen: string[] = [];
-        const directiveSeen: string[] = [];
+    test("a user can replace a built-in directive by name", async () => {
+        expect(
+            await evalSource('...@import "./missing.bconf"', {
+                directives: {
+                    import: (_args, ctx) => ctx.toNode({ replaced: true }),
+                },
+            }),
+        ).toStrictEqual({ replaced: true });
+    });
 
-        await evalSource("value = trim(1)\n@import", {
+    test("ctx.node is the call node", async () => {
+        let modifierCall: FunctionContext["node"] | undefined;
+        let modifierLoc: SourceLocation | undefined;
+        let directiveCall: FunctionContext["node"] | undefined;
+
+        await evalSource('value = probe("x")\n@mark 1', {
             modifiers: {
-                trim: (_args, ctx) => {
-                    modifierSeen.push(...Object.keys(ctx));
+                probe: (_args, ctx) => {
+                    modifierCall = ctx.node;
+                    modifierLoc = ctx.loc;
                     return 1;
                 },
             },
             directives: {
-                import: (_args, ctx) => {
-                    directiveSeen.push(...Object.keys(ctx));
+                mark: (_args, ctx) => {
+                    directiveCall = ctx.node;
                     return undefined;
                 },
             },
         });
 
-        expect(modifierSeen).toStrictEqual(contextKeys);
-        expect(directiveSeen).toStrictEqual(contextKeys);
+        expect(modifierCall).toMatchObject({ type: "modifier", name: "probe" });
+        expect(modifierCall?.args).toHaveLength(1);
+        expect(modifierCall?.start).toBe(modifierLoc?.offset);
+        expect(directiveCall).toMatchObject({ type: "directive", name: "@mark" });
+        expect(directiveCall?.args).toHaveLength(1);
+    });
+
+    test("ctx.fail uses the given code and location", async () => {
+        const source = 'value = fail("message")';
+        const cause = new Error("why");
+        const error = await getRejection(
+            evalSource(source, {
+                modifiers: {
+                    fail: (_args, ctx) => {
+                        const at = ctx.node.args[0];
+                        if (at === undefined) {
+                            throw new Error("Expected an argument");
+                        }
+                        return ctx.fail("custom message", {
+                            code: "eval.invalid-argument",
+                            at,
+                            cause,
+                            related: [{ reason: "more" }],
+                        });
+                    },
+                },
+            }),
+        );
+
+        expect(error.code).toBe("eval.invalid-argument");
+        expect(error.reason).toBe("custom message");
+        expect(error.loc).toStrictEqual({
+            offset: source.indexOf('"message"'),
+            row: 1,
+            col: 14,
+        });
+        expect(error.cause).toBe(cause);
+        expect(error.related).toStrictEqual([{ reason: "more" }]);
+    });
+
+    test("warn logs at the call, and once only logs a message the first time", async () => {
+        const warn = vi.fn();
+
+        await evalSource("a = always()\nb = always()\nc = once()\nd = once()", {
+            filename: "main.bconf",
+            logger: { warn },
+            modifiers: {
+                always: (_args, ctx) => {
+                    ctx.warn("always");
+                    return null;
+                },
+                once: (_args, ctx) => {
+                    ctx.warn("once", { once: true });
+                    return null;
+                },
+            },
+        });
+
+        expect(warn.mock.calls).toStrictEqual([
+            ["always at main.bconf:1:5"],
+            ["always at main.bconf:2:5"],
+            ["once at main.bconf:3:5"],
+        ]);
+    });
+
+    test("once warns only once across imports", async () => {
+        const warn = vi.fn();
+        const evaluator = new Evaluator({
+            filename: "/main.bconf",
+            logger: { warn },
+            loadFile: makeLoader({
+                "/a.bconf": "value = once()",
+                "/b.bconf": "value = once()",
+            }),
+            modifiers: {
+                once: (_args, ctx): number => {
+                    ctx.warn("shared", { once: true });
+                    return 1;
+                },
+            },
+        });
+
+        await evaluator.evaluate(
+            parse('...@import "/a.bconf"\n...@import "/b.bconf"\nvalue = once()'),
+        );
+
+        expect(warn.mock.calls).toStrictEqual([["shared at /a.bconf:1:9"]]);
+    });
+
+    test("load evaluates a file relative to the calling file", async () => {
+        const calls: [string, string | undefined][] = [];
+        let loaded: { block: BlockValue; exports: ReadonlyMap<string, Value> } | undefined;
+
+        expect(
+            await evalSource('...@read "./child.bconf"', {
+                filename: "/dir/main.bconf",
+                loadFile: (specifier, from) => {
+                    calls.push([specifier, from]);
+                    return {
+                        id: "/dir/child.bconf",
+                        source: '$name = "child"\na = 1\n@export { $name }',
+                    };
+                },
+                directives: {
+                    read: async (_args, ctx) => {
+                        const file = await ctx.load("./child.bconf");
+                        loaded = file;
+                        return file.block;
+                    },
+                },
+            }),
+        ).toStrictEqual({ a: 1 });
+        expect(calls).toStrictEqual([["./child.bconf", "/dir/main.bconf"]]);
+        expect(loaded?.exports).toStrictEqual(new Map([["$name", "child"]]));
+    });
+
+    test("load reports a loader failure with eval.file-load-failed", async () => {
+        const error = await getRejection(
+            evalSource("@load", {
+                filename: "/dir/main.bconf",
+                loadFile: () => {
+                    throw new Error("disk failure");
+                },
+                directives: {
+                    load: async (_args, ctx) => {
+                        await ctx.load("./missing.bconf");
+                        return undefined;
+                    },
+                },
+            }),
+        );
+
+        expect(error.code).toBe("eval.file-load-failed");
+        expect(error.reason).toBe(
+            "Failed to load `./missing.bconf` from `/dir/main.bconf`: disk failure",
+        );
+        expect(error.filename).toBe("/dir/main.bconf");
+        expect(error.cause).toBeInstanceOf(Error);
+    });
+
+    test("export adds a variable to the document's exports", async () => {
+        const evaluation = await new Evaluator({
+            modifiers: {
+                exportValue: ([value], ctx): null => {
+                    ctx.export("$fromFunction", value ?? null);
+                    return null;
+                },
+            },
+        }).evaluate(parse("value = exportValue(2)"));
+
+        expect(evaluation.result).toStrictEqual({ value: null });
+        expect(evaluation.exports).toStrictEqual(new Map([["$fromFunction", 2]]));
     });
 
     describe("lookup", () => {
@@ -1415,6 +1580,26 @@ describe("Custom function context", () => {
             });
 
             expect(seen).toBe("localhost");
+        });
+
+        test("points at an invalid character inside a string argument", async () => {
+            const marked = 'value = probe("a.^.b")';
+            const error = await getRejection(
+                evalSource(marked.replace("^", ""), {
+                    modifiers: {
+                        probe: async (_args, ctx) => {
+                            const at = ctx.node.args[0];
+                            return at === undefined
+                                ? null
+                                : ((await ctx.lookup("a..b", { at })) ?? null);
+                        },
+                    },
+                }),
+            );
+
+            expect(error.code).toBe("eval.invalid-key");
+            expect(error.reason).toBe("Invalid key path `a..b`: Expected a key but found `.`");
+            expect(error.loc?.offset).toBe(marked.indexOf("^"));
         });
 
         test("returns a value that later writes do not share", async () => {

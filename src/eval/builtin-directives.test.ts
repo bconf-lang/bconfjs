@@ -459,7 +459,7 @@ describe("Built-in directives", () => {
                             source: new Uint8Array([0xff]),
                         }),
                     },
-                    "eval.file-load-failed",
+                    "syntax.unexpected",
                 ],
             ])("still fails with %s when optional", async (_case, source, opts, code) => {
                 const error = await getRejection(

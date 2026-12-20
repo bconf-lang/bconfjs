@@ -1,27 +1,23 @@
 /**
  * @import {ErrorCode} from "../diagnostics/types.d.ts"
- * @import {BlockLiteralNode} from "../parser/ast.d.ts"
  * @import {
- *   Call,
- *   InternalDirectiveFn,
- *   InternalModifierFn
- * } from "./internal.d.ts"
- * @import {Value} from "./types.d.ts"
+ *   BlockLiteralNode,
+ *   Statement,
+ *   VariablePathNode
+ * } from "../parser/ast.d.ts"
+ * @import {
+ *   DirectiveDefinition,
+ *   DirectiveFn,
+ *   FunctionContext,
+ *   ModifierFn,
+ *   Value
+ * } from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { classifyLiteral, literalKind, parseNumericLiteral, toInteger } from "../lexer/utils.js";
-import {
-    evaluate,
-    evaluateBlock,
-    evaluateStatements,
-    lookup,
-    undefinedVariable,
-} from "./evaluate.js";
 import { isRemote } from "./loaders/remote.js";
-import { warn } from "./log.js";
-import { Scope } from "./scope.js";
 import {
     codePointLength,
     compareCodePoints,
@@ -40,26 +36,27 @@ const LEADING_SPACE = /^\p{White_Space}+/u;
 const TRAILING_SPACE = /(?<!\p{White_Space})\p{White_Space}+$/u;
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {ErrorCode} code
  * @param {string} reason Location-free description of the problem
  * @param {{ start: number }} [at]
  * @returns {never}
  */
-function fail(ctx, code, reason, at = ctx.node) {
-    throw new BconfError(code, reason, { loc: ctx.scope.at(at) });
+function fail(ctx, code, reason, at) {
+    return ctx.fail(reason, at === undefined ? { code } : { code, at });
 }
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @returns {string} The function as it is written in error messages
  */
-function nameOf({ node }) {
+function nameOf(ctx) {
+    const { node } = ctx;
     return node.type === "modifier" ? `${node.name}()` : node.name;
 }
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {string} detail
  * @param {{ start: number }} [at]
  * @returns {never}
@@ -69,7 +66,7 @@ function invalidArgument(ctx, detail, at) {
 }
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {unknown[]} args
  * @param {number} min
  * @param {number} [max]
@@ -87,7 +84,7 @@ function expectArgs(ctx, args, min, max = min) {
 }
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {number} index
  * @param {string} expected
  * @param {string} actual
@@ -111,7 +108,7 @@ function arg(args, index) {
 }
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {Value[]} args
  * @param {number} index
  * @returns {string}
@@ -124,7 +121,7 @@ function stringArg(ctx, args, index) {
 }
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {Value[]} args
  * @param {number} index
  * @returns {number | bigint}
@@ -138,7 +135,7 @@ function numberArg(ctx, args, index) {
 }
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {Value[]} args
  * @param {number} index
  * @returns {boolean}
@@ -153,7 +150,7 @@ function booleanArg(ctx, args, index) {
 /**
  * Entries of the block that is the only argument, in order of their names.
  *
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {Value[]} args
  * @returns {[string, Value][]}
  */
@@ -172,7 +169,7 @@ function sortedEntries(ctx, args) {
 /**
  * Finds the argument whose number wins against the others. The first one wins a tie.
  *
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {Value[]} args
  * @param {(candidate: number | bigint, best: number | bigint) => boolean} wins
  * @returns {Value}
@@ -231,7 +228,7 @@ function readFloat(source) {
 }
 
 /**
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {Value} value
  * @param {string} target
  * @returns {never}
@@ -242,29 +239,31 @@ function invalidConversion(ctx, value, target) {
     return fail(ctx, "eval.invalid-argument", `Cannot convert ${description} to ${target}`);
 }
 
-/** @type {Record<string, InternalModifierFn>} */
+/** @type {Record<string, ModifierFn>} */
 export const builtinModifiers = {
     async ref(args, ctx) {
         expectArgs(ctx, args, 1);
         const path = stringArg(ctx, args, 0);
-        const value = await lookup(path, ctx, ctx.node.args[0]);
+        const at = ctx.node.args[0];
+        const value = await ctx.lookup(path, at === undefined ? undefined : { at });
 
         return value === undefined
             ? fail(ctx, "eval.undefined-key", `Undefined key ${quoteLiteral(path)}`)
-            : freeze(value);
+            : value;
     },
 
     async defined(args, ctx) {
         expectArgs(ctx, args, 1);
         const path = stringArg(ctx, args, 0);
-        return (await lookup(path, ctx, ctx.node.args[0])) !== undefined;
+        const at = ctx.node.args[0];
+        return (await ctx.lookup(path, at === undefined ? undefined : { at })) !== undefined;
     },
 
     env(args, ctx) {
         expectArgs(ctx, args, 1, 2);
         const name = stringArg(ctx, args, 0);
         const fallback = args.length === 1 ? undefined : stringArg(ctx, args, 1);
-        const { env } = ctx.scope.source.evaluator;
+        const { env } = ctx;
         const value = Object.hasOwn(env, name) ? env[name] : undefined;
         return (
             value ??
@@ -451,18 +450,17 @@ export const builtinModifiers = {
 };
 
 /**
- * Evaluates an `@export` block. A standalone `$name` exports the variable visible where `@export`
- * is called; an assignment declares a variable that only this block can see, so it never changes or
- * conflicts with one in the calling scope.
+ * Exports the variables of an `@export` block. Assignments are evaluated together in a private
+ * child scope, so they stay private and later ones see earlier ones. A standalone `$name` exports
+ * the variable visible where `@export` is called.
  *
  * @param {BlockLiteralNode} block
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @returns {Promise<undefined>}
  */
 async function exportVariables(block, ctx) {
-    const { scope } = ctx;
-    const { exports } = scope.source;
-    const exportScope = new Scope(new BlockValue(), scope, scope.source);
+    /** @type {Statement[]} */
+    const assignments = [];
 
     for (const statement of block.body) {
         const segments = statement.type === "keyValue" ? statement.path.segments : [];
@@ -472,20 +470,47 @@ async function exportVariables(block, ctx) {
             return invalidArgument(ctx, "only variables can be exported", statement);
         }
 
-        if (statement.value !== null) {
-            // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
-            await evaluateStatements([statement], exportScope);
-        } else if (segments.length > 1) {
+        if (statement.value === null && segments.length > 1) {
             return invalidArgument(ctx, "a standalone export must be a single variable", statement);
         }
 
-        const { name } = first;
-        const value = (statement.value === null ? scope : exportScope).get(name);
-        if (value === undefined) {
-            throw undefinedVariable(first, scope);
+        if (statement.value !== null) {
+            assignments.push(statement);
+        }
+    }
+
+    /** @type {BlockValue | undefined} */
+    let evaluated;
+    if (assignments.length > 0) {
+        /** @type {BlockLiteralNode} */
+        const node = { type: "block", body: assignments, start: block.start };
+        evaluated = /** @type {BlockValue} */ (await ctx.resolve(node));
+    }
+
+    for (const statement of block.body) {
+        const segments = statement.type === "keyValue" ? statement.path.segments : [];
+        const first = segments[0];
+
+        if (first?.type !== "variableKey") {
+            continue;
         }
 
-        exports.set(name, freeze(value));
+        if (statement.type === "keyValue" && statement.value !== null) {
+            const value = evaluated?.variables?.get(first.name);
+            if (value === undefined) {
+                throw ctx.fail(`Undefined variable ${quoteLiteral(first.name)}`, {
+                    code: "eval.undefined-variable",
+                    at: first,
+                });
+            }
+            ctx.export(first.name, value);
+            continue;
+        }
+
+        /** @type {VariablePathNode} */
+        const variable = { type: "variable", segments: [first], start: statement.start };
+        // oxlint-disable-next-line no-await-in-loop -- exports are applied in order
+        ctx.export(first.name, await ctx.resolve(variable));
     }
 
     return undefined;
@@ -494,14 +519,14 @@ async function exportVariables(block, ctx) {
 /**
  * Evaluates an options block that allows only one option, and returns its value.
  *
- * @param {Call} ctx
+ * @param {FunctionContext} ctx
  * @param {BlockLiteralNode} node
  * @param {string} option
  * @param {"string" | "boolean"} type
  * @returns {Promise<Value | undefined>}
  */
 async function readOption(ctx, node, option, type) {
-    const values = await evaluateBlock(node, ctx.scope);
+    const values = /** @type {BlockValue} */ (await ctx.resolve(node));
     for (const [name, value] of values.entries) {
         if (name !== option) {
             invalidArgument(
@@ -527,24 +552,14 @@ async function readOption(ctx, node, option, type) {
  * A directive that is only available from the types subpath. It does nothing and warns once per
  * evaluation.
  *
- * @type {InternalDirectiveFn}
+ * @type {DirectiveFn}
  */
 function unregistered(_args, ctx) {
-    const { source } = ctx.scope;
-    const { name } = ctx.node;
-    if (!source.warned.has(name)) {
-        source.warned.add(name);
-        warn(
-            source.evaluator,
-            `Directive ${quoteLiteral(name)} is not registered`,
-            ctx.scope.at(ctx.node),
-            source.filename,
-        );
-    }
+    ctx.warn(`Directive ${quoteLiteral(ctx.node.name)} is not registered`, { once: true });
     return undefined;
 }
 
-/** @type {Record<string, InternalDirectiveFn>} */
+/** @type {Record<string, DirectiveDefinition>} */
 export const builtinDirectives = {
     type: unregistered,
     schema: unregistered,
@@ -599,13 +614,12 @@ export const builtinDirectives = {
             );
         }
 
-        const path = await evaluate(pathNode, ctx.scope);
+        const path = await ctx.resolve(pathNode);
         if (typeof path !== "string") {
             return wrongType(ctx, 0, "a string path", describeValue(path));
         }
 
-        const { node, scope } = ctx;
-        const { filename } = scope.source;
+        const { filename } = ctx;
         const fromRemote = isRemote(filename);
         const url = URL.parse(path, fromRemote ? filename : "file:///");
         const toRemote = isRemote(url?.href);
@@ -642,13 +656,16 @@ export const builtinDirectives = {
 
         // Loaders get the full URL of a remote file, so they never have to resolve one to check it.
         const specifier = toRemote ? url.href : path;
-        const file = await scope.source.evaluator.run(
-            specifier,
-            scope.source,
-            () => scope.at(node),
-            optional,
-        );
-        return new BlockValue(new Map(freeze(file.block).entries), new Map(file.exports));
+        try {
+            const file = await ctx.load(specifier);
+            return new BlockValue(new Map(freeze(file.block).entries), new Map(file.exports));
+        } catch (error) {
+            if (optional && error instanceof BconfError && error.code === "eval.file-load-failed") {
+                ctx.warn(`Optional file ${quoteLiteral(specifier)} could not be loaded`);
+                return new BlockValue();
+            }
+            throw error;
+        }
     },
 
     async export(args, ctx) {

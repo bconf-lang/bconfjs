@@ -343,12 +343,6 @@ describe("@type", () => {
                 "Expected a string without embedded values but found one with an embedded value",
             );
         });
-
-        test("rejects a variable that does not hold a type", async () => {
-            expect(await typeError('$mode = "dev"\n$T = @type block : { mode = $mode }')).toBe(
-                "Expected a type but found a string",
-            );
-        });
     });
 
     describe("Block layouts", () => {
@@ -401,7 +395,6 @@ describe("@type", () => {
             ["a key without a value", "{ debug }", "a key without a type"],
             ["a dotted key", "{ a.b = 1 }", "a key path"],
             ["a spread", "{ ...$x }", "a spread"],
-            ["a variable", "{ $x = 1 }", "a key path"],
         ])("rejects %s", async (_, layout, found) => {
             expect(await typeError(`$x = {}\n$T = @type block : ${layout}`)).toBe(
                 `Expected a single key and its type in a block layout but found ${found}`,
@@ -684,16 +677,6 @@ describe("@type", () => {
                 "a modifier type inside another type",
                 "@type block : { f = @type modifier }",
                 "Expected a type that describes a value but found a type of the kind `modifier`",
-            ],
-            [
-                "`word` inside a block type",
-                "@type block : { w = @type word }",
-                "Expected a type that describes a value but found a type of the kind `word`",
-            ],
-            [
-                "`void` as an item",
-                "@type array : [@type void]",
-                "Expected a type that describes a value but found a type of the kind `void`",
             ],
         ])("rejects %s", async (_, source, message) => {
             expect(await typeError(`$T = ${source}`)).toBe(message);

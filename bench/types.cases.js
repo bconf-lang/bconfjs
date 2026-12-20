@@ -15,15 +15,13 @@ const SERVER = `$Server = @type block : {
 }`;
 
 /**
- * Documents with types and schemas, each built from `size` repeated parts. `checked` documents are
- * evaluated both with and without `checkSchemas`, to show what checking costs.
+ * Documents with types and schemas, each built from `size` repeated parts.
  *
- * @type {{ name: string; checked: boolean; source: (size: number) => string }[]}
+ * @type {{ name: string; source: (size: number) => string }[]}
  */
 export const typeCases = [
     {
         name: "type definitions",
-        checked: false,
         source: (size) =>
             lines(
                 size,
@@ -33,13 +31,11 @@ export const typeCases = [
     },
     {
         name: "type expansion",
-        checked: false,
         source: (size) =>
             `${SERVER}\n${lines(size, (i) => `$T${i} = @type $Server : { name${i} = @type string }`)}`,
     },
     {
         name: "schema over an array of blocks",
-        checked: true,
         source: (size) =>
             `${SERVER}\n@schema block : { servers = [...$Server] }\nservers = [\n${lines(
                 size,
@@ -49,7 +45,6 @@ export const typeCases = [
     },
     {
         name: "schema in every block",
-        checked: true,
         source: (size) =>
             `${SERVER}\n${lines(
                 size,
@@ -58,7 +53,6 @@ export const typeCases = [
     },
     {
         name: "pattern keys",
-        checked: true,
         source: (size) =>
             `@schema block : { "x-\${@type string}-\${@type string : { max = 8 }}" = @type int }\n${lines(
                 size,
@@ -67,7 +61,6 @@ export const typeCases = [
     },
     {
         name: "strict schema",
-        checked: true,
         source: (size) =>
             `$Key = @type int\n@schema block : { "\${@type string}" = $Key } { strict }\n${lines(
                 size,
@@ -76,7 +69,6 @@ export const typeCases = [
     },
     {
         name: "recursive type",
-        checked: true,
         source: (size) =>
             `$Node = @type block : { value = @type int; children ?= [...@type self] }\n@schema block : { root = $Node }\nroot = { value = 0; children = [\n${lines(
                 size,

@@ -3,7 +3,7 @@
  * @import {
  *   BlockLiteralNode,
  *   Expression,
- *   IdentifierNode
+ *   WordNode
  * } from "../parser/ast.d.ts"
  * @import {
  *   Call,
@@ -621,12 +621,11 @@ function without(all, taken) {
 export const builtinDirectives = {
     async import(args, ctx) {
         expectArgs(ctx, args, 1, 2);
-        const [pathNode, selection] = /** @type {[Expression | IdentifierNode, Expression?]} */ (
-            args
-        );
+        const [pathNode, selection] =
+            /** @type {[WordNode | Expression, (WordNode | Expression)?]} */ (args);
 
-        if (pathNode.type === "identifier") {
-            return wrongType(ctx, 0, "a string path", "an identifier");
+        if (pathNode.type === "word") {
+            return wrongType(ctx, 0, "a string path", describeNode(pathNode));
         }
 
         const path = await evaluate(pathNode, ctx.scope);
@@ -677,7 +676,7 @@ export const builtinDirectives = {
 
     async export(args, ctx) {
         expectArgs(ctx, args, 1);
-        const [block] = /** @type {[Expression | IdentifierNode]} */ (args);
+        const [block] = /** @type {[WordNode | Expression]} */ (args);
 
         if (block.type !== "block") {
             return wrongType(ctx, 0, "a block", describeNode(block));

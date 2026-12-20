@@ -68,6 +68,8 @@ export function describeToken(token) {
             return `escape sequence ${quoteLiteral(token.literal)}`;
         case "Identifier":
             return `identifier ${quoteLiteral(token.literal)}`;
+        case "Word":
+            return `word ${quoteLiteral(token.literal)}`;
         case "Variable":
             return `variable ${quoteLiteral(token.literal)}`;
         case "Directive":
@@ -87,10 +89,10 @@ export function describeToken(token) {
 /**
  * Describes an AST node.
  *
- * @param {{ type: string; value?: unknown }} node
+ * @param {{ type: string; value?: unknown; text?: string }} node
  * @returns {string}
  */
-export function describeNode({ type, value }) {
+export function describeNode({ type, value, text }) {
     switch (type) {
         case "null":
             return "null";
@@ -104,6 +106,8 @@ export function describeNode({ type, value }) {
         case "float":
         case "boolean":
             return `${type} (${String(value)})`;
+        case "word":
+            return `word ${quoteLiteral(text)}`;
         default:
             return `a value of type ${quoteLiteral(type)}`;
     }

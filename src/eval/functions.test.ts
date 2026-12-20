@@ -840,6 +840,102 @@ describe("Custom directives", () => {
     });
 });
 
+describe("Word arguments", () => {
+    test("passes a word's exact text and evaluates its value", async () => {
+        let seen: { text: string; type: string; value: unknown }[] = [];
+
+        await evalSource("@probe 1.10 true false null -0 8080", {
+            directives: {
+                probe: async (args, ctx) => {
+                    seen = await Promise.all(
+                        args.map(async (arg) => {
+                            if (arg.type !== "word") {
+                                throw new Error("Expected a word argument");
+                            }
+                            const evaluated = await ctx.evaluate(arg);
+                            return {
+                                text: arg.text,
+                                type: evaluated.type,
+                                value: await ctx.resolve(arg),
+                            };
+                        }),
+                    );
+
+                    return undefined;
+                },
+            },
+        });
+
+        expect(seen.map(({ text: wordText }) => wordText)).toStrictEqual([
+            "1.10",
+            "true",
+            "false",
+            "null",
+            "-0",
+            "8080",
+        ]);
+        expect(seen.map(({ type }) => type)).toStrictEqual([
+            "float",
+            "boolean",
+            "boolean",
+            "null",
+            "int",
+            "int",
+        ]);
+        expect(seen.map(({ value }) => value)).toStrictEqual([1.1, true, false, null, 0, 8080]);
+    });
+
+    test.each(["007", "foo"])(
+        "fails on a word without a value only when it is read: %s",
+        async (wordText): Promise<void> => {
+            const ignore = { directives: { ignore: (): undefined => undefined } };
+            await expect(evalSource(`@ignore ${wordText}`, ignore)).resolves.toStrictEqual({});
+
+            const error = await getRejection(
+                evalSource(`@read ${wordText}`, {
+                    directives: {
+                        read: async (args, ctx) => {
+                            const arg = args[0];
+                            if (arg !== undefined) {
+                                await ctx.resolve(arg);
+                            }
+                            return undefined;
+                        },
+                    },
+                }),
+            );
+
+            expect(error.code).toBe("eval.type-mismatch");
+            expect(error.reason).toBe(`Expected a value but found word \`${wordText}\``);
+        },
+    );
+
+    test.each(["1e400", "9223372036854775808"])(
+        "fails on an out-of-range word number only when it is read: %s",
+        async (wordText): Promise<void> => {
+            const ignore = { directives: { ignore: (): undefined => undefined } };
+            await expect(evalSource(`@ignore ${wordText}`, ignore)).resolves.toStrictEqual({});
+
+            const error = await getRejection(
+                evalSource(`@read ${wordText}`, {
+                    directives: {
+                        read: async (args, ctx) => {
+                            const arg = args[0];
+                            if (arg !== undefined) {
+                                await ctx.resolve(arg);
+                            }
+                            return undefined;
+                        },
+                    },
+                }),
+            );
+
+            expect(error.code).toBe("syntax.number-out-of-range");
+            expect(error.reason).toBe(`Numeric word \`${wordText}\` is out of range`);
+        },
+    );
+});
+
 describe("Custom function context", () => {
     test("resolve returns a plain value and toNode converts it back", async () => {
         expect(
@@ -852,7 +948,7 @@ describe("Custom function context", () => {
                     directives: {
                         wrap: async (args, ctx) => {
                             const node = args[0];
-                            if (node === undefined || node.type === "identifier") {
+                            if (node === undefined) {
                                 return undefined;
                             }
                             const plain = await ctx.resolve(node);
@@ -875,7 +971,7 @@ describe("Custom function context", () => {
                 directives: {
                     probe: async (args, ctx) => {
                         const node = args[0];
-                        if (node === undefined || node.type === "identifier") {
+                        if (node === undefined) {
                             return undefined;
                         }
                         const evaluated = await ctx.evaluate(node);
@@ -971,7 +1067,7 @@ describe("Custom function context", () => {
                         ctx.state.marker = "shared";
                         const arg = args[0];
 
-                        if (arg === undefined || arg.type === "identifier") {
+                        if (arg === undefined) {
                             return undefined;
                         }
 

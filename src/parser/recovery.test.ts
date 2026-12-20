@@ -21,6 +21,7 @@ import {
     text,
     varKey,
     variable,
+    word,
 } from "../../test/nodes.ts";
 import type { Statement } from "./ast.d.ts";
 
@@ -397,6 +398,24 @@ describe("Error recovery", () => {
                 0,
             ),
         );
+    });
+
+    test("recovers after an invalid character following a word", () => {
+        const { document, diagnostics } = parseRecovering("@f foo$bar\nnext = 1");
+
+        expect(document.body).toStrictEqual([
+            directive("@f", [word("foo", 3)], 0),
+            keyValue(keyPath([identifier("next", 11)], 11), "=", int(1, 18), 11),
+        ]);
+        expect(
+            diagnostics.map(({ code, reason, loc }) => [code, reason, loc?.offset]),
+        ).toStrictEqual([
+            [
+                "syntax.unexpected",
+                "Expected whitespace or a delimiter after the word but found `$`",
+                6,
+            ],
+        ]);
     });
 
     test("recovers after a name that is not a value", () => {

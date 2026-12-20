@@ -12,5 +12,11 @@ export declare class Lexer {
 
     nextToken(): Token;
 
+    /**
+     * Reads the next token in a directive argument position, where unquoted words are `Word`
+     * tokens. On its own, `nextToken` never returns `Word`.
+     */
+    nextArgumentToken(): Token;
+
     tokenize(): TokenizeResult;
 }

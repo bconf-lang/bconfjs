@@ -1569,6 +1569,7 @@ describe("Allowed characters", () => {
     // The rules as the spec words them, so they do not repeat the ranges in the lexer.
     const notInIdentifiers =
         /[\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}"#$'(),./:;<=>?@[\\\]`{|}]/u;
+    const notInWords = /[\p{Cc}\p{White_Space}\p{Default_Ignorable_Code_Point}"$'(),;[\\\]`{|}]/u;
     const notInStrings = /[\p{Cc}"\\]/u;
     const notInRawSingle = /[\p{Cc}']/u;
     const notInComments = /[^\P{Cc}\t]/u;
@@ -1599,6 +1600,25 @@ describe("Allowed characters", () => {
 
         expected.push(t("EOF", "", offset));
         expectTokens(rejected.map((char) => `a${char}`).join(""), expected);
+    });
+
+    test("a word allows every character the spec does not exclude", () => {
+        // Put `>` first so the `=` before it cannot form `=>` in the middle.
+        const content = `>${characters
+            .filter((char) => !notInWords.test(char) && char !== ">")
+            .join("")}`;
+        const lexer = new Lexer(content, { recover: false });
+
+        expect(lexer.nextArgumentToken()).toStrictEqual(t("Word", content, 0));
+        expect(lexer.nextToken()).toStrictEqual(t("EOF", "", content.length));
+    });
+
+    test("a word ends before =>", () => {
+        const lexer = new Lexer("a=>b", { recover: false });
+
+        expect(lexer.nextArgumentToken()).toStrictEqual(t("Word", "a", 0));
+        expect(lexer.nextToken()).toStrictEqual(t("Arrow", "=>", 1));
+        expect(lexer.nextToken()).toStrictEqual(t("Identifier", "b", 3));
     });
 
     test("a string allows every character except control characters, quotes and backslashes", () => {

@@ -8,7 +8,6 @@
  *   DocumentNode,
  *   Expression,
  *   FloatLiteralNode,
- *   IdentifierNode,
  *   IntLiteralNode,
  *   KeyComponent,
  *   ModifierNode,
@@ -17,7 +16,8 @@
  *   Statement,
  *   StringLiteralNode,
  *   VariableKeyComponent,
- *   VariablePathNode
+ *   VariablePathNode,
+ *   WordNode
  * } from "../parser/ast.d.ts"
  * @import {
  *   Call,
@@ -31,7 +31,13 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { toInteger } from "../lexer/utils.js";
+import {
+    isFloatNumberSource,
+    parseIntegerLiteral,
+    parseNumericLiteral,
+    toInteger,
+    VALID_NUMBER_REGEX,
+} from "../lexer/utils.js";
 import { parseKeyPath } from "../parser/parser.js";
 import { Scope, Source } from "./scope.js";
 import {
@@ -108,12 +114,14 @@ export async function evaluateStatements(statements, scope) {
  * Evaluates an expression. The result is only a promise if something in it can wait, because a
  * promise for every value would make evaluation several times slower.
  *
- * @param {Expression} node
+ * @param {Expression | WordNode} node
  * @param {Scope} scope
  * @returns {MaybePromise<Value>}
  */
 export function evaluate(node, scope) {
     switch (node.type) {
+        case "word":
+            return evaluateWord(node, scope);
         case "string":
             // Most strings are only text. Returning it directly avoids a promise for each one.
             return node.chunks.length === 1 && node.chunks[0]?.type === "textChunk"
@@ -142,6 +150,52 @@ export function evaluate(node, scope) {
         default:
             throw unsupportedType("unsupported type", node, scope);
     }
+}
+
+/**
+ * Gives a word its value when its text is a valid number, boolean, or null.
+ *
+ * @param {WordNode} node
+ * @param {Scope} scope
+ * @returns {Value}
+ */
+function evaluateWord(node, scope) {
+    const { text } = node;
+
+    switch (text) {
+        case "true":
+            return true;
+        case "false":
+            return false;
+        case "null":
+            return null;
+    }
+
+    if (!VALID_NUMBER_REGEX.test(text)) {
+        throw new BconfError(
+            "eval.type-mismatch",
+            `Expected a value but found word ${quoteLiteral(text)}`,
+            { loc: scope.at(node) },
+        );
+    }
+
+    if (isFloatNumberSource(text)) {
+        const value = parseNumericLiteral(text);
+        if (Number.isFinite(value)) {
+            return new FloatValue(value);
+        }
+    } else {
+        const value = parseIntegerLiteral(text);
+        if (value !== undefined) {
+            return value;
+        }
+    }
+
+    throw new BconfError(
+        "syntax.number-out-of-range",
+        `Numeric word ${quoteLiteral(text)} is out of range`,
+        { loc: scope.at(node) },
+    );
 }
 
 /**
@@ -382,7 +436,7 @@ async function evaluateDirectiveStatement(node, scope) {
 /**
  * Evaluates a node that comes from a custom function. A document becomes a block.
  *
- * @param {Expression | DocumentNode} node
+ * @param {Expression | WordNode | DocumentNode} node
  * @param {ModifierNode | DirectiveNode} call
  * @param {Scope} scope
  * @returns {Promise<Value>}
@@ -671,8 +725,8 @@ function missingSegment(value, segment, scope) {
  *
  * @param {string} text
  * @param {Call} call
- * @param {Expression | SpreadNode | IdentifierNode} [written] Argument the path came from. If it is
- *   a string literal, an error points at the invalid character in it.
+ * @param {Expression | SpreadNode | WordNode} [written] Argument the path came from. If it is a
+ *   string literal, an error points at the invalid character in it.
  * @returns {Promise<Value | undefined>}
  */
 export async function lookup(text, { node, scope }, written) {

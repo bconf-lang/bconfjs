@@ -13,6 +13,7 @@ export type TokenType =
     // be INTEGER DOT FLOAT
     | "Float"
     | "Identifier"
+    | "Word" // An unquoted directive argument
     | "Variable" // $name
     | "Directive" // @directive
     | "AssignOp" // =

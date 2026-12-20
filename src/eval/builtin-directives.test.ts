@@ -618,7 +618,7 @@ describe("Built-in directives", () => {
             });
 
             test.each([
-                ["@import foo", "@import argument 1 must be a string path but found an identifier"],
+                ["@import foo", "@import argument 1 must be a string path but found word `foo`"],
                 [
                     '$s = { $host }\n@import "./config.bconf" $s',
                     "@import argument 2 must be a block but found a value of type `variable`",

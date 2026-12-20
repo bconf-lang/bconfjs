@@ -5,10 +5,10 @@ import type {
     DocumentNode,
     Expression,
     FloatLiteralNode,
-    IdentifierNode,
     IntLiteralNode,
     NullLiteralNode,
     StringLiteralNode,
+    WordNode,
 } from "../parser/ast.d.ts";
 import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
 
@@ -67,10 +67,10 @@ export type FunctionContext = {
     fail(message: string, opts?: { related?: RelatedInformation[]; cause?: unknown }): never;
     /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
     lookup(path: string): Promise<ResolvedValue | undefined>;
-    /** Evaluates an expression or document and returns the evaluated node. */
-    evaluate(node: Expression | DocumentNode): Promise<EvaluatedValue>;
-    /** Evaluates an expression or document and returns the plain value. */
-    resolve(node: Expression | DocumentNode): Promise<ResolvedValue>;
+    /** Evaluates an expression, word, or document and returns the evaluated node. */
+    evaluate(node: Expression | WordNode | DocumentNode): Promise<EvaluatedValue>;
+    /** Evaluates an expression, word, or document and returns the plain value. */
+    resolve(node: Expression | WordNode | DocumentNode): Promise<ResolvedValue>;
     /** Converts a plain value to an evaluated node that starts at the call location. */
     toNode(value: ResolvedValue): EvaluatedValue;
 };
@@ -96,7 +96,7 @@ export type DirectiveResult = EvaluatedValue | DocumentNode | undefined;
  * calling scope, but it cannot be one itself.
  */
 export type DirectiveFn = (
-    args: (IdentifierNode | Expression)[],
+    args: (WordNode | Expression)[],
     ctx: FunctionContext,
 ) => MaybePromise<DirectiveResult>;
 

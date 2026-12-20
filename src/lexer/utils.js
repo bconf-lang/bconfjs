@@ -84,3 +84,108 @@ export function toInteger(value) {
     const integer = BigInt(value);
     return BigInt.asIntN(64, integer) === integer ? integer : undefined;
 }
+
+/**
+ * @param {number} codepoint
+ * @returns {boolean}
+ */
+export function isWordChar(codepoint) {
+    return (
+        codepoint === 0x23 /** #  */ ||
+        codepoint === 0x2e /** . */ ||
+        codepoint === 0x2f /** / */ ||
+        codepoint === 0x3a /** : */ ||
+        (codepoint >= 0x3c /** < */ && codepoint <= 0x40) /** @ */ ||
+        isIdentifierChar(codepoint)
+    );
+}
+
+/**
+ * Whether a word starts at `offset`. `@` starts a directive, `=`, `?=`, and `...` cannot start a
+ * word, and `//` starts a comment.
+ *
+ * @param {string} source
+ * @param {number} offset
+ * @returns {boolean}
+ */
+export function isWordStart(source, offset) {
+    const char = source.codePointAt(offset);
+
+    if (char === undefined || !isWordChar(char)) {
+        return false;
+    }
+
+    switch (char) {
+        case 0x40: // @
+        case 0x3d: // =
+            return false;
+        case 0x3f: // ?
+            return source.codePointAt(offset + 1) !== 0x3d;
+        case 0x2e: // .
+            return !(
+                source.codePointAt(offset + 1) === 0x2e && source.codePointAt(offset + 2) === 0x2e
+            );
+        case 0x2f: // /
+            return source.codePointAt(offset + 1) !== 0x2f;
+        default:
+            return true;
+    }
+}
+
+/**
+ * The offset just past the word characters starting at `offset`, stopping before `=>`.
+ *
+ * @param {string} source
+ * @param {number} offset
+ * @returns {number}
+ */
+export function wordEnd(source, offset) {
+    let index = offset;
+
+    while (index < source.length) {
+        const char = source.codePointAt(index) ?? 0;
+        if (char === 0x3d && source.charCodeAt(index + 1) === 0x3e) {
+            break;
+        }
+        if (!isWordChar(char)) {
+            break;
+        }
+        index += char > 0xffff ? 2 : 1;
+    }
+
+    return index;
+}
+
+/**
+ * Whether a word can end at `offset`: at the end of the source, before whitespace, or before a
+ * delimiter (`,`, `;`, `)`, `]`, `}`, `|`, or `=>`).
+ *
+ * @param {string} source
+ * @param {number} offset
+ * @returns {boolean}
+ */
+export function endsWord(source, offset) {
+    const char = source.codePointAt(offset);
+
+    if (char === undefined || char === 0x20 || char === 0x09 || char === 0x0a) {
+        return true;
+    }
+
+    if (char === 0x0d) {
+        return source.codePointAt(offset + 1) === 0x0a;
+    }
+
+    switch (char) {
+        case 0x2c: // ,
+        case 0x3b: // ;
+        case 0x29: // )
+        case 0x5d: // ]
+        case 0x7d: // }
+        case 0x7c: // |
+            return true;
+        case 0x3d: // =
+            return source.codePointAt(offset + 1) === 0x3e;
+        default:
+            return false;
+    }
+}

@@ -6,6 +6,7 @@ import type {
     IndexKeyComponent,
     ModifierNode,
     VariableKeyComponent,
+    WordNode,
 } from "../parser/ast.d.ts";
 import type { Scope } from "./scope.js";
 import type { EvaluatedValue, MaybePromise } from "./types.d.ts";
@@ -45,6 +46,6 @@ export type InternalModifierFn = (args: Value[], call: Call) => MaybePromise<Val
  * returned unevaluated, so its dynamic parts are resolved in the scope of the call.
  */
 export type InternalDirectiveFn = (
-    args: (IdentifierNode | Expression)[],
+    args: (WordNode | Expression)[],
     call: Call,
 ) => MaybePromise<BlockValue | EvaluatedValue | DocumentNode | undefined>;

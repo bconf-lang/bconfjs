@@ -52,6 +52,10 @@
         "./parser": {
             "types": "./src/parser/index.d.ts",
             "default": "./src/parser/index.js"
+        },
+        "./types": {
+            "types": "./src/types/index.d.ts",
+            "default": "./src/types/index.js"
         }
     },
     "scripts": {

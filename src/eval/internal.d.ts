@@ -59,55 +59,22 @@ export type InternalDirective = {
 /** An integer, or a float in its wrapper. */
 export type NumberValue = number | bigint | FloatValue;
 
-/** A type that lists allowed values, such as `@type string : ("dev" | "prod")`. */
-export type ScalarType = {
-    kind: "string" | "number" | "int" | "float" | "boolean";
-    /** The length of a string, or the value of a number. Always `null` for a boolean. */
-    min: NumberValue | null;
-    max: NumberValue | null;
-    values: Value[] | null;
-};
-
-export type AnyType = { kind: "any"; values: TypeDesc[] | null };
-
-export type ArrayType = {
-    kind: "array";
-    min: NumberValue | null;
-    max: NumberValue | null;
-    items: TypeDesc[];
-    rest: TypeDesc;
-};
-
-export type BlockType = {
-    kind: "block";
-    keys: Map<string, TypeDesc>;
-    optional: Set<string>;
-    patterns: PatternKey[];
-};
-
-/** Text, or a type of the kind `string`, for each part of a pattern key. */
-export type PatternKey = { key: (string | ScalarType)[]; type: TypeDesc };
-
-export type FunctionType = {
-    kind: "modifier" | "directive";
-    name: string | null;
-    desc: string | null;
-    params: Param[];
-    rest: Param | null;
-    returns: TypeDesc;
-    /** Always `false` for a modifier. */
-    discardable: boolean;
-};
-
-/** A parameter of a modifier or directive. `optional` is always `false` for `rest`. */
-export type Param = { name: string | null; desc: string | null; type: TypeDesc; optional: boolean };
-
-export type MarkerType = { kind: "null" | "self" | "word" | "void" };
-
-/** What `@type` describes, read from type data or a layout. */
-export type TypeDesc = AnyType | ScalarType | ArrayType | BlockType | FunctionType | MarkerType;
-
-export type TypeKind = TypeDesc["kind"];
+/** The kind of a type, which is the value of its `kind` detail. */
+export type TypeKind =
+    | "any"
+    | "string"
+    | "number"
+    | "int"
+    | "float"
+    | "boolean"
+    | "null"
+    | "self"
+    | "word"
+    | "void"
+    | "array"
+    | "block"
+    | "modifier"
+    | "directive";
 
 /**
  * Where a type is written, which decides the kinds it can have. `type` is the first argument of

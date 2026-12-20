@@ -9,25 +9,19 @@
  *   WordNode
  * } from "../parser/ast.d.ts"
  * @import {
- *   ArrayType,
- *   BlockType,
  *   Call,
- *   FunctionType,
- *   InternalDirectiveFn,
  *   NumberValue,
- *   Param,
- *   PatternKey,
- *   ScalarType,
- *   TypeDesc,
  *   TypeKind,
  *   TypePosition,
  *   Value
  * } from "./internal.d.ts"
+ * @import {FunctionContext} from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { evaluate, evaluateStatements } from "./evaluate.js";
+import { internalCall } from "./functions.js";
 import { Scope } from "./scope.js";
 import {
     ArrayValue,
@@ -81,28 +75,44 @@ const POSITION_NAMES = new Map([
     ["returns", "a type that describes a value, or `void`"],
 ]);
 
-/** @type {TypeDesc} */
-const ANY = { kind: "any", values: null };
+/** @type {BlockValue} */
+const ANY_DATA = freeze(
+    new BlockValue(
+        new Map([
+            ["kind", "any"],
+            ["values", null],
+        ]),
+    ),
+);
 
-/** @type {TypeDesc} */
-const VOID = { kind: "void" };
+/** @type {BlockValue} */
+const VOID_DATA = freeze(new BlockValue(new Map([["kind", "void"]])));
 
 /**
- * Types read from type data. Only frozen blocks are added, because they never change.
+ * Frozen type data blocks that are already validated.
  *
- * @type {WeakMap<BlockValue, TypeDesc>}
+ * @type {WeakSet<BlockValue>}
  */
-const described = new WeakMap();
+const validated = new WeakSet();
 
-/** @type {WeakMap<TypeDesc, BlockValue>} */
-const dataOf = new WeakMap();
+/** @type {Map<TypeKind, BlockValue>} */
+const DEFAULTS = new Map([
+    ["any", ANY_DATA],
+    ["void", VOID_DATA],
+]);
+
+validated.add(ANY_DATA);
+validated.add(VOID_DATA);
 
 /**
  * `@type <type> [: layout]`
  *
- * @type {InternalDirectiveFn}
+ * @param {(WordNode | Expression)[]} args
+ * @param {FunctionContext} context
+ * @returns {Promise<BlockValue>}
  */
-export async function typeDirective(args, call) {
+export async function typeDirective(args, context) {
+    const call = internalCall(context);
     const { type, used } = await readTypeArgs(args, call);
     const extra = args[used];
 
@@ -114,26 +124,26 @@ export async function typeDirective(args, call) {
         );
     }
 
-    return toData(type);
+    return type;
 }
 
 /**
- * Reads `<type> [: layout]` from the start of the arguments of `@type` or `@schema`.
+ * Reads `<type> [: layout]` from the start of the arguments of `@type`.
  *
  * @param {(WordNode | Expression)[]} args
  * @param {Call} call
- * @returns {Promise<{ type: TypeDesc; used: number }>}
+ * @returns {Promise<{ type: BlockValue; used: number }>}
  */
 async function readTypeArgs(args, call) {
     const [base, colon, layout] = args;
     const { scope } = call;
-    /** @type {TypeDesc} */
+    /** @type {BlockValue} */
     let type;
 
     if (base?.type === "word" && isKind(base.text)) {
-        type = defaultType(base.text);
+        type = defaultTypeData(base.text);
     } else if (base?.type === "variable") {
-        type = readTypeData(await evaluate(base, scope), "type", call, base);
+        type = validateTypeData(await evaluate(base, scope), "type", call, base);
     } else {
         const found = base === undefined ? "nothing" : describeArgument(base);
         throw invalidType(
@@ -147,25 +157,29 @@ async function readTypeArgs(args, call) {
         return { type, used: 1 };
     }
 
+    const kind = kindOf(type);
+    /** @type {BlockValue} */
+    let candidate;
+
     switch (layout?.type) {
         case "block":
-            type =
-                type.kind === "block"
+            candidate =
+                kind === "block"
                     ? await readBlockLayout(type, layout, call, scope)
                     : await readDetailsLayout(type, layout, call);
             break;
         case "resolver":
-            type = await readValuesShortForm(type, layout, call, scope);
+            candidate = await readValuesShortForm(type, layout, call, scope);
             break;
         case "array":
-            if (type.kind !== "array") {
+            if (kind !== "array") {
                 throw invalidType(
                     call,
-                    `Expected a block or resolver as the layout of ${describeKind(type.kind)} but found an array`,
+                    `Expected a block or resolver as the layout of ${describeKind(kind)} but found an array`,
                     layout,
                 );
             }
-            type = await readItemsShortForm(type, layout, call, scope);
+            candidate = await readItemsShortForm(type, layout, call, scope);
             break;
         default:
             throw invalidType(
@@ -177,8 +191,7 @@ async function readTypeArgs(args, call) {
             );
     }
 
-    validate(type, call, layout);
-    return { type, used: 3 };
+    return { type: validateTypeData(candidate, "type", call, layout), used: 3 };
 }
 
 /**
@@ -189,92 +202,93 @@ async function readTypeArgs(args, call) {
  * @param {TypePosition} position
  * @param {Call} call
  * @param {Scope} scope
- * @returns {Promise<TypeDesc>}
+ * @returns {Promise<BlockValue>}
  */
 async function readTypeExpression(node, position, call, scope) {
-    /** @type {TypeDesc} */
+    /** @type {BlockValue} */
     let type;
 
     switch (node.type) {
-        case "string":
-            type = { kind: "string", min: null, max: null, values: [plainText(node, call)] };
+        case "string": {
+            const entries = defaultEntries("string");
+            entries.set("values", new ArrayValue([plainText(node, call)]));
+            type = new BlockValue(entries);
             break;
+        }
         case "int":
         case "float":
-        case "boolean":
-            type = { kind: node.type, min: null, max: null, values: [await evaluate(node, scope)] };
+        case "boolean": {
+            const entries = defaultEntries(node.type);
+            entries.set("values", new ArrayValue([await evaluate(node, scope)]));
+            type = new BlockValue(entries);
             break;
+        }
         case "null":
-            type = { kind: "null" };
+            type = new BlockValue(defaultEntries("null"));
             break;
         case "block":
-            type = await readBlockLayout(
-                { kind: "block", keys: new Map(), optional: new Set(), patterns: [] },
-                node,
-                call,
-                scope,
-            );
+            type = await readBlockLayout(defaultCandidate("block"), node, call, scope);
             break;
         case "array":
-            type = await readItemsShortForm(
-                { kind: "array", min: null, max: null, items: [], rest: ANY },
-                node,
-                call,
-                scope,
-            );
+            type = await readItemsShortForm(defaultCandidate("array"), node, call, scope);
             break;
         case "resolver": {
             const types = await readBranches(node, call, scope);
-            type = types.length === 1 ? /** @type {TypeDesc} */ (types[0]) : union(types);
+            type = types.length === 1 ? /** @type {BlockValue} */ (types[0]) : union(types);
             break;
         }
         default:
-            return readTypeData(await evaluate(node, scope), position, call, node);
+            return validateTypeData(await evaluate(node, scope), position, call, node);
     }
 
-    validate(type, call, node);
-    checkPosition(type, position, call, node);
-    return type;
+    return validateTypeData(type, position, call, node);
 }
 
 /**
  * The most specific type that matches what any of the types match.
  *
- * @param {TypeDesc[]} types
- * @returns {TypeDesc}
+ * @param {BlockValue[]} types
+ * @returns {BlockValue}
  */
 function union(types) {
     if (types.every(isValueList)) {
-        const kinds = new Set(types.map(({ kind }) => kind));
+        const kinds = new Set(types.map(kindOf));
         const [kind] = kinds;
         const merged =
             kinds.size === 1
                 ? kind
-                : [...kinds].every((k) => NUMBER_KINDS.has(k))
+                : [...kinds].every((candidate) => NUMBER_KINDS.has(candidate))
                   ? "number"
                   : undefined;
 
         if (merged !== undefined) {
-            return {
-                kind: merged,
-                min: null,
-                max: null,
-                values: types.flatMap(({ values }) => values ?? []),
-            };
+            const entries = defaultEntries(merged);
+            /** @type {Value[]} */
+            const values = [];
+            for (const type of types) {
+                const list = type.entries.get("values");
+                if (list instanceof ArrayValue) {
+                    values.push(...list.items);
+                }
+            }
+            entries.set("values", new ArrayValue(values));
+            return new BlockValue(entries);
         }
     }
 
-    return { kind: "any", values: types };
+    const entries = defaultEntries("any");
+    entries.set("values", new ArrayValue(types));
+    return new BlockValue(entries);
 }
 
 /**
  * @param {ResolverNode} node
  * @param {Call} call
  * @param {Scope} scope
- * @returns {Promise<TypeDesc[]>}
+ * @returns {Promise<BlockValue[]>}
  */
 async function readBranches(node, call, scope) {
-    /** @type {TypeDesc[]} */
+    /** @type {BlockValue[]} */
     const types = [];
 
     for (const { condition, value } of node.branches) {
@@ -295,23 +309,26 @@ async function readBranches(node, call, scope) {
 /**
  * `@type <type> : ("a" | "b")`
  *
- * @param {TypeDesc} base
+ * @param {BlockValue} base
  * @param {ResolverNode} node
  * @param {Call} call
  * @param {Scope} scope
- * @returns {Promise<TypeDesc>}
+ * @returns {Promise<BlockValue>}
  */
 async function readValuesShortForm(base, node, call, scope) {
     const types = await readBranches(node, call, scope);
+    const kind = kindOf(base);
+    const entries = new Map(base.entries);
 
-    if (base.kind === "any") {
-        return { kind: "any", values: types };
+    if (kind === "any") {
+        entries.set("values", new ArrayValue(types));
+        return new BlockValue(entries);
     }
 
-    if (!isScalar(base)) {
+    if (!isScalarKind(kind)) {
         throw invalidType(
             call,
-            `Expected a block as the layout of ${describeKind(base.kind)} but found a resolver`,
+            `Expected a block as the layout of ${describeKind(kind)} but found a resolver`,
             node,
         );
     }
@@ -327,25 +344,30 @@ async function readValuesShortForm(base, node, call, scope) {
             );
         }
 
-        values.push(...(type.values ?? []));
+        const list = type.entries.get("values");
+        if (list instanceof ArrayValue) {
+            values.push(...list.items);
+        }
     }
 
-    return { ...base, values };
+    entries.set("values", new ArrayValue(values));
+    return new BlockValue(entries);
 }
 
 /**
  * `@type array : [@type int, ...@type string]`
  *
- * @param {ArrayType} base
+ * @param {BlockValue} base
  * @param {ArrayLiteralNode} node
  * @param {Call} call
  * @param {Scope} scope
- * @returns {Promise<ArrayType>}
+ * @returns {Promise<BlockValue>}
  */
 async function readItemsShortForm(base, node, call, scope) {
-    /** @type {TypeDesc[]} */
+    /** @type {Value[]} */
     const items = [];
-    let rest = VOID;
+    /** @type {BlockValue} */
+    let rest = VOID_DATA;
 
     for (const [index, item] of node.values.entries()) {
         if (item.type !== "spread") {
@@ -364,22 +386,40 @@ async function readItemsShortForm(base, node, call, scope) {
         rest = await readTypeExpression(item.source, "rest", call, scope);
     }
 
-    return { ...base, items, rest };
+    const entries = new Map(base.entries);
+    entries.set("items", new ArrayValue(items));
+    entries.set("rest", rest);
+    return new BlockValue(entries);
 }
 
 /**
  * Reads the layout of a block type, which describes its keys.
  *
- * @param {BlockType} base
+ * @param {BlockValue} base
  * @param {BlockLiteralNode} node
  * @param {Call} call
  * @param {Scope} scope
- * @returns {Promise<BlockType>}
+ * @returns {Promise<BlockValue>}
  */
 async function readBlockLayout(base, node, call, scope) {
-    const keys = new Map(base.keys);
-    const optional = new Set(base.optional);
-    const patterns = base.patterns.slice();
+    const baseKeys = blockEntry(base, "keys");
+    const keys = new Map(baseKeys.entries);
+    /** @type {Set<string>} */
+    const optional = new Set();
+    const optionalList = base.entries.get("optional");
+    if (optionalList instanceof ArrayValue) {
+        for (const name of optionalList.items) {
+            if (typeof name === "string") {
+                optional.add(name);
+            }
+        }
+    }
+    /** @type {Value[]} */
+    const patterns = [];
+    const patternList = base.entries.get("patterns");
+    if (patternList instanceof ArrayValue) {
+        patterns.push(...patternList.items);
+    }
 
     for (const statement of node.body) {
         const segment = statement.type === "keyValue" ? statement.path.segments : [];
@@ -419,12 +459,14 @@ async function readBlockLayout(base, node, call, scope) {
 
             const pattern = await readPattern(key, call, scope);
             const type = await readTypeExpression(statement.value, "value", call, scope);
-            const index = patterns.findIndex((existing) => samePattern(existing.key, pattern));
+            const index = patterns.findIndex((existing) =>
+                samePattern(patternKeyParts(existing), pattern),
+            );
 
             if (index === -1) {
-                patterns.push({ key: pattern, type });
+                patterns.push(patternBlock(pattern, type));
             } else {
-                patterns[index] = { key: pattern, type };
+                patterns[index] = patternBlock(pattern, type);
             }
             continue;
         }
@@ -442,17 +484,36 @@ async function readBlockLayout(base, node, call, scope) {
         }
     }
 
-    return { kind: "block", keys, optional, patterns };
+    /** @type {Map<string, Value>} */
+    const entries = new Map();
+    entries.set("kind", "block");
+    entries.set("keys", new BlockValue(keys));
+    entries.set("optional", new ArrayValue(Array.from(optional)));
+    entries.set("patterns", new ArrayValue(patterns));
+    return new BlockValue(entries);
+}
+
+/**
+ * @param {(string | BlockValue)[]} key
+ * @param {BlockValue} type
+ * @returns {BlockValue}
+ */
+function patternBlock(key, type) {
+    /** @type {Map<string, Value>} */
+    const entries = new Map();
+    entries.set("key", new ArrayValue(key));
+    entries.set("type", type);
+    return new BlockValue(entries);
 }
 
 /**
  * @param {StringLiteralNode} node
  * @param {Call} call
  * @param {Scope} scope
- * @returns {Promise<PatternKey["key"]>}
+ * @returns {Promise<(string | BlockValue)[]>}
  */
 async function readPattern(node, call, scope) {
-    /** @type {PatternKey["key"]} */
+    /** @type {(string | BlockValue)[]} */
     const parts = [];
     let text = "";
 
@@ -463,10 +524,11 @@ async function readPattern(node, call, scope) {
             text += chunk.value;
         } else if (chunk.type === "embeddedValueChunk") {
             const type = await readTypeExpression(chunk.value, "value", call, scope);
-            if (type.kind !== "string") {
+            const kind = kindOf(type);
+            if (kind !== "string") {
                 throw invalidType(
                     call,
-                    `Expected a type of the kind \`string\` in a pattern key but found ${describeKind(type.kind)}`,
+                    `Expected a type of the kind \`string\` in a pattern key but found ${describeKind(kind)}`,
                     chunk,
                 );
             }
@@ -491,14 +553,15 @@ async function readPattern(node, call, scope) {
 /**
  * Reads the layout of every type except a block, which is a block of its details.
  *
- * @param {TypeDesc} base
+ * @param {BlockValue} base
  * @param {BlockLiteralNode} node
  * @param {Call} call
- * @returns {Promise<TypeDesc>}
+ * @returns {Promise<BlockValue>}
  */
 async function readDetailsLayout(base, node, call) {
-    const type = { ...base };
-    const details = DETAILS.get(type.kind) ?? [];
+    const kind = kindOf(base);
+    const details = DETAILS.get(kind) ?? [];
+    const entries = new Map(base.entries);
     const scope = new Scope(new BlockValue(), call.scope, call.scope.source);
     /** @type {Set<string>} */
     const assigned = new Set();
@@ -516,10 +579,10 @@ async function readDetailsLayout(base, node, call) {
 
             for (const [name, entry] of freeze(value).entries) {
                 if (!details.includes(name)) {
-                    throw unknownDetail(type.kind, name, call, statement);
+                    throw unknownDetail(kind, name, call, statement);
                 }
 
-                setDetail(type, name, entry, call, statement);
+                entries.set(name, entry);
                 assigned.add(name);
             }
             continue;
@@ -545,7 +608,7 @@ async function readDetailsLayout(base, node, call) {
 
         const name = key.type === "identifier" ? key.name : plainText(key, call);
         if (!details.includes(name)) {
-            throw unknownDetail(type.kind, name, call, key);
+            throw unknownDetail(kind, name, call, key);
         }
 
         if (statement.op === "?=" && assigned.has(name)) {
@@ -555,47 +618,49 @@ async function readDetailsLayout(base, node, call) {
 
         const { value } = statement;
         if (value === null) {
-            setDetail(type, name, true, call, key);
+            entries.set(name, true);
         } else if (
             value.type === "array" &&
-            (name === "items" || name === "params" || (name === "values" && type.kind === "any"))
+            (name === "items" || name === "params" || (name === "values" && kind === "any"))
         ) {
-            await readListDetail(type, name, value, call, scope);
-        } else if (name === "returns" && isFunction(type)) {
-            type.returns = await readTypeExpression(
-                value,
-                type.kind === "directive" ? "returns" : "value",
-                call,
-                scope,
+            entries.set(name, await readListDetail(kind, name, value, call, scope));
+        } else if (name === "returns" && isFunctionKind(kind)) {
+            entries.set(
+                name,
+                await readTypeExpression(
+                    value,
+                    kind === "directive" ? "returns" : "value",
+                    call,
+                    scope,
+                ),
             );
-        } else if (name === "rest" && type.kind === "array") {
-            type.rest = await readTypeExpression(value, "rest", call, scope);
-        } else if (name === "rest" && isFunction(type) && value.type === "block") {
-            type.rest = await readParamLayout(value, type.kind, false, call, scope);
+        } else if (name === "rest" && kind === "array") {
+            entries.set(name, await readTypeExpression(value, "rest", call, scope));
+        } else if (name === "rest" && isFunctionKind(kind) && value.type === "block") {
+            entries.set(name, await readParamLayout(value, kind, false, call, scope));
         } else {
-            setDetail(type, name, await evaluate(value, scope), call, value);
+            entries.set(name, await evaluate(value, scope));
         }
     }
 
-    return type;
+    return new BlockValue(entries);
 }
 
 /**
  * Reads `items`, `params`, or the `values` of `any` from an array literal, whose items are types or
  * parameters written in place.
  *
- * @param {TypeDesc} type
+ * @param {TypeKind} kind
  * @param {string} name
  * @param {ArrayLiteralNode} node
  * @param {Call} call
  * @param {Scope} scope
- * @returns {Promise<void>}
+ * @returns {Promise<ArrayValue>}
  */
-async function readListDetail(type, name, node, call, scope) {
-    /** @type {TypeDesc[]} */
-    const types = [];
-    /** @type {Param[]} */
-    const params = [];
+async function readListDetail(kind, name, node, call, scope) {
+    /** @type {Value[]} */
+    const values = [];
+    const params = isFunctionKind(kind);
 
     for (const item of node.values) {
         if (item.type === "spread") {
@@ -608,46 +673,34 @@ async function readListDetail(type, name, node, call, scope) {
                 );
             }
 
-            for (const entry of freeze(value).items) {
-                if (isFunction(type)) {
-                    params.push(readParamData(entry, type.kind, true, call, item));
-                } else {
-                    types.push(readTypeData(entry, "value", call, item));
-                }
-            }
-        } else if (isFunction(type)) {
-            params.push(
+            values.push(...freeze(value).items);
+        } else if (params) {
+            values.push(
                 item.type === "block"
-                    ? await readParamLayout(item, type.kind, true, call, scope)
-                    : readParamData(await evaluate(item, scope), type.kind, true, call, item),
+                    ? await readParamLayout(item, kind, true, call, scope)
+                    : await evaluate(item, scope),
             );
         } else {
-            types.push(await readTypeExpression(item, "value", call, scope));
+            values.push(await readTypeExpression(item, "value", call, scope));
         }
     }
 
-    if (isFunction(type)) {
-        type.params = params;
-    } else if (type.kind === "array") {
-        type.items = types;
-    } else if (type.kind === "any") {
-        type.values = types;
-    }
+    return new ArrayValue(values);
 }
 
 /**
  * Reads a parameter written as a block literal, whose `type` is a type written in place.
  *
  * @param {BlockLiteralNode} node
- * @param {FunctionType["kind"]} kind
+ * @param {"modifier" | "directive"} kind
  * @param {boolean} canBeOptional `false` for `rest`
  * @param {Call} call
  * @param {Scope} scope
- * @returns {Promise<Param>}
+ * @returns {Promise<BlockValue>}
  */
 async function readParamLayout(node, kind, canBeOptional, call, scope) {
-    /** @type {Param} */
-    const param = { name: null, desc: null, type: ANY, optional: false };
+    /** @type {Map<string, Value>} */
+    const entries = new Map();
     const inner = new Scope(new BlockValue(), scope, scope.source);
     /** @type {Set<string>} */
     const assigned = new Set();
@@ -655,7 +708,18 @@ async function readParamLayout(node, kind, canBeOptional, call, scope) {
     for (const statement of node.body) {
         if (statement.type === "spread") {
             const value = await evaluate(statement.source, inner);
-            readParamData(value, kind, canBeOptional, call, statement, param, assigned);
+            if (!(value instanceof BlockValue)) {
+                throw invalidType(
+                    call,
+                    `Expected a parameter block but found ${describeValue(value)}`,
+                    statement,
+                );
+            }
+
+            for (const [name, entry] of value.entries) {
+                entries.set(name, entry);
+                assigned.add(name);
+            }
             continue;
         }
 
@@ -697,113 +761,95 @@ async function readParamLayout(node, kind, canBeOptional, call, scope) {
 
         const { value } = statement;
         if (name === "type" && value !== null) {
-            param.type = await readTypeExpression(
-                value,
-                kind === "directive" ? "param" : "value",
-                call,
-                inner,
+            entries.set(
+                "type",
+                await readTypeExpression(
+                    value,
+                    kind === "directive" ? "param" : "value",
+                    call,
+                    inner,
+                ),
             );
         } else {
-            setParamDetail(
-                param,
-                name,
-                value === null ? true : await evaluate(value, inner),
-                kind,
-                call,
-                value ?? statement,
-            );
+            entries.set(name, value === null ? true : await evaluate(value, inner));
         }
     }
 
-    return param;
+    return new BlockValue(entries);
 }
 
 /**
- * Reads a type from type data, which can come from `@type` or be written out by hand.
+ * Validates type data and fills in missing details with their defaults. Frozen data that is already
+ * validated is returned as it is.
  *
  * @param {Value} value
  * @param {TypePosition} position
  * @param {Call} call
  * @param {{ start: number }} at
- * @returns {TypeDesc}
+ * @returns {BlockValue}
  */
-function readTypeData(value, position, call, at) {
+function validateTypeData(value, position, call, at) {
     if (!(value instanceof BlockValue)) {
         throw invalidType(call, `Expected a type but found ${describeValue(value)}`, at);
     }
 
-    let type = described.get(value);
-    if (type === undefined) {
-        const kind = value.entries.get("kind");
-        if (typeof kind !== "string" || !isKind(kind)) {
-            throw invalidType(
-                call,
-                `Expected a type but found a block whose \`kind\` is ${
-                    kind === undefined
-                        ? "missing"
-                        : typeof kind === "string"
-                          ? quoteLiteral(kind)
-                          : describeValue(kind)
-                }`,
-                at,
-            );
-        }
-
-        const details = DETAILS.get(kind) ?? [];
-        type = defaultType(kind);
-
-        for (const [name, entry] of value.entries) {
-            if (name === "kind") {
-                continue;
-            }
-
-            if (!details.includes(name)) {
-                throw unknownDetail(kind, name, call, at);
-            }
-
-            setDetail(type, name, entry, call, at);
-        }
-
-        validate(type, call, at);
-        if (value.frozen) {
-            described.set(value, type);
-        }
+    if (value.frozen && validated.has(value)) {
+        checkPosition(value, position, call, at);
+        return value;
     }
 
-    checkPosition(type, position, call, at);
-    return type;
+    const kind = value.entries.get("kind");
+    if (typeof kind !== "string" || !isKind(kind)) {
+        throw invalidType(
+            call,
+            `Expected a type but found a block whose \`kind\` is ${
+                kind === undefined
+                    ? "missing"
+                    : typeof kind === "string"
+                      ? quoteLiteral(kind)
+                      : describeValue(kind)
+            }`,
+            at,
+        );
+    }
+
+    const details = DETAILS.get(kind) ?? [];
+    const entries = defaultEntries(kind);
+
+    for (const [name, entry] of value.entries) {
+        if (name === "kind") {
+            continue;
+        }
+
+        if (!details.includes(name)) {
+            throw unknownDetail(kind, name, call, at);
+        }
+
+        entries.set(name, normalizeDetail(kind, name, entry, call, at));
+    }
+
+    const data = freeze(new BlockValue(entries));
+    validateRules(data, kind, call, at);
+    checkPosition(data, position, call, at);
+    validated.add(data);
+    return data;
 }
 
 /**
- * Sets a detail from its value in type data.
+ * Checks one detail of type data and returns its normalized value.
  *
- * @param {TypeDesc} type
+ * @param {TypeKind} kind
  * @param {string} name
  * @param {Value} value
  * @param {Call} call
  * @param {{ start: number }} at
- * @returns {void}
+ * @returns {Value}
  */
-function setDetail(type, name, value, call, at) {
-    /**
-     * @param {string} expected
-     * @returns {BconfError}
-     */
-    const wrong = (expected) =>
-        invalidType(
-            call,
-            `Expected \`${name}\` to be ${expected} but found ${describeValue(value)}`,
-            at,
-        );
-
+function normalizeDetail(kind, name, value, call, at) {
     switch (name) {
         case "min":
         case "max": {
-            if (type.kind !== "array" && !isScalar(type)) {
-                return;
-            }
-
-            const counts = type.kind === "array" || type.kind === "string";
+            const counts = kind === "array" || kind === "string";
             const number = value instanceof FloatValue ? value.value : value;
             const valid =
                 value === null ||
@@ -812,206 +858,219 @@ function setDetail(type, name, value, call, at) {
                     : typeof number === "number" || typeof number === "bigint");
 
             if (!valid) {
-                throw wrong(counts ? "null or an integer of at least 0" : "null or a number");
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be ${
+                        counts ? "null or an integer of at least 0" : "null or a number"
+                    } but found ${describeValue(value)}`,
+                    at,
+                );
             }
 
-            type[name] = /** @type {NumberValue | null} */ (value);
-            return;
+            return value;
         }
         case "values":
             if (value !== null && !(value instanceof ArrayValue)) {
-                throw wrong(type.kind === "any" ? "null or an array of types" : "null or an array");
-            }
-
-            if (type.kind === "any") {
-                type.values =
-                    value === null
-                        ? null
-                        : value.items.map((item) => readTypeData(item, "value", call, at));
-            } else if (isScalar(type)) {
-                type.values = value === null ? null : value.items.slice();
-            }
-            return;
-        case "items":
-            if (!(value instanceof ArrayValue)) {
-                throw wrong("an array of types");
-            }
-
-            if (type.kind === "array") {
-                type.items = value.items.map((item) => readTypeData(item, "value", call, at));
-            }
-            return;
-        case "rest":
-            if (type.kind === "array") {
-                type.rest = readTypeData(value, "rest", call, at);
-            } else if (isFunction(type)) {
-                type.rest =
-                    value === null ? null : readParamData(value, type.kind, false, call, at);
-            }
-            return;
-        case "keys":
-            if (!(value instanceof BlockValue)) {
-                throw wrong("a block of types");
-            }
-
-            if (type.kind === "block") {
-                type.keys = new Map(
-                    Array.from(value.entries, ([key, entry]) => [
-                        key,
-                        readTypeData(entry, "value", call, at),
-                    ]),
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be ${
+                        kind === "any" ? "null or an array of types" : "null or an array"
+                    } but found ${describeValue(value)}`,
+                    at,
                 );
             }
-            return;
-        case "optional":
+
+            if (kind === "any") {
+                return value === null
+                    ? null
+                    : new ArrayValue(
+                          value.items.map((item) => validateTypeData(item, "value", call, at)),
+                      );
+            }
+
+            return value === null ? null : new ArrayValue(value.items.slice());
+        case "items":
+            if (!(value instanceof ArrayValue)) {
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be an array of types but found ${describeValue(value)}`,
+                    at,
+                );
+            }
+
+            return new ArrayValue(
+                value.items.map((item) => validateTypeData(item, "value", call, at)),
+            );
+        case "rest":
+            if (kind === "array") {
+                return validateTypeData(value, "rest", call, at);
+            }
+
+            if (kind !== "modifier" && kind !== "directive") {
+                return value;
+            }
+
+            return value === null ? null : validateParamData(value, kind, false, call, at);
+        case "keys":
+            if (!(value instanceof BlockValue)) {
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be a block of types but found ${describeValue(value)}`,
+                    at,
+                );
+            }
+
+            return new BlockValue(
+                new Map(
+                    Array.from(value.entries, ([key, entry]) => [
+                        key,
+                        validateTypeData(entry, "value", call, at),
+                    ]),
+                ),
+            );
+        case "optional": {
             if (
                 !(value instanceof ArrayValue) ||
                 !value.items.every((item) => typeof item === "string")
             ) {
-                throw wrong("an array of strings");
-            }
-
-            if (type.kind === "block") {
-                type.optional = new Set(value.items);
-            }
-            return;
-        case "patterns":
-            if (!(value instanceof ArrayValue)) {
-                throw wrong("an array of pattern keys");
-            }
-
-            if (type.kind === "block") {
-                type.patterns = value.items.map((item) => readPatternData(item, call, at));
-            }
-            return;
-        case "name":
-        case "desc":
-            if (value !== null && typeof value !== "string") {
-                throw wrong("null or a string");
-            }
-
-            if (isFunction(type)) {
-                type[name] = value;
-            }
-            return;
-        case "params":
-            if (!(value instanceof ArrayValue)) {
-                throw wrong("an array of parameters");
-            }
-
-            if (isFunction(type)) {
-                const { kind } = type;
-                type.params = value.items.map((item) => readParamData(item, kind, true, call, at));
-            }
-            return;
-        case "returns":
-            if (isFunction(type)) {
-                type.returns = readTypeData(
-                    value,
-                    type.kind === "directive" ? "returns" : "value",
+                throw invalidType(
                     call,
+                    `Expected \`${name}\` to be an array of strings but found ${describeValue(value)}`,
                     at,
                 );
             }
-            return;
-        case "discardable":
-            if (typeof value !== "boolean") {
-                throw wrong("a boolean");
+
+            const optional = [...new Set(value.items)];
+            optional.sort(compareCodePoints);
+            return new ArrayValue(optional);
+        }
+        case "patterns":
+            if (!(value instanceof ArrayValue)) {
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be an array of pattern keys but found ${describeValue(value)}`,
+                    at,
+                );
             }
 
-            if (isFunction(type)) {
-                type.discardable = value;
+            return new ArrayValue(value.items.map((item) => validatePatternData(item, call, at)));
+        case "name":
+        case "desc":
+            if (value !== null && typeof value !== "string") {
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be null or a string but found ${describeValue(value)}`,
+                    at,
+                );
             }
+
+            return value;
+        case "params":
+            if (!(value instanceof ArrayValue)) {
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be an array of parameters but found ${describeValue(value)}`,
+                    at,
+                );
+            }
+
+            if (kind !== "modifier" && kind !== "directive") {
+                return value;
+            }
+
+            return new ArrayValue(
+                value.items.map((item) => validateParamData(item, kind, true, call, at)),
+            );
+        case "returns":
+            return validateTypeData(value, kind === "directive" ? "returns" : "value", call, at);
+        case "discardable":
+            if (typeof value !== "boolean") {
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be a boolean but found ${describeValue(value)}`,
+                    at,
+                );
+            }
+
+            return value;
+        default:
+            throw invalidType(call, `Unexpected detail ${quoteLiteral(name)}`, at);
     }
 }
 
 /**
- * Reads a parameter from its data, into `param` when given, and adds the fields it sets to
- * `assigned`.
- *
  * @param {Value} value
- * @param {FunctionType["kind"]} kind
+ * @param {"modifier" | "directive"} kind
  * @param {boolean} canBeOptional
  * @param {Call} call
  * @param {{ start: number }} at
- * @param {Param} [param]
- * @param {Set<string>} [assigned]
- * @returns {Param}
+ * @returns {BlockValue}
  */
-function readParamData(
-    value,
-    kind,
-    canBeOptional,
-    call,
-    at,
-    param = { name: null, desc: null, type: ANY, optional: false },
-    assigned = new Set(),
-) {
+function validateParamData(value, kind, canBeOptional, call, at) {
     if (!(value instanceof BlockValue)) {
         throw invalidType(call, `Expected a parameter block but found ${describeValue(value)}`, at);
     }
 
+    /** @type {Map<string, Value>} */
+    const entries = new Map([
+        ["name", null],
+        ["desc", null],
+        ["type", ANY_DATA],
+    ]);
+    if (canBeOptional) {
+        entries.set("optional", false);
+    }
+
     for (const [name, entry] of value.entries) {
         if (
-            name === "name" ||
-            name === "desc" ||
-            name === "type" ||
-            (name === "optional" && canBeOptional)
+            name !== "name" &&
+            name !== "desc" &&
+            name !== "type" &&
+            !(name === "optional" && canBeOptional)
         ) {
-            setParamDetail(param, name, entry, kind, call, at);
-            assigned.add(name);
-        } else {
             throw invalidType(
                 call,
                 `Expected \`name\`, \`desc\`, \`type\`${canBeOptional ? " or `optional`" : ""} in a parameter but found ${quoteLiteral(name)}`,
                 at,
             );
         }
+
+        if (name === "type") {
+            entries.set(
+                "type",
+                validateTypeData(entry, kind === "directive" ? "param" : "value", call, at),
+            );
+        } else if (name === "optional") {
+            if (typeof entry !== "boolean") {
+                throw invalidType(
+                    call,
+                    `Expected \`optional\` to be a boolean but found ${describeValue(entry)}`,
+                    at,
+                );
+            }
+            entries.set("optional", entry);
+        } else {
+            if (entry !== null && typeof entry !== "string") {
+                throw invalidType(
+                    call,
+                    `Expected \`${name}\` to be null or a string but found ${describeValue(entry)}`,
+                    at,
+                );
+            }
+            entries.set(name, entry);
+        }
     }
 
-    return param;
-}
-
-/**
- * @param {Param} param
- * @param {string} name `name`, `desc`, `type` or `optional`
- * @param {Value} value
- * @param {FunctionType["kind"]} kind
- * @param {Call} call
- * @param {{ start: number }} at
- * @returns {void}
- */
-function setParamDetail(param, name, value, kind, call, at) {
-    if (name === "type") {
-        param.type = readTypeData(value, kind === "directive" ? "param" : "value", call, at);
-    } else if (name === "optional") {
-        if (typeof value !== "boolean") {
-            throw invalidType(
-                call,
-                `Expected \`optional\` to be a boolean but found ${describeValue(value)}`,
-                at,
-            );
-        }
-        param.optional = value;
-    } else if (name === "name" || name === "desc") {
-        if (value !== null && typeof value !== "string") {
-            throw invalidType(
-                call,
-                `Expected \`${name}\` to be null or a string but found ${describeValue(value)}`,
-                at,
-            );
-        }
-        param[name] = value;
-    }
+    return freeze(new BlockValue(entries));
 }
 
 /**
  * @param {Value} value
  * @param {Call} call
  * @param {{ start: number }} at
- * @returns {PatternKey}
+ * @returns {BlockValue}
  */
-function readPatternData(value, call, at) {
+function validatePatternData(value, call, at) {
     const key = value instanceof BlockValue ? value.entries.get("key") : undefined;
     const type = value instanceof BlockValue ? value.entries.get("type") : undefined;
 
@@ -1028,7 +1087,7 @@ function readPatternData(value, call, at) {
         );
     }
 
-    /** @type {PatternKey["key"]} */
+    /** @type {Value[]} */
     const parts = [];
     for (const part of key.items) {
         const previous = parts.at(-1);
@@ -1045,11 +1104,12 @@ function readPatternData(value, call, at) {
             continue;
         }
 
-        const partType = readTypeData(part, "value", call, at);
-        if (partType.kind !== "string") {
+        const partType = validateTypeData(part, "value", call, at);
+        const kind = kindOf(partType);
+        if (kind !== "string") {
             throw invalidType(
                 call,
-                `Expected a type of the kind \`string\` in a pattern key but found ${describeKind(partType.kind)}`,
+                `Expected a type of the kind \`string\` in a pattern key but found ${describeKind(kind)}`,
                 at,
             );
         }
@@ -1064,20 +1124,26 @@ function readPatternData(value, call, at) {
         );
     }
 
-    return { key: parts, type: readTypeData(type, "value", call, at) };
+    /** @type {Map<string, Value>} */
+    const entries = new Map();
+    entries.set("key", new ArrayValue(parts));
+    entries.set("type", validateTypeData(type, "value", call, at));
+    return freeze(new BlockValue(entries));
 }
 
 /**
  * Checks the rules that apply to a type as a whole, after all of its details are known.
  *
- * @param {TypeDesc} type
+ * @param {BlockValue} data
+ * @param {TypeKind} kind
  * @param {Call} call
- * @param {{ start: number } | undefined} at
+ * @param {{ start: number }} at
  * @returns {void}
  */
-function validate(type, call, at) {
-    if (isScalar(type) || type.kind === "array") {
-        const { min, max } = type;
+function validateRules(data, kind, call, at) {
+    if (isScalarKind(kind) || kind === "array") {
+        const min = numberLimit(data, "min");
+        const max = numberLimit(data, "max");
         if (min !== null && max !== null && toNumber(min) > toNumber(max)) {
             throw invalidType(
                 call,
@@ -1087,48 +1153,61 @@ function validate(type, call, at) {
         }
     }
 
-    if (isScalar(type)) {
-        for (const value of type.values ?? []) {
-            if (!isOfKind(value, type.kind)) {
-                throw invalidType(
-                    call,
-                    `Expected allowed values that are ${describeKind(type.kind)} but found ${describeValue(value)}`,
-                    at,
-                );
-            }
+    if (isScalarKind(kind)) {
+        const values = data.entries.get("values");
+        if (values instanceof ArrayValue) {
+            for (const value of values.items) {
+                if (!isOfKind(value, kind)) {
+                    throw invalidType(
+                        call,
+                        `Expected allowed values that are ${describeKind(kind)} but found ${describeValue(value)}`,
+                        at,
+                    );
+                }
 
-            if (!isWithinLimits(value, type)) {
-                throw invalidType(
-                    call,
-                    `Expected allowed values within \`min\` and \`max\` but found ${showValue(value)}`,
-                    at,
-                );
+                if (!isWithinLimits(value, data)) {
+                    throw invalidType(
+                        call,
+                        `Expected allowed values within \`min\` and \`max\` but found ${showValue(value)}`,
+                        at,
+                    );
+                }
             }
         }
     }
 
-    if (type.kind === "array") {
-        const { min, max, items, rest } = type;
-        if (max !== null && toNumber(max) < items.length) {
+    if (kind === "array") {
+        const items = arrayEntry(data, "items").items.length;
+        const min = numberLimit(data, "min");
+        const max = numberLimit(data, "max");
+        if (max !== null && toNumber(max) < items) {
             throw invalidType(
                 call,
-                `Expected \`max\` to be at least the number of items (${items.length}) but found ${primitiveToString(max)}`,
+                `Expected \`max\` to be at least the number of items (${items}) but found ${primitiveToString(max)}`,
                 at,
             );
         }
 
-        if (rest.kind === "void" && min !== null && toNumber(min) > items.length) {
+        const rest = data.entries.get("rest");
+        if (
+            rest instanceof BlockValue &&
+            kindOf(rest) === "void" &&
+            min !== null &&
+            toNumber(min) > items
+        ) {
             throw invalidType(
                 call,
-                `Expected \`min\` to be at most the number of items (${items.length}) but found ${primitiveToString(min)}`,
+                `Expected \`min\` to be at most the number of items (${items}) but found ${primitiveToString(min)}`,
                 at,
             );
         }
     }
 
-    if (type.kind === "block") {
-        for (const name of type.optional) {
-            if (!type.keys.has(name)) {
+    if (kind === "block") {
+        const keys = blockEntry(data, "keys");
+        const optional = arrayEntry(data, "optional");
+        for (const name of optional.items) {
+            if (typeof name === "string" && !keys.entries.has(name)) {
                 throw invalidType(
                     call,
                     `Expected the optional keys to have a type but found ${quoteLiteral(name)} without one`,
@@ -1138,32 +1217,39 @@ function validate(type, call, at) {
         }
     }
 
-    if (isFunction(type)) {
+    if (isFunctionKind(kind)) {
+        const params = arrayEntry(data, "params");
         let optional = false;
-        for (const param of type.params) {
-            if (optional && !param.optional) {
+        for (const param of params.items) {
+            if (!(param instanceof BlockValue)) {
+                continue;
+            }
+
+            const name = param.entries.get("name");
+            const isOptional = param.entries.get("optional") === true;
+            if (optional && !isOptional) {
                 throw invalidType(
                     call,
                     `Expected the required parameters before the optional ones but found ${
-                        param.name === null ? "a parameter" : quoteLiteral(param.name)
+                        typeof name === "string" ? quoteLiteral(name) : "a parameter"
                     } after one`,
                     at,
                 );
             }
-            optional = param.optional;
+            optional = isOptional;
         }
     }
 }
 
 /**
- * @param {TypeDesc} type
+ * @param {BlockValue} data
  * @param {TypePosition} position
  * @param {Call} call
  * @param {{ start: number } | undefined} at
  * @returns {void}
  */
-function checkPosition(type, position, call, at) {
-    const { kind } = type;
+function checkPosition(data, position, call, at) {
+    const kind = kindOf(data);
     const allowed =
         position === "type" ||
         (kind === "word"
@@ -1182,123 +1268,10 @@ function checkPosition(type, position, call, at) {
 }
 
 /**
- * Converts a type to type data. The data is frozen, so it can be shared between types.
- *
- * @param {TypeDesc} type
- * @returns {BlockValue}
- */
-function toData(type) {
-    const existing = dataOf.get(type);
-    if (existing !== undefined) {
-        return existing;
-    }
-
-    /** @type {Map<string, Value>} */
-    const entries = new Map([["kind", type.kind]]);
-
-    switch (type.kind) {
-        case "any":
-            entries.set(
-                "values",
-                type.values === null ? null : new ArrayValue(type.values.map(toData)),
-            );
-            break;
-        case "string":
-        case "number":
-        case "int":
-        case "float":
-        case "boolean":
-            if (type.kind !== "boolean") {
-                entries.set("min", type.min);
-                entries.set("max", type.max);
-            }
-            entries.set(
-                "values",
-                type.values === null ? null : new ArrayValue(type.values.slice()),
-            );
-            break;
-        case "array":
-            entries.set("min", type.min);
-            entries.set("max", type.max);
-            entries.set("items", new ArrayValue(type.items.map(toData)));
-            entries.set("rest", toData(type.rest));
-            break;
-        case "block":
-            entries.set(
-                "keys",
-                new BlockValue(
-                    new Map(Array.from(type.keys, ([name, key]) => [name, toData(key)])),
-                ),
-            );
-            const optional = [...type.optional];
-            optional.sort(compareCodePoints);
-            entries.set("optional", new ArrayValue(optional));
-            entries.set(
-                "patterns",
-                new ArrayValue(
-                    type.patterns.map(({ key, type: matched }) => {
-                        /** @type {Map<string, Value>} */
-                        const pattern = new Map();
-                        pattern.set(
-                            "key",
-                            new ArrayValue(
-                                key.map((part) => (typeof part === "string" ? part : toData(part))),
-                            ),
-                        );
-                        pattern.set("type", toData(matched));
-                        return new BlockValue(pattern);
-                    }),
-                ),
-            );
-            break;
-        case "modifier":
-        case "directive":
-            entries.set("name", type.name);
-            entries.set("desc", type.desc);
-            entries.set(
-                "params",
-                new ArrayValue(type.params.map((param) => paramData(param, true))),
-            );
-            entries.set("rest", type.rest === null ? null : paramData(type.rest, false));
-            entries.set("returns", toData(type.returns));
-            if (type.kind === "directive") {
-                entries.set("discardable", type.discardable);
-            }
-            break;
-        default:
-            break;
-    }
-
-    const data = freeze(new BlockValue(entries));
-    dataOf.set(type, data);
-    described.set(data, type);
-    return data;
-}
-
-/**
- * @param {Param} param
- * @param {boolean} withOptional
- * @returns {BlockValue}
- */
-function paramData({ name, desc, type, optional }, withOptional) {
-    /** @type {Map<string, Value>} */
-    const entries = new Map();
-    entries.set("name", name);
-    entries.set("desc", desc);
-    entries.set("type", toData(type));
-
-    if (withOptional) {
-        entries.set("optional", optional);
-    }
-
-    return new BlockValue(entries);
-}
-
-/**
  * Whether two pattern keys have the same text and the same types in the same order.
  *
- * @param {PatternKey["key"]} left
- * @param {PatternKey["key"]} right
+ * @param {Value[]} left
+ * @param {Value[]} right
  * @returns {boolean}
  */
 function samePattern(left, right) {
@@ -1306,9 +1279,12 @@ function samePattern(left, right) {
         left.length === right.length &&
         left.every((part, index) => {
             const other = right[index];
-            return typeof part === "string" || typeof other === "string"
-                ? part === other
-                : sameType(part, other);
+            if (typeof part === "string" || typeof other === "string") {
+                return part === other;
+            }
+            return (
+                part instanceof BlockValue && other instanceof BlockValue && sameType(part, other)
+            );
         })
     );
 }
@@ -1316,8 +1292,8 @@ function samePattern(left, right) {
 /**
  * Whether two types have the same type data. The order of the keys of a block does not matter.
  *
- * @param {TypeDesc} left
- * @param {TypeDesc | undefined} right
+ * @param {Value} left
+ * @param {Value} right
  * @returns {boolean}
  */
 function sameType(left, right) {
@@ -1325,66 +1301,72 @@ function sameType(left, right) {
         return true;
     }
 
-    if (right === undefined || left.kind !== right.kind) {
+    if (!(left instanceof BlockValue) || !(right instanceof BlockValue)) {
         return false;
     }
 
-    /**
-     * @param {Param | null} a
-     * @param {Param | null} b
-     * @returns {boolean}
-     */
-    const sameParam = (a, b) =>
-        a === null || b === null
-            ? a === b
-            : a.name === b.name &&
-              a.desc === b.desc &&
-              a.optional === b.optional &&
-              sameType(a.type, b.type);
-
-    if (isScalar(left) && isScalar(right)) {
-        return (
-            constrainedEqual(left.min, right.min) &&
-            constrainedEqual(left.max, right.max) &&
-            sameList(left.values, right.values, constrainedEqual)
-        );
+    const kind = kindOf(left);
+    if (kind !== kindOf(right)) {
+        return false;
     }
 
-    if (left.kind === "any" && right.kind === "any") {
-        return sameList(left.values, right.values, sameType);
-    }
-
-    if (left.kind === "array" && right.kind === "array") {
+    if (isScalarKind(kind)) {
         return (
-            constrainedEqual(left.min, right.min) &&
-            constrainedEqual(left.max, right.max) &&
-            sameList(left.items, right.items, sameType) &&
-            sameType(left.rest, right.rest)
-        );
-    }
-
-    if (left.kind === "block" && right.kind === "block") {
-        return (
-            left.keys.size === right.keys.size &&
-            [...left.keys].every(([name, type]) => sameType(type, right.keys.get(name))) &&
-            left.optional.size === right.optional.size &&
-            [...left.optional].every((name) => right.optional.has(name)) &&
-            sameList(
-                left.patterns,
-                right.patterns,
-                (a, b) => samePattern(a.key, b.key) && sameType(a.type, b.type),
+            sameValue(left.entries.get("min"), right.entries.get("min")) &&
+            sameValue(left.entries.get("max"), right.entries.get("max")) &&
+            sameList(left.entries.get("values"), right.entries.get("values"), (a, b) =>
+                constrainedEqual(a, b),
             )
         );
     }
 
-    if (isFunction(left) && isFunction(right)) {
+    if (kind === "any") {
+        return sameList(left.entries.get("values"), right.entries.get("values"), sameType);
+    }
+
+    if (kind === "array") {
         return (
-            left.name === right.name &&
-            left.desc === right.desc &&
-            left.discardable === right.discardable &&
-            sameList(left.params, right.params, sameParam) &&
-            sameParam(left.rest, right.rest) &&
-            sameType(left.returns, right.returns)
+            sameValue(left.entries.get("min"), right.entries.get("min")) &&
+            sameValue(left.entries.get("max"), right.entries.get("max")) &&
+            sameList(left.entries.get("items"), right.entries.get("items"), sameType) &&
+            sameTypeValue(left.entries.get("rest"), right.entries.get("rest"))
+        );
+    }
+
+    if (kind === "block") {
+        const leftKeys = blockEntry(left, "keys");
+        const rightKeys = blockEntry(right, "keys");
+        return (
+            leftKeys.entries.size === rightKeys.entries.size &&
+            [...leftKeys.entries].every(([name, type]) => {
+                const other = rightKeys.entries.get(name);
+                return other instanceof BlockValue && sameType(type, other);
+            }) &&
+            sameOptional(left.entries.get("optional"), right.entries.get("optional")) &&
+            sameList(left.entries.get("patterns"), right.entries.get("patterns"), (a, b) => {
+                if (!(a instanceof BlockValue) || !(b instanceof BlockValue)) {
+                    return a === b;
+                }
+                const leftKey = a.entries.get("key");
+                const rightKey = b.entries.get("key");
+                return (
+                    leftKey instanceof ArrayValue &&
+                    rightKey instanceof ArrayValue &&
+                    samePattern(leftKey.items, rightKey.items) &&
+                    sameTypeValue(a.entries.get("type"), b.entries.get("type"))
+                );
+            })
+        );
+    }
+
+    if (isFunctionKind(kind)) {
+        return (
+            left.entries.get("name") === right.entries.get("name") &&
+            left.entries.get("desc") === right.entries.get("desc") &&
+            left.entries.get("discardable") === right.entries.get("discardable") &&
+            sameList(left.entries.get("params"), right.entries.get("params"), sameParam) &&
+            sameParam(left.entries.get("rest"), right.entries.get("rest")) &&
+            sameTypeValue(left.entries.get("returns"), right.entries.get("returns"))
         );
     }
 
@@ -1392,55 +1374,202 @@ function sameType(left, right) {
 }
 
 /**
- * @template T
- * @param {T[] | null} left
- * @param {T[] | null} right
- * @param {(left: T, right: T) => boolean} same
+ * @param {Value | undefined} left
+ * @param {Value | undefined} right
  * @returns {boolean}
  */
-function sameList(left, right, same) {
-    if (left === null || right === null) {
+function sameOptional(left, right) {
+    if (!(left instanceof ArrayValue) || !(right instanceof ArrayValue)) {
         return left === right;
     }
 
     return (
-        left.length === right.length &&
-        left.every((item, index) => same(item, /** @type {T} */ (right[index])))
+        left.items.length === right.items.length &&
+        left.items.every((name) => right.items.includes(name))
     );
 }
 
 /**
- * @param {TypeKind} kind
- * @returns {TypeDesc}
+ * @param {Value | undefined} left
+ * @param {Value | undefined} right
+ * @returns {boolean}
  */
-function defaultType(kind) {
+function sameTypeValue(left, right) {
+    return left instanceof BlockValue ? sameType(left, right ?? null) : left === right;
+}
+
+/**
+ * @param {Value | null | undefined} left
+ * @param {Value | null | undefined} right
+ * @returns {boolean}
+ */
+function sameValue(left, right) {
+    if (left === null || left === undefined || right === null || right === undefined) {
+        return left === right;
+    }
+
+    return constrainedEqual(left, right);
+}
+
+/**
+ * @param {Value | undefined} left
+ * @param {Value | undefined} right
+ * @param {(left: Value, right: Value) => boolean} same
+ * @returns {boolean}
+ */
+function sameList(left, right, same) {
+    if (!(left instanceof ArrayValue) || !(right instanceof ArrayValue)) {
+        return left === right;
+    }
+
+    return (
+        left.items.length === right.items.length &&
+        left.items.every((item, index) => {
+            const other = right.items[index];
+            return other !== undefined && same(item, other);
+        })
+    );
+}
+
+/**
+ * @param {Value | null | undefined} left
+ * @param {Value | null | undefined} right
+ * @returns {boolean}
+ */
+function sameParam(left, right) {
+    if (!(left instanceof BlockValue) || !(right instanceof BlockValue)) {
+        return left === right;
+    }
+
+    return (
+        left.entries.get("name") === right.entries.get("name") &&
+        left.entries.get("desc") === right.entries.get("desc") &&
+        left.entries.get("optional") === right.entries.get("optional") &&
+        sameTypeValue(left.entries.get("type"), right.entries.get("type"))
+    );
+}
+
+/**
+ * @param {Value} pattern
+ * @returns {Value[]}
+ */
+function patternKeyParts(pattern) {
+    const key = pattern instanceof BlockValue ? pattern.entries.get("key") : undefined;
+    return key instanceof ArrayValue ? key.items : [];
+}
+
+/**
+ * The default entries of a type, before they are validated and frozen.
+ *
+ * @param {TypeKind} kind
+ * @returns {Map<string, Value>}
+ */
+function defaultEntries(kind) {
+    /** @type {Map<string, Value>} */
+    const entries = new Map([["kind", kind]]);
+
     switch (kind) {
         case "any":
-            return { kind, values: null };
+            entries.set("values", null);
+            break;
         case "string":
         case "number":
         case "int":
         case "float":
+            entries.set("min", null);
+            entries.set("max", null);
+            entries.set("values", null);
+            break;
         case "boolean":
-            return { kind, min: null, max: null, values: null };
+            entries.set("values", null);
+            break;
         case "array":
-            return { kind, min: null, max: null, items: [], rest: ANY };
+            entries.set("min", null);
+            entries.set("max", null);
+            entries.set("items", new ArrayValue());
+            entries.set("rest", ANY_DATA);
+            break;
         case "block":
-            return { kind, keys: new Map(), optional: new Set(), patterns: [] };
+            entries.set("keys", new BlockValue());
+            entries.set("optional", new ArrayValue());
+            entries.set("patterns", new ArrayValue());
+            break;
         case "modifier":
         case "directive":
-            return {
-                kind,
-                name: null,
-                desc: null,
-                params: [],
-                rest: null,
-                returns: ANY,
-                discardable: false,
-            };
+            entries.set("name", null);
+            entries.set("desc", null);
+            entries.set("params", new ArrayValue());
+            entries.set("rest", null);
+            entries.set("returns", ANY_DATA);
+            if (kind === "directive") {
+                entries.set("discardable", false);
+            }
+            break;
         default:
-            return { kind };
+            break;
     }
+
+    return entries;
+}
+
+/**
+ * @param {TypeKind} kind
+ * @returns {BlockValue}
+ */
+function defaultCandidate(kind) {
+    return new BlockValue(defaultEntries(kind));
+}
+
+/**
+ * @param {TypeKind} kind
+ * @returns {BlockValue}
+ */
+function defaultTypeData(kind) {
+    const existing = DEFAULTS.get(kind);
+    if (existing !== undefined) {
+        return existing;
+    }
+
+    const data = freeze(new BlockValue(defaultEntries(kind)));
+    validated.add(data);
+    DEFAULTS.set(kind, data);
+    return data;
+}
+
+/**
+ * @param {BlockValue} data
+ * @returns {TypeKind}
+ */
+function kindOf(data) {
+    return /** @type {TypeKind} */ (data.entries.get("kind"));
+}
+
+/**
+ * @param {BlockValue} data
+ * @param {string} name
+ * @returns {BlockValue}
+ */
+function blockEntry(data, name) {
+    return /** @type {BlockValue} */ (data.entries.get(name));
+}
+
+/**
+ * @param {BlockValue} data
+ * @param {string} name
+ * @returns {ArrayValue}
+ */
+function arrayEntry(data, name) {
+    return /** @type {ArrayValue} */ (data.entries.get(name));
+}
+
+/**
+ * @param {BlockValue} data
+ * @param {string} name
+ * @returns {NumberValue | null}
+ */
+function numberLimit(data, name) {
+    const value = data.entries.get(name);
+    return value === undefined || value === null ? null : /** @type {NumberValue} */ (value);
 }
 
 /**
@@ -1452,35 +1581,39 @@ function isKind(name) {
 }
 
 /**
- * @param {TypeDesc} type
- * @returns {type is ScalarType}
+ * @param {TypeKind} kind
+ * @returns {kind is "string" | "number" | "int" | "float" | "boolean"}
  */
-function isScalar(type) {
-    const { kind } = type;
+function isScalarKind(kind) {
     return kind === "string" || kind === "boolean" || NUMBER_KINDS.has(kind);
 }
 
 /**
- * @param {TypeDesc} type
- * @returns {type is FunctionType}
+ * @param {TypeKind} kind
+ * @returns {kind is "modifier" | "directive"}
  */
-function isFunction(type) {
-    return type.kind === "modifier" || type.kind === "directive";
+function isFunctionKind(kind) {
+    return kind === "modifier" || kind === "directive";
 }
 
 /**
  * Whether a type lists its allowed values and has no limits, so that its values can be merged.
  *
- * @param {TypeDesc} type
- * @returns {type is ScalarType}
+ * @param {BlockValue} type
+ * @returns {boolean}
  */
 function isValueList(type) {
-    return isScalar(type) && type.values !== null && type.min === null && type.max === null;
+    return (
+        isScalarKind(kindOf(type)) &&
+        type.entries.get("values") instanceof ArrayValue &&
+        numberLimit(type, "min") === null &&
+        numberLimit(type, "max") === null
+    );
 }
 
 /**
  * @param {Value} value
- * @param {ScalarType["kind"]} kind
+ * @param {TypeKind} kind
  * @returns {boolean}
  */
 function isOfKind(value, kind) {
@@ -1506,10 +1639,12 @@ function isOfKind(value, kind) {
  * Whether the length of a string or the value of a number is within the limits of a type.
  *
  * @param {Value} value
- * @param {ScalarType} type
+ * @param {BlockValue} type
  * @returns {boolean}
  */
-function isWithinLimits(value, { min, max }) {
+function isWithinLimits(value, type) {
+    const min = numberLimit(type, "min");
+    const max = numberLimit(type, "max");
     if (min === null && max === null) {
         return true;
     }

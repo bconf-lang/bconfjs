@@ -51,6 +51,7 @@ export class Evaluator {
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
     /** @type {Logger | undefined} */ logger;
+    /** @type {Set<string>} */ warned = new Set();
     /** @type {string | undefined} */ #filename;
     /** @type {FileLoader | null} */ #loadFile;
     /** @type {number} */ #maxImportDepth;
@@ -85,6 +86,7 @@ export class Evaluator {
      * @returns {Promise<Evaluation<T>>}
      */
     async evaluate(document) {
+        this.warned.clear();
         const filename = this.#filename ?? document.filename;
         // The chain always starts with the document, so that its length is the import depth.
         const source = this.#source(document, filename, [filename ?? "<document>"]);
@@ -99,6 +101,7 @@ export class Evaluator {
      * @returns {Promise<Evaluation<T>>}
      */
     async load(specifier) {
+        this.warned.clear();
         const source = new Source(this, this.#filename, NOWHERE, []);
         return source.attribute(async () => plain(await this.run(String(specifier), source)));
     }

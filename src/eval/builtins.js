@@ -26,8 +26,8 @@ import {
     undefinedVariable,
 } from "./evaluate.js";
 import { isRemote } from "./loaders/remote.js";
+import { warn } from "./log.js";
 import { Scope } from "./scope.js";
-import { typeDirective } from "./typing.js";
 import {
     ArrayValue,
     BlockValue,
@@ -529,9 +529,31 @@ async function readOption(ctx, node, option, type) {
     return values.entries.get(option);
 }
 
+/**
+ * A directive that is only available from the types subpath. It does nothing and warns once per
+ * evaluation.
+ *
+ * @type {InternalDirectiveFn}
+ */
+function unregistered(_args, ctx) {
+    const { scope } = ctx;
+    const { evaluator } = scope.source;
+    const { name } = ctx.node;
+    if (!evaluator.warned.has(name)) {
+        evaluator.warned.add(name);
+        warn(
+            evaluator,
+            `Directive ${quoteLiteral(name)} is not registered`,
+            scope.at(ctx.node),
+            scope.source.filename,
+        );
+    }
+    return undefined;
+}
+
 /** @type {Record<string, InternalDirectiveFn>} */
 export const builtinDirectives = {
-    type: typeDirective,
+    type: unregistered,
 
     async bconf(args, ctx) {
         expectArgs(ctx, args, 1);

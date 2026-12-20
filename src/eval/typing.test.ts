@@ -1,5 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { evalSource, getRejection } from "../../test/helpers.ts";
+import { typeDirectives } from "bconfjs/types";
+
+const withTypes = { directives: typeDirectives };
 
 // The type data of every built-in type without a layout.
 const STRING = { kind: "string", min: null, max: null, values: null };
@@ -8,17 +11,29 @@ const ANY = { kind: "any", values: null };
 
 // Evaluates a document and returns the value of `$T` from it.
 async function typeOf(source: string): Promise<unknown> {
-    const result = (await evalSource(`${source}\nout = $T`)) as { out: unknown };
+    const result = (await evalSource(`${source}\nout = $T`, withTypes)) as { out: unknown };
     return result.out;
 }
 
 async function typeError(source: string): Promise<string> {
-    const error = await getRejection(evalSource(source));
+    const error = await getRejection(evalSource(source, withTypes));
     expect(error.code).toBe("eval.invalid-type");
     return error.reason;
 }
 
 describe("@type", () => {
+    test("does nothing and warns once when the types subpath is not registered", async () => {
+        const warn = vi.fn();
+        const result = await evalSource(
+            "$a = @type int\n$b = @type $Missing\nout = $a\nother = $b",
+            { filename: "main.bconf", logger: { warn } },
+        );
+
+        expect(result).toStrictEqual({ out: null, other: null });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith("Directive `@type` is not registered at main.bconf:1:6");
+    });
+
     describe("Built-in types", () => {
         test.each([
             ["any", ANY],
@@ -72,7 +87,7 @@ describe("@type", () => {
         });
 
         test("rejects @type as a statement, since nothing uses the type", async () => {
-            const error = await getRejection(evalSource("@type int"));
+            const error = await getRejection(evalSource("@type int", withTypes));
             expect(error.code).toBe("eval.function-failed");
         });
     });
@@ -89,6 +104,7 @@ describe("@type", () => {
         test("does not change the type it starts from", async () => {
             const result = await evalSource(
                 "$Port = @type int : { min = 1 }\n$Low = @type $Port : { max = 2 }\nport = $Port",
+                withTypes,
             );
             expect(result).toStrictEqual({
                 port: { kind: "int", min: 1, max: null, values: null },
@@ -173,7 +189,7 @@ describe("@type", () => {
         });
 
         test("rejects a layout without a colon before it", async () => {
-            const error = await getRejection(evalSource("$T = @type int { min = 1 }"));
+            const error = await getRejection(evalSource("$T = @type int { min = 1 }", withTypes));
             expect(error.code).toBe("eval.invalid-argument");
         });
 
@@ -366,12 +382,15 @@ describe("@type", () => {
         });
 
         test("replaces keys on expansion and keeps the others", async () => {
-            const result = (await evalSource(`
+            const result = (await evalSource(
+                `
                 $Tls = @type block : { cert = @type string }
                 $Server = @type block : { host ?= @type string; tls = $Tls }
                 replaced = @type $Server : { host = @type string; tls = { key = @type string } }
                 expanded = @type $Server : { tls = @type $Tls : { key = @type string } }
-            `)) as Record<string, { keys: Record<string, { keys: object }>; optional: string[] }>;
+            `,
+                withTypes,
+            )) as Record<string, { keys: Record<string, { keys: object }>; optional: string[] }>;
 
             expect(result.replaced?.optional).toStrictEqual([]);
             expect(Object.keys(result.replaced?.keys.tls?.keys ?? {})).toStrictEqual(["key"]);

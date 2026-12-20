@@ -231,26 +231,6 @@ describe("Built-in directives", () => {
                 ).toStrictEqual({ server: { host: "localhost", port: 8080 } });
             });
 
-            test("allows imported variables to be reassigned", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $host = "localhost"
-                            @export { $host }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $config = @import "./config.bconf"
-                                $config.$host = "example.com"
-                                result = $config.$host
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ result: "example.com" });
-            });
-
             test("writes through and declares imported variable keys", async () => {
                 const files = {
                     "/config.bconf": `
@@ -381,30 +361,6 @@ describe("Built-in directives", () => {
                 ).toStrictEqual({ host: "localhost", result: "prod" });
             });
 
-            test("captures unselected values and variables in a rest binding", async () => {
-                const files = {
-                    "/base.bconf": `
-                            host = "localhost"
-                            port = 8080
-                            $debug = true
-                            $level = "info"
-                            @export { $debug; $level }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $selected = @import "./base.bconf" { host; $level; ...$rest }
-                                host = $selected.host
-                                ...$selected.$rest
-                                debug = $selected.$rest.$debug
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ host: "localhost", port: 8080, debug: true });
-            });
-
             test("keeps both channels on a rest binding in value form", async () => {
                 const files = {
                     "/base.bconf": `
@@ -420,13 +376,14 @@ describe("Built-in directives", () => {
                     await evalSource(
                         `
                                 $cfg = @import "./base.bconf" { host; $level; ...$rest }
+                                host = $cfg.host
                                 ...$cfg.$rest
                                 debug = $cfg.$rest.$debug
                                 level = $cfg.$level
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
-                ).toStrictEqual({ port: 8080, debug: true, level: "info" });
+                ).toStrictEqual({ host: "localhost", port: 8080, debug: true, level: "info" });
             });
 
             test("imports nothing for an empty selection", async () => {

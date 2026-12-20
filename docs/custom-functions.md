@@ -25,9 +25,9 @@ A directive takes and returns [syntax tree](tooling.md) nodes. Use `ctx.resolve`
 an argument, and `ctx.toNode` to turn a value into a node:
 
 ```js
-const config = await bconf.parse("@retry 3", {
+const config = await bconf.parse("retry = @retry 3", {
     directives: {
-        retry: async ([limit], ctx) => ctx.toNode({ retry: { limit: await ctx.resolve(limit) } }),
+        retry: async ([limit], ctx) => ctx.toNode({ limit: await ctx.resolve(limit) }),
     },
 });
 // { retry: { limit: 3 } }
@@ -38,7 +38,7 @@ You can also return a document node, which counts as a block:
 ```js
 import { Parser } from "bconfjs/parser";
 
-const config = await bconf.parse("@defaults", {
+const config = await bconf.parse("...@defaults", {
     directives: {
         defaults: () => new Parser("timeout = 30", { filename: "defaults.bconf" }).parse().document,
     },
@@ -48,6 +48,17 @@ const config = await bconf.parse("@defaults", {
 
 Its errors and relative imports use the `filename` you give it. Without one, errors point at the
 directive.
+
+To make a directive discardable, define it as `{ run, discardable: true }`:
+
+```js
+const config = await bconf.parse("@write\nvalue = 1", {
+    directives: {
+        write: { run: () => undefined, discardable: true },
+    },
+});
+// { value: 1 }
+```
 
 ## Context
 

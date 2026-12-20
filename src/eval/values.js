@@ -23,36 +23,10 @@ export class FloatValue {
 export class ArrayValue {
     /** @type {Value[]} */ items;
     /** @type {boolean} */ frozen = false;
-    /** @type {boolean} */ filling = false;
 
     /** @param {Value[]} [items] */
     constructor(items = []) {
         this.items = items;
-    }
-
-    /**
-     * Sets an item, and adds `null` for any missing ones before it. A negative index counts from
-     * the end, and can add items to the start.
-     *
-     * @param {number} index
-     * @param {Value} value
-     */
-    set(index, value) {
-        const { items } = this;
-        const slot = index < 0 ? items.length + index : index;
-
-        if (slot < 0) {
-            /** @type {Value[]} */
-            const padding = Array.from({ length: -slot }, () => null);
-            padding[0] = value;
-            this.items = padding.concat(items);
-            return;
-        }
-
-        while (items.length < slot) {
-            items.push(null);
-        }
-        items[slot] = value;
     }
 }
 
@@ -60,7 +34,6 @@ export class BlockValue {
     /** @type {Map<string, Value>} */ entries;
     /** @type {Map<string, Value> | null} */ variables;
     /** @type {boolean} */ frozen = false;
-    /** @type {boolean} */ filling = false;
 
     /**
      * @param {Map<string, Value>} [entries]
@@ -75,8 +48,7 @@ export class BlockValue {
 /**
  * Returns a version of a value that never changes, so it can be shared instead of copied. `own`
  * makes the copy if something writes to it. Copied values don't keep variables, so a container is
- * only frozen in place if nothing in it has variables. One that is still being filled in is copied
- * too. Everything in a frozen container is frozen.
+ * only frozen in place if nothing in it has variables. Everything in a frozen container is frozen.
  *
  * @template {Value} T
  * @param {T} value
@@ -101,7 +73,7 @@ export function freeze(value) {
             }
         }
 
-        if (items === value.items && !value.filling) {
+        if (items === value.items) {
             value.frozen = true;
             return value;
         }
@@ -128,7 +100,7 @@ export function freeze(value) {
             }
         }
 
-        if (entries === value.entries && value.variables === null && !value.filling) {
+        if (entries === value.entries && value.variables === null) {
             value.frozen = true;
             return value;
         }

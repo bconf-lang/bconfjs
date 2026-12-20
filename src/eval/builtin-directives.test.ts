@@ -251,7 +251,7 @@ describe("Built-in directives", () => {
                 ).toStrictEqual({ result: "example.com" });
             });
 
-            test("writes through imported variable keys", async () => {
+            test("writes through and declares imported variable keys", async () => {
                 const files = {
                     "/config.bconf": `
                             $host = "localhost"
@@ -265,19 +265,28 @@ describe("Built-in directives", () => {
                         `
                                 $cfg = @import "./config.bconf"
                                 $cfg.$host = "example.com"
+                                $cfg.$new = 1
+                                $cfg.$fallback ?= 2
                                 host = $cfg.$host
                                 port = $cfg.$port
+                                new = $cfg.$new
+                                fallback = $cfg.$fallback
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
-                ).toStrictEqual({ host: "example.com", port: 8080 });
+                ).toStrictEqual({
+                    host: "example.com",
+                    port: 8080,
+                    new: 1,
+                    fallback: 2,
+                });
 
                 await rejectSource(
                     `
                             $cfg = @import "./config.bconf"
-                            $cfg.$new = 1
+                            value = $cfg.$new
                         `,
-                    /Undefined variable/,
+                    /Undefined variable `\$new`/,
                     { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                 );
             });

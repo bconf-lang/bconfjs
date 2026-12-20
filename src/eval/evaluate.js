@@ -50,9 +50,6 @@ import {
     primitiveToString,
 } from "./values.js";
 
-/** How many items one array index can add. It stops a mistyped index from using all memory. */
-const MAX_ADDED_ITEMS = 1_000_000;
-
 /**
  * @param {Statement[]} statements
  * @param {Scope} scope
@@ -71,14 +68,6 @@ export async function evaluateStatements(statements, scope) {
 
                 const { op, value: node } = statement;
                 if (op === "?=" && findValue(block, path) !== undefined) {
-                    break;
-                }
-
-                if (
-                    (node?.type === "block" || node?.type === "array") &&
-                    !path.some((segment) => segment.type === "variableKey")
-                ) {
-                    await evaluateContainer(node, scope, path);
                     break;
                 }
 
@@ -225,25 +214,17 @@ function evaluateNumber(node, scope) {
 /**
  * @param {ArrayLiteralNode | BlockLiteralNode} node
  * @param {Scope} scope
- * @param {PathSegment[]} [path] Where to store the container before it is filled in, so that
- *   `ref()` can read the part that is done
  * @returns {Promise<ArrayValue | BlockValue>}
  */
-async function evaluateContainer(node, scope, path) {
-    const container = node.type === "array" ? new ArrayValue() : new BlockValue();
-    container.filling = true;
-
-    if (path !== undefined) {
-        assign(scope, path, container);
-    }
-
-    if (node.type === "array" && container instanceof ArrayValue) {
+async function evaluateContainer(node, scope) {
+    if (node.type === "array") {
+        const container = new ArrayValue();
         await evaluateList(node.values, scope, container.items);
-    } else if (node.type === "block" && container instanceof BlockValue) {
-        await evaluateStatements(node.body, new Scope(container, scope, scope.source));
+        return container;
     }
 
-    container.filling = false;
+    const container = new BlockValue();
+    await evaluateStatements(node.body, new Scope(container, scope, scope.source));
     return container;
 }
 
@@ -534,8 +515,9 @@ async function resolveQuotedKeys(segments, scope) {
 }
 
 /**
- * Writes a value through a key path. Missing containers are created on the way, and frozen ones are
- * replaced by a copy.
+ * Writes a value through a key path. Missing blocks are created on the way, and frozen containers
+ * are replaced by a copy. An index, or a path through a value that is not a container, is an
+ * error.
  *
  * @param {Scope} scope Scope of the block the statement is in
  * @param {PathSegment[]} path
@@ -543,68 +525,128 @@ async function resolveQuotedKeys(segments, scope) {
  * @returns {void}
  */
 function assign(scope, path, value) {
-    /** @type {Value} */
-    let container = scope.block;
+    /** @type {BlockValue} */
+    let block = scope.block;
+    /** @type {ArrayValue | undefined} */
+    let array;
 
     for (const [position, segment] of path.entries()) {
-        const existing = readSegment(container, segment);
+        const next = path[position + 1];
+        /** @type {Value[] | null} */
+        let items = null;
+        /** @type {Map<string, Value> | null} */
+        let map = null;
+        /** @type {number} */
+        let index = 0;
+        /** @type {number} */
+        let length = 0;
+        /** @type {string} */
+        let name = "";
 
-        if (segment.type === "variableKey") {
-            // Only the block a statement is in declares variables.
-            if (existing === undefined && position > 0) {
-                throw undefinedVariable(segment, scope);
-            }
-        }
-
-        const stored = storedValue(existing, path[position + 1], value);
-
-        if (segment.type === "indexKey" && container instanceof ArrayValue) {
-            const { length } = container.items;
-            const added = segment.index < 0 ? -segment.index - length : segment.index + 1 - length;
-            if (added > MAX_ADDED_ITEMS) {
+        if (segment.type === "indexKey") {
+            if (array === undefined) {
                 throw new BconfError(
-                    "eval.invalid-key",
-                    `Array index ${segment.index} adds more than ${MAX_ADDED_ITEMS} items to an array of length ${length}`,
+                    "eval.invalid-node",
+                    "Invalid node: a key path cannot start with an index",
                     { loc: scope.at(segment) },
                 );
             }
 
-            container.set(segment.index, stored);
-        } else if (segment.type === "variableKey" && container instanceof BlockValue) {
-            (container.variables ??= new Map()).set(segment.name, stored);
-        } else if (segment.type === "identifier" && container instanceof BlockValue) {
-            container.entries.set(segment.name, stored);
+            length = array.items.length;
+            const slot = segment.index < 0 ? length + segment.index : segment.index;
+            if (slot < 0 || slot >= length) {
+                throw outOfBounds(segment, length, scope);
+            }
+            items = array.items;
+            index = slot;
         } else {
-            throw new BconfError(
-                "eval.invalid-node",
-                "Invalid node: a key path cannot start with an index",
-                { loc: scope.at(segment) },
+            if (segment.type === "variableKey") {
+                block.variables ??= new Map();
+                map = block.variables;
+            } else {
+                map = block.entries;
+            }
+            name = segment.name;
+        }
+
+        if (next === undefined) {
+            if (items !== null) {
+                items[index] = value;
+            } else if (map !== null) {
+                map.set(name, value);
+            }
+            return;
+        }
+
+        /** @type {Value | undefined} */
+        let existing;
+        if (items !== null) {
+            existing = items[index];
+        } else if (map !== null) {
+            existing = map.get(name);
+        }
+
+        /** @type {ArrayValue | undefined} */
+        let nextArray;
+        /** @type {BlockValue | undefined} */
+        let nextBlock;
+        /** @type {ArrayValue | BlockValue} */
+        let child;
+
+        if (existing === undefined) {
+            if (segment.type === "indexKey") {
+                throw outOfBounds(segment, length, scope);
+            }
+            if (next.type === "indexKey") {
+                throw segment.type === "variableKey"
+                    ? undefinedVariable(segment, scope)
+                    : new BconfError(
+                          "eval.undefined-key",
+                          `Undefined key ${quoteLiteral(segment.name)}`,
+                          { loc: scope.at(segment) },
+                      );
+            }
+            child = new BlockValue();
+            nextBlock = child;
+        } else if (next.type === "indexKey") {
+            if (!(existing instanceof ArrayValue)) {
+                throw typeMismatch(
+                    next,
+                    `Value indexed with \`${next.index}\``,
+                    "an array",
+                    existing,
+                    scope,
+                );
+            }
+            child = own(existing);
+            nextArray = child;
+        } else if (existing instanceof BlockValue) {
+            child = own(existing);
+            nextBlock = child;
+        } else {
+            throw typeMismatch(
+                next,
+                `Value accessed with \`${next.name}\``,
+                "a block",
+                existing,
+                scope,
             );
         }
 
-        container = stored;
-    }
-}
+        if (child !== existing) {
+            if (items !== null) {
+                items[index] = child;
+            } else if (map !== null) {
+                map.set(name, child);
+            }
+        }
 
-/**
- * What an assignment stores for one segment of its path: the value at the last one, and a container
- * for the next segment before that.
- *
- * @param {Value | undefined} existing
- * @param {PathSegment | undefined} next
- * @param {Value} value
- * @returns {Value}
- */
-function storedValue(existing, next, value) {
-    if (next === undefined) {
-        return value;
+        if (nextArray !== undefined) {
+            array = nextArray;
+        } else if (nextBlock !== undefined) {
+            block = nextBlock;
+        }
     }
-
-    if (next.type === "indexKey") {
-        return existing instanceof ArrayValue ? own(existing) : new ArrayValue([]);
-    }
-
-    return existing instanceof BlockValue ? own(existing) : new BlockValue();
 }
 
 /**
@@ -700,11 +742,7 @@ function missingSegment(value, segment, scope) {
     if (segment.type === "indexKey") {
         const { index } = segment;
         return value instanceof ArrayValue
-            ? new BconfError(
-                  "eval.undefined-key",
-                  `Array index ${index} is out of bounds for an array of length ${value.items.length}`,
-                  { loc: scope.at(segment) },
-              )
+            ? outOfBounds(segment, value.items.length, scope)
             : typeMismatch(segment, `Value indexed with \`${index}\``, "an array", value, scope);
     }
 
@@ -795,6 +833,20 @@ function isPathSegment(segment) {
         segment.type === "identifier" ||
         segment.type === "variableKey" ||
         segment.type === "indexKey"
+    );
+}
+
+/**
+ * @param {{ start: number; index: number }} segment
+ * @param {number} length
+ * @param {Scope} scope
+ * @returns {BconfError}
+ */
+function outOfBounds(segment, length, scope) {
+    return new BconfError(
+        "eval.undefined-key",
+        `Array index ${segment.index} is out of bounds for an array of length ${length}`,
+        { loc: scope.at(segment) },
     );
 }
 

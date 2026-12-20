@@ -9,6 +9,7 @@ describe("Built-in modifiers", () => {
                 await evalSource(`
                         server.port = 8080
                         server.timeout = null
+                        hosts = ["old"]
                         hosts[0] = "localhost"
                         config = { nested = { x = 1 } }
                         port = ref("server.port")

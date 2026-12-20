@@ -428,19 +428,26 @@ describe("Built-in modifiers", () => {
         test("converts strings, numbers, and null to booleans", async () => {
             expect(
                 await evalSource(`
-                        a = bool("")
-                        b = bool("x")
+                        a = bool("true")
+                        b = bool("false")
                         c = bool(0)
                         d = bool(-1)
                         e = bool(null)
                     `),
             ).toStrictEqual({
-                a: false,
-                b: true,
+                a: true,
+                b: false,
                 c: false,
                 d: true,
                 e: false,
             });
+        });
+
+        test.each(["", "True", "false ", "yes"])("rejects the string %j", async (value) => {
+            const error = await getRejection(evalSource(`value = bool(${JSON.stringify(value)})`));
+
+            expect(error.code).toBe("eval.invalid-argument");
+            expect(error.reason).toMatch(/Cannot convert string .* to a boolean/);
         });
 
         test("treats zero and negative zero floats as false", async () => {

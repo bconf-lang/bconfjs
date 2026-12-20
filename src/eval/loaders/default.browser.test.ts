@@ -38,6 +38,13 @@ describe("browser loader", () => {
         ).rejects.toThrow(/status 404/);
     });
 
+    test("an optional import ignores a 404 response", async () => {
+        stubFetch(() => new Response("nope", { status: 404 }));
+        const source = '...@import "https://example.com/missing.bconf" { optional }\nkept = true';
+
+        await expect(bconf.parse(source)).resolves.toStrictEqual({ kept: true });
+    });
+
     test("resolves relative specifiers against the page URL", async () => {
         const requested = stubFetch(() => new Response(""));
 

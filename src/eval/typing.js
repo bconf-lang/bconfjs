@@ -252,9 +252,9 @@ function union(types) {
                 ? kind
                 : [...kinds].every((k) => NUMBER_KINDS.has(k))
                   ? "number"
-                  : null;
+                  : undefined;
 
-        if (merged !== null && merged !== undefined) {
+        if (merged !== undefined) {
             return {
                 kind: merged,
                 min: null,
@@ -477,7 +477,7 @@ async function readPattern(node, call, scope) {
             }
             parts.push(type);
         } else {
-            await evaluate(node, scope);
+            await evaluate(chunk, scope);
         }
     }
 
@@ -648,16 +648,22 @@ async function readListDetail(type, name, node, call, scope) {
 async function readParamLayout(node, kind, canBeOptional, call, scope) {
     /** @type {Param} */
     const param = { name: null, desc: null, type: ANY, optional: false };
+    const inner = new Scope(new BlockValue(), scope, scope.source);
+    /** @type {Set<string>} */
+    const assigned = new Set();
 
     for (const statement of node.body) {
         if (statement.type === "spread") {
-            const value = await evaluate(statement.source, scope);
-            const data = readParamData(value, kind, canBeOptional, call, statement);
-            Object.assign(param, data);
+            const value = await evaluate(statement.source, inner);
+            readParamData(value, kind, canBeOptional, call, statement, param, assigned);
             continue;
         }
 
         const [key] = statement.type === "keyValue" ? statement.path.segments : [];
+        if (statement.type === "keyValue" && key?.type === "variableKey") {
+            await evaluateStatements([statement], inner);
+            continue;
+        }
         const name =
             key?.type === "identifier"
                 ? key.name
@@ -684,19 +690,24 @@ async function readParamLayout(node, kind, canBeOptional, call, scope) {
             );
         }
 
+        if (statement.op === "?=" && assigned.has(name)) {
+            continue;
+        }
+        assigned.add(name);
+
         const { value } = statement;
         if (name === "type" && value !== null) {
             param.type = await readTypeExpression(
                 value,
                 kind === "directive" ? "param" : "value",
                 call,
-                scope,
+                inner,
             );
         } else {
             setParamDetail(
                 param,
                 name,
-                value === null ? true : await evaluate(value, scope),
+                value === null ? true : await evaluate(value, inner),
                 kind,
                 call,
                 value ?? statement,
@@ -915,26 +926,40 @@ function setDetail(type, name, value, call, at) {
 }
 
 /**
+ * Reads a parameter from its data, into `param` when given, and adds the fields it sets to
+ * `assigned`.
+ *
  * @param {Value} value
  * @param {FunctionType["kind"]} kind
  * @param {boolean} canBeOptional
  * @param {Call} call
  * @param {{ start: number }} at
+ * @param {Param} [param]
+ * @param {Set<string>} [assigned]
  * @returns {Param}
  */
-function readParamData(value, kind, canBeOptional, call, at) {
+function readParamData(
+    value,
+    kind,
+    canBeOptional,
+    call,
+    at,
+    param = { name: null, desc: null, type: ANY, optional: false },
+    assigned = new Set(),
+) {
     if (!(value instanceof BlockValue)) {
         throw invalidType(call, `Expected a parameter block but found ${describeValue(value)}`, at);
     }
 
-    /** @type {Param} */
-    const param = { name: null, desc: null, type: ANY, optional: false };
-
     for (const [name, entry] of value.entries) {
-        if (name === "type") {
-            param.type = readTypeData(entry, kind === "directive" ? "param" : "value", call, at);
-        } else if (name === "name" || name === "desc" || (name === "optional" && canBeOptional)) {
+        if (
+            name === "name" ||
+            name === "desc" ||
+            name === "type" ||
+            (name === "optional" && canBeOptional)
+        ) {
             setParamDetail(param, name, entry, kind, call, at);
+            assigned.add(name);
         } else {
             throw invalidType(
                 call,
@@ -1032,7 +1057,11 @@ function readPatternData(value, call, at) {
     }
 
     if (parts.every((part) => typeof part === "string")) {
-        throw invalidType(call, "Expected a type in a pattern key but found only text", at);
+        throw invalidType(
+            call,
+            `Expected a type in a pattern key but found ${parts.length === 0 ? "nothing" : "only text"}`,
+            at,
+        );
     }
 
     return { key: parts, type: readTypeData(type, "value", call, at) };
@@ -1052,7 +1081,7 @@ function validate(type, call, at) {
         if (min !== null && max !== null && toNumber(min) > toNumber(max)) {
             throw invalidType(
                 call,
-                `Expected \`min\` to be at most \`max\` (${showNumber(max)}) but found ${showNumber(min)}`,
+                `Expected \`min\` to be at most \`max\` (${primitiveToString(max)}) but found ${primitiveToString(min)}`,
                 at,
             );
         }
@@ -1083,7 +1112,7 @@ function validate(type, call, at) {
         if (max !== null && toNumber(max) < items.length) {
             throw invalidType(
                 call,
-                `Expected \`max\` to be at least the number of items (${items.length}) but found ${showNumber(max)}`,
+                `Expected \`max\` to be at least the number of items (${items.length}) but found ${primitiveToString(max)}`,
                 at,
             );
         }
@@ -1091,7 +1120,7 @@ function validate(type, call, at) {
         if (rest.kind === "void" && min !== null && toNumber(min) > items.length) {
             throw invalidType(
                 call,
-                `Expected \`min\` to be at most the number of items (${items.length}) but found ${showNumber(min)}`,
+                `Expected \`min\` to be at most the number of items (${items.length}) but found ${primitiveToString(min)}`,
                 at,
             );
         }
@@ -1376,9 +1405,7 @@ function sameList(left, right, same) {
 
     return (
         left.length === right.length &&
-        left.every(
-            (item, index) => index < right.length && same(item, /** @type {T} */ (right[index])),
-        )
+        left.every((item, index) => same(item, /** @type {T} */ (right[index])))
     );
 }
 
@@ -1509,14 +1536,6 @@ function isWithinLimits(value, { min, max }) {
  */
 function toNumber(value) {
     return value instanceof FloatValue ? value.value : value;
-}
-
-/**
- * @param {NumberValue} value
- * @returns {string}
- */
-function showNumber(value) {
-    return primitiveToString(value) ?? "";
 }
 
 /**

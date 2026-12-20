@@ -326,6 +326,12 @@ describe("@type", () => {
             ).toMatchObject({ kind: "any", values: [{ kind: "array" }, { kind: "array" }] });
         });
 
+        test("never merges blocks", async () => {
+            expect(
+                await typeOf("$T = @type any : ({ a = @type int } | { b = @type int })"),
+            ).toMatchObject({ kind: "any", values: [{ kind: "block" }, { kind: "block" }] });
+        });
+
         test("a spread of a single value needs parentheses", async () => {
             expect(await typeOf('$T = @type array : [...("dev")]')).toMatchObject({
                 rest: { ...STRING, values: ["dev"] },
@@ -456,6 +462,12 @@ describe("@type", () => {
             expect(await typeError(`$prefix = "x-"\n$T = @type block : ${layout}`)).toBe(message);
         });
 
+        test("can use self in the type of a pattern", async () => {
+            expect(
+                await typeOf('$T = @type block : { "n-${@type string}" = @type self }'),
+            ).toMatchObject({ patterns: [{ key: ["n-", STRING], type: { kind: "self" } }] });
+        });
+
         test("rejects ?= after a pattern key", async () => {
             expect(await typeError('$T = @type block : { "${@type string}" ?= 1 }')).toBe(
                 "Expected `=` after a pattern key but found `?=`",
@@ -540,6 +552,11 @@ describe("@type", () => {
                 '{ kind = "block"; patterns = [{ key = ["", { kind = "string" }]; type = { kind = "any" } }] }',
                 "Expected the text of a pattern key between its types, and never empty, but found other text",
             ],
+            [
+                "a pattern with no parts",
+                '{ kind = "block"; patterns = [{ key = []; type = { kind = "any" } }] }',
+                "Expected a type in a pattern key but found nothing",
+            ],
         ])("rejects hand-written data with %s", async (_, data, message) => {
             expect(await typeError(`$hand = ${data}\n$T = @type $hand`)).toBe(message);
         });
@@ -615,6 +632,16 @@ describe("@type", () => {
                     '$T = @type modifier : { params = [{ name = "kind"; type = ("file" | "directory") }] }',
                 ),
             ).toMatchObject({ params: [{ type: { ...STRING, values: ["file", "directory"] } }] });
+        });
+
+        test("read a parameter like any other layout", async () => {
+            expect(
+                await typeOf(`
+                    $T = @type modifier : {
+                        params = [{ $n = "first"; name = $n; name ?= "second"; ...{ desc = "d" }; desc ?= "e" }]
+                    }
+                `),
+            ).toMatchObject({ params: [{ name: "first", desc: "d" }] });
         });
 
         test("can add to the parameters of another with a spread", async () => {

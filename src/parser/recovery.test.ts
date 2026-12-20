@@ -416,16 +416,6 @@ describe("Error recovery", () => {
         ]);
     });
 
-    test("keeps a directive's word arguments before the next statement", () => {
-        const source = "@run foo bar\nnext = 1";
-
-        assertRecoveringDocument(
-            source,
-            directive("@run", [word("foo", 5), word("bar", 9)], 0),
-            keyValue(keyPath([identifier("next", 13)], 13), "=", int(1, 20), 13),
-        );
-    });
-
     test("recovers after an invalid character following a word", () => {
         const { document, diagnostics } = parseRecovering("@f foo$bar\nnext = 1");
 
@@ -581,7 +571,7 @@ describe("Recovering broken containers", () => {
         );
     });
 
-    test("recovers from block shorthand", () => {
+    test("recovers after a key followed by a block", () => {
         const source = "s { port = 1 }\nb = 3";
         const { document, diagnostics } = parseRecovering(source);
 

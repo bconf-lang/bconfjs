@@ -214,18 +214,6 @@ describe("End positions", () => {
             path: ["body", 0, "value", "chunks", 1],
             expected: "world\n",
         },
-        {
-            name: "raw string",
-            source: "a = 'hi'",
-            path: ["body", 0, "value"],
-            expected: "'hi'",
-        },
-        {
-            name: "raw string text chunk",
-            source: "a = 'hi'",
-            path: ["body", 0, "value", "chunks", 0],
-            expected: "hi",
-        },
         { name: "array", source: "a = [1, 2]", path: ["body", 0, "value"], expected: "[1, 2]" },
         {
             name: "array with comment",

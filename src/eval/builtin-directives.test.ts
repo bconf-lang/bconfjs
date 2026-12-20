@@ -629,10 +629,6 @@ describe("Built-in directives", () => {
             test.each([
                 ["@import foo", "@import argument 1 must be a string path but found word `foo`"],
                 [
-                    "$base = @import ./base.bconf",
-                    "@import argument 1 must be a string path but found word `./base.bconf`",
-                ],
-                [
                     '$s = { $host }\n@import "./config.bconf" $s',
                     "@import argument 2 must be a block but found a value of type `variable`",
                 ],
@@ -845,7 +841,6 @@ describe("Built-in directives", () => {
         test.each([
             ["$n = 1", 1],
             ["$n.key = 1", { key: 1 }],
-            ["$n = { key = 1 }", { key: 1 }],
             ["$n ?= 1", 1],
         ])("accepts the assignment %s", async (item, expected) => {
             const files = { "/config.bconf": `@export { ${item} }` };

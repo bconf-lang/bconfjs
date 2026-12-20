@@ -144,6 +144,19 @@ describe("Parser API", () => {
             expect(tokens).toStrictEqual(before);
         });
 
+        test("reports the same word-follower error as the parser", () => {
+            const source = "@f foo$bar";
+            const { tokens } = new Lexer(source).tokenize();
+            const expected = new Parser(source, { recover: true }).parse().diagnostics;
+
+            expect(expected.map(({ reason }) => reason)).toStrictEqual([
+                "Expected whitespace or a delimiter after the word but found `$`",
+            ]);
+            expect(parseTokens(tokens, source, { recover: true }).diagnostics).toStrictEqual(
+                expected,
+            );
+        });
+
         test("throws on an illegal token unless it recovers", () => {
             const source = "a = ?";
             const { tokens } = new Lexer(source, { recover: true }).tokenize();

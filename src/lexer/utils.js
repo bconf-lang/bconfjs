@@ -155,3 +155,37 @@ export function wordEnd(source, offset) {
 
     return index;
 }
+
+/**
+ * Whether a word can end at `offset`: at the end of the source, before whitespace, or before a
+ * delimiter (`,`, `;`, `)`, `]`, `}`, `|`, or `=>`).
+ *
+ * @param {string} source
+ * @param {number} offset
+ * @returns {boolean}
+ */
+export function endsWord(source, offset) {
+    const char = source.codePointAt(offset);
+
+    if (char === undefined || char === 0x20 || char === 0x09 || char === 0x0a) {
+        return true;
+    }
+
+    if (char === 0x0d) {
+        return source.codePointAt(offset + 1) === 0x0a;
+    }
+
+    switch (char) {
+        case 0x2c: // ,
+        case 0x3b: // ;
+        case 0x29: // )
+        case 0x5d: // ]
+        case 0x7d: // }
+        case 0x7c: // |
+            return true;
+        case 0x3d: // =
+            return source.codePointAt(offset + 1) === 0x3e;
+        default:
+            return false;
+    }
+}

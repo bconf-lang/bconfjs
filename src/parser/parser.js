@@ -43,6 +43,7 @@ import { LineIndex } from "../diagnostics/lines.js";
 import { describeToken, quoteLiteral } from "../diagnostics/utils.js";
 import { Lexer } from "../lexer/lexer.js";
 import {
+    endsWord,
     isWordStart,
     parseIntegerLiteral,
     parseNumericLiteral,
@@ -234,7 +235,7 @@ export function parseTokens(tokens, source, opts = {}) {
     let index = 0;
     return readDocument(
         () => tokens[index++] ?? END,
-        () => {
+        (cursor) => {
             const token = tokens[index] ?? END;
 
             if (isWordStart(source, token.offset)) {
@@ -251,9 +252,37 @@ export function parseTokens(tokens, source, opts = {}) {
                     return token;
                 }
 
-                while (index < tokens.length && (tokens[index]?.offset ?? end) < end) {
+                while (true) {
+                    const following = tokens[index];
+                    if (following === undefined || following.offset >= end) {
+                        break;
+                    }
                     index++;
                 }
+
+                const following = tokens[index];
+                if (following !== undefined && following.offset === end && !endsWord(source, end)) {
+                    const follower = String.fromCodePoint(source.codePointAt(end) ?? 0);
+                    cursor.raise(
+                        following,
+                        "syntax.unexpected",
+                        `Expected whitespace or a delimiter after the word but found ${quoteLiteral(follower)}`,
+                    );
+
+                    // Match the lexer's recovery: skip the malformed text up to the next boundary.
+                    let boundary = end;
+                    while (!endsWord(source, boundary)) {
+                        boundary += (source.codePointAt(boundary) ?? 0) > 0xffff ? 2 : 1;
+                    }
+                    while (index < tokens.length) {
+                        const skipped = tokens[index];
+                        if (skipped === undefined || skipped.offset >= boundary) {
+                            break;
+                        }
+                        index++;
+                    }
+                }
+
                 return {
                     type: "Word",
                     literal: source.slice(token.offset, end),
@@ -271,7 +300,7 @@ export function parseTokens(tokens, source, opts = {}) {
 
 /**
  * @param {() => Token} nextToken
- * @param {(() => Token) | undefined} nextArgumentToken
+ * @param {((cursor: TokenCursor) => Token) | undefined} nextArgumentToken
  * @param {string} source
  * @param {ParserOpts} opts
  * @returns {ParseResult}
@@ -341,7 +370,7 @@ export function parseKeyPath(source) {
  */
 class TokenCursor {
     /** @type {() => Token} */ #nextToken;
-    /** @type {(() => Token) | undefined} */ #nextArgumentToken;
+    /** @type {((cursor: TokenCursor) => Token) | undefined} */ #nextArgumentToken;
     /** @type {Token[]} The tokens around the current one */ #tokens = [];
     /** @type {string} */ #source;
     /** @type {LineIndex} */ #lines;
@@ -360,7 +389,7 @@ class TokenCursor {
      * @param {() => Token} nextToken
      * @param {string} source Source of the tokens
      * @param {ParserOpts} [opts]
-     * @param {() => Token} [nextArgumentToken]
+     * @param {(cursor: TokenCursor) => Token} [nextArgumentToken]
      */
     constructor(nextToken, source, opts = {}, nextArgumentToken) {
         this.#nextToken = nextToken;
@@ -404,7 +433,7 @@ class TokenCursor {
 
             const token =
                 argument && this.#nextArgumentToken !== undefined
-                    ? this.#nextArgumentToken()
+                    ? this.#nextArgumentToken(this)
                     : this.#nextToken();
             this.#tokens.push(token);
 

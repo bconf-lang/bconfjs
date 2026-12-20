@@ -625,7 +625,7 @@ export const builtinDirectives = {
             /** @type {[WordNode | Expression, (WordNode | Expression)?]} */ (args);
 
         if (pathNode.type === "word") {
-            return wrongType(ctx, 0, "a string path", "a word");
+            return wrongType(ctx, 0, "a string path", describeNode(pathNode));
         }
 
         const path = await evaluate(pathNode, ctx.scope);

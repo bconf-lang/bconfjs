@@ -74,6 +74,7 @@ describe("describeNode", () => {
         expect(describeNode({ type: "null" })).toBe("null");
         expect(describeNode({ type: "array" })).toBe("an array");
         expect(describeNode({ type: "block" })).toBe("a block");
+        expect(describeNode({ type: "word", text: "foo" })).toBe("word `foo`");
         expect(describeNode({ type: "variable" })).toBe("a value of type `variable`");
     });
 });

@@ -89,10 +89,10 @@ export function describeToken(token) {
 /**
  * Describes an AST node.
  *
- * @param {{ type: string; value?: unknown }} node
+ * @param {{ type: string; value?: unknown; text?: string }} node
  * @returns {string}
  */
-export function describeNode({ type, value }) {
+export function describeNode({ type, value, text }) {
     switch (type) {
         case "null":
             return "null";
@@ -107,7 +107,7 @@ export function describeNode({ type, value }) {
         case "boolean":
             return `${type} (${String(value)})`;
         case "word":
-            return "a word";
+            return `word ${quoteLiteral(text)}`;
         default:
             return `a value of type ${quoteLiteral(type)}`;
     }

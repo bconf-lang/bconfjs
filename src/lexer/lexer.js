@@ -12,6 +12,7 @@ import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 import {
+    endsWord,
     isFloatNumberSource,
     isIdentifierChar,
     isWordStart,
@@ -523,7 +524,7 @@ export class Lexer {
             return { type: "Identifier", literal: text, offset };
         }
 
-        if (!this.#endsWord(next)) {
+        if (!endsWord(this.#input, this.#offset)) {
             const follower = String.fromCodePoint(next);
             this.#illegal(
                 follower,
@@ -532,57 +533,12 @@ export class Lexer {
             );
 
             // In recovery, skip the malformed text up to the next boundary.
-            while (true) {
-                const char = this.#peek();
-                if (
-                    char === EOF ||
-                    char === Char.Space ||
-                    char === Char.Tab ||
-                    this.#isNewline(char) ||
-                    char === Char.Comma ||
-                    char === Char.Semicolon ||
-                    char === Char.RParen ||
-                    char === Char.RSquareBracket ||
-                    char === Char.RCurlyBrace ||
-                    char === Char.Pipe ||
-                    (char === Char.Equals && this.#peek(1) === Char.GreaterThan)
-                ) {
-                    break;
-                }
+            while (!endsWord(this.#input, this.#offset)) {
                 this.#advance();
             }
         }
 
         return { type: "Word", literal: text, offset };
-    }
-
-    /**
-     * @param {number} codepoint
-     * @returns {boolean}
-     */
-    #endsWord(codepoint) {
-        if (
-            codepoint === EOF ||
-            codepoint === Char.Space ||
-            codepoint === Char.Tab ||
-            this.#isNewline(codepoint)
-        ) {
-            return true;
-        }
-
-        switch (codepoint) {
-            case Char.Comma:
-            case Char.Semicolon:
-            case Char.RParen:
-            case Char.RSquareBracket:
-            case Char.RCurlyBrace:
-            case Char.Pipe:
-                return true;
-            case Char.Equals:
-                return this.#peek(1) === Char.GreaterThan;
-            default:
-                return false;
-        }
     }
 
     /** @returns {TokenizeResult} */

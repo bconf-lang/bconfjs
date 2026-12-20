@@ -60,8 +60,11 @@ export class Lexer {
     /** @type {string | undefined} */ #filename;
     /** @type {LineIndex} */ #lines;
     /** @type {number} */ #offset;
-    /** @type {Quote | null} Opening quote of the string being read */ #quote = null;
-    /** @type {(Quote | null)[]} What `#quote` was around each open `{`, `${` and string */ #outer =
+    /**
+     * @type {Quote | "Arguments" | null} Opening quote of the string being read, or an arguments
+     *   context
+     */ #context = null;
+    /** @type {(Quote | "Arguments" | null)[]} What `#context` was around each open context */ #outer =
         [];
     /** @type {Diagnostic[]} */ #diagnostics = [];
 
@@ -147,14 +150,21 @@ export class Lexer {
         );
     }
 
-    /** @param {Quote | null} quote */
-    #enter(quote) {
-        this.#outer.push(this.#quote);
-        this.#quote = quote;
+    /** @param {Quote | "Arguments" | null} context */
+    #enter(context) {
+        this.#outer.push(this.#context);
+        this.#context = context;
     }
 
     #leave() {
-        this.#quote = this.#outer.pop() ?? null;
+        this.#context = this.#outer.pop() ?? null;
+    }
+
+    /** Leaves every arguments context on top of the stack. */
+    #leaveArguments() {
+        while (this.#context === "Arguments") {
+            this.#leave();
+        }
     }
 
     /**
@@ -363,10 +373,12 @@ export class Lexer {
 
         switch (char) {
             case EOF:
+                this.#leaveArguments();
                 return { type: "EOF", literal: "", offset };
 
             // Operators
             case Char.Equals:
+                this.#leaveArguments();
                 if (this.#peek() === Char.GreaterThan) {
                     this.#advance();
                     return { type: "Arrow", literal: "=>", offset };
@@ -375,22 +387,27 @@ export class Lexer {
             case Char.Question:
                 if (this.#peek() === Char.Equals) {
                     this.#advance();
+                    this.#leaveArguments();
                     return { type: "ConditionalAssignmentOp", literal: "?=", offset };
                 }
                 return this.#unexpected("?", offset);
 
             // Delimiters
             case Char.LF:
+                this.#leaveArguments();
                 return {
                     type: "Newline",
                     literal: this.#input.slice(offset, this.#offset),
                     offset,
                 };
             case Char.Semicolon:
+                this.#leaveArguments();
                 return { type: "Semicolon", literal: ";", offset };
             case Char.Comma:
+                this.#leaveArguments();
                 return { type: "Comma", literal: ",", offset };
             case Char.Pipe:
+                this.#leaveArguments();
                 return { type: "Pipe", literal: "|", offset };
 
             case Char.LCurlyBrace:
@@ -407,15 +424,22 @@ export class Lexer {
                 return { type: "LeftCurlyBrace", literal: "{", offset };
             case Char.RCurlyBrace:
                 // Always popping here to account for the end of embedded values in strings and blocks
+                this.#leaveArguments();
                 this.#leave();
                 return { type: "RightCurlyBrace", literal: "}", offset };
             case Char.LSquareBracket:
+                this.#enter(null);
                 return { type: "LeftSquareBracket", literal: "[", offset };
             case Char.RSquareBracket:
+                this.#leaveArguments();
+                this.#leave();
                 return { type: "RightSquareBracket", literal: "]", offset };
             case Char.LParen:
+                this.#enter(null);
                 return { type: "LeftParen", literal: "(", offset };
             case Char.RParen:
+                this.#leaveArguments();
+                this.#leave();
                 return { type: "RightParen", literal: ")", offset };
             case Char.ForwardSlash:
                 if (this.#peek() === Char.ForwardSlash) {
@@ -430,7 +454,7 @@ export class Lexer {
                     this.#offset += 2;
                 }
 
-                if (this.#quote === type) {
+                if (this.#context === type) {
                     this.#leave();
                 } else {
                     this.#enter(type);
@@ -446,7 +470,7 @@ export class Lexer {
                     this.#offset += 2;
                 }
 
-                if (this.#quote === type) {
+                if (this.#context === type) {
                     this.#leave();
                 } else {
                     this.#enter(type);
@@ -463,6 +487,7 @@ export class Lexer {
             case Char.At:
                 if (isIdentifierChar(this.#peek())) {
                     const ident = this.#readIdentifier();
+                    this.#enter("Arguments");
                     return { type: "Directive", literal: `@${ident}`, offset };
                 }
 
@@ -472,6 +497,7 @@ export class Lexer {
                 if (this.#peek() === Char.Dot && this.#peek(1) === Char.Dot) {
                     this.#advance();
                     this.#advance();
+                    this.#leaveArguments();
                     return { type: "Spread", literal: "...", offset };
                 }
                 return { type: "Dot", literal: ".", offset };
@@ -482,23 +508,26 @@ export class Lexer {
 
     /** @returns {Token} */
     nextToken() {
-        return this.#quote === null ? this.#readToken() : this.#readString(this.#quote);
+        const context = this.#context;
+        if (context === "Arguments") {
+            return this.#readArgumentToken();
+        }
+        return context === null ? this.#readToken() : this.#readString(context);
     }
 
     /**
-     * Reads the next token where a directive argument can start, so unquoted words become `Word`
-     * tokens. An identifier directly followed by `(` is still an `Identifier` for a modifier.
+     * Reads the next token in a directive's arguments. A word only starts after whitespace. An
+     * identifier directly followed by `(` is still an `Identifier` for a modifier.
      *
      * @returns {Token}
      */
-    nextArgumentToken() {
-        if (this.#quote !== null) {
-            return this.#readString(this.#quote);
-        }
-
+    #readArgumentToken() {
+        const before = this.#offset;
         this.#skipWhitespace();
         const offset = this.#offset;
-        return isWordStart(this.#input, offset) ? this.#readWord(offset) : this.#readToken();
+        return this.#offset > before && isWordStart(this.#input, offset)
+            ? this.#readWord(offset)
+            : this.#readToken();
     }
 
     /**

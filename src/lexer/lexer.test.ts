@@ -1511,12 +1511,12 @@ describe("Directives", () => {
         ]);
     });
 
-    test("tokenizes directive arguments as a token stream", () => {
+    test("tokenizes directive arguments as words and nested values", () => {
         expectTokens("@directive arg1 123 arg3 {enabled = true} [123, false]", [
             t("Directive", "@directive", 0),
-            t("Identifier", "arg1", 11),
-            t("Integer", "123", 16),
-            t("Identifier", "arg3", 20),
+            t("Word", "arg1", 11),
+            t("Word", "123", 16),
+            t("Word", "arg3", 20),
             t("LeftCurlyBrace", "{", 25),
             t("Identifier", "enabled", 26),
             t("AssignOp", "=", 34),
@@ -1528,6 +1528,75 @@ describe("Directives", () => {
             t("Boolean", "false", 48),
             t("RightSquareBracket", "]", 53),
             t("EOF", "", 54),
+        ]);
+    });
+
+    test("tokenizes a word with a colon without an error", () => {
+        const { tokens, diagnostics } = new Lexer("@type int : { min = 1 }").tokenize();
+
+        expect(tokens).toStrictEqual([
+            t("Directive", "@type", 0),
+            t("Word", "int", 6),
+            t("Word", ":", 10),
+            t("LeftCurlyBrace", "{", 12),
+            t("Identifier", "min", 14),
+            t("AssignOp", "=", 18),
+            t("Integer", "1", 20),
+            t("RightCurlyBrace", "}", 22),
+            t("EOF", "", 23),
+        ]);
+        expect(diagnostics).toStrictEqual([]);
+        expect(
+            new Lexer("@type int : { min = 1 }", { recover: true }).tokenize().diagnostics,
+        ).toStrictEqual([]);
+    });
+
+    test("keeps // inside a word before a block argument", () => {
+        expectTokens("@fetch https://example.com/a { a = 1 }", [
+            t("Directive", "@fetch", 0),
+            t("Word", "https://example.com/a", 7),
+            t("LeftCurlyBrace", "{", 29),
+            t("Identifier", "a", 31),
+            t("AssignOp", "=", 33),
+            t("Integer", "1", 35),
+            t("RightCurlyBrace", "}", 37),
+            t("EOF", "", 38),
+        ]);
+    });
+
+    test.each([
+        ["@fetch https://example.com/a?b=1#top { a = 1 }", ["https://example.com/a?b=1#top"]],
+        ["@run git tag 1.10", ["git", "tag", "1.10"]],
+        ["@a @b x y", ["x", "y"]],
+        ["@directive 123 (@exec) pwd", ["123", "pwd"]],
+        ["x = [@d 1.5, 2]", ["1.5"]],
+        ["x = f(@d x, y)", ["x"]],
+        ["x = (@d 1.5 | 2)", ["1.5"]],
+        ['s = "a ${@d x} b"', ["x"]],
+        ["@d { a = 1 } more", ["more"]],
+        ["@d {\n a = 1\n} more", ["more"]],
+        ["@d $a .b", [".b"]],
+        ["@d $a.b", []],
+        ["@d x // comment\ny = 1", ["x"]],
+        ["@d x; y = 1", ["x"]],
+        ["@d http://x.com/a//b", ["http://x.com/a//b"]],
+    ])("tokenizes the words of %j", (source, words) => {
+        const { tokens } = new Lexer(source).tokenize();
+
+        expect(
+            tokens.filter((token) => token.type === "Word").map((token) => token.literal),
+        ).toStrictEqual(words);
+    });
+
+    test("returns to string mode after a directive inside an embedded value", () => {
+        expectTokens('"${@d x}"', [
+            t("DoubleQuote", '"', 0),
+            t("DollarLeftCurlyBrace", "${", 1),
+            t("Directive", "@d", 3),
+            t("Word", "x", 6),
+            t("RightCurlyBrace", "}", 7),
+            t("DoubleQuote", '"', 8),
+            t("EOF", "", 9),
         ]);
     });
 });
@@ -1607,18 +1676,20 @@ describe("Allowed characters", () => {
         const content = `>${characters
             .filter((char) => !notInWords.test(char) && char !== ">")
             .join("")}`;
-        const lexer = new Lexer(content, { recover: false });
+        const lexer = new Lexer(`@d ${content}`, { recover: false });
 
-        expect(lexer.nextArgumentToken()).toStrictEqual(t("Word", content, 0));
-        expect(lexer.nextToken()).toStrictEqual(t("EOF", "", content.length));
+        expect(lexer.nextToken()).toStrictEqual(t("Directive", "@d", 0));
+        expect(lexer.nextToken()).toStrictEqual(t("Word", content, 3));
+        expect(lexer.nextToken()).toStrictEqual(t("EOF", "", content.length + 3));
     });
 
     test("a word ends before =>", () => {
-        const lexer = new Lexer("a=>b", { recover: false });
+        const lexer = new Lexer("@d a=>b", { recover: false });
 
-        expect(lexer.nextArgumentToken()).toStrictEqual(t("Word", "a", 0));
-        expect(lexer.nextToken()).toStrictEqual(t("Arrow", "=>", 1));
-        expect(lexer.nextToken()).toStrictEqual(t("Identifier", "b", 3));
+        expect(lexer.nextToken()).toStrictEqual(t("Directive", "@d", 0));
+        expect(lexer.nextToken()).toStrictEqual(t("Word", "a", 3));
+        expect(lexer.nextToken()).toStrictEqual(t("Arrow", "=>", 4));
+        expect(lexer.nextToken()).toStrictEqual(t("Identifier", "b", 6));
     });
 
     test("a string allows every character except control characters, quotes and backslashes", () => {

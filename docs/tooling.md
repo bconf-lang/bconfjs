@@ -70,7 +70,8 @@ const diagnostics = [...lexed.diagnostics, ...parsed.diagnostics];
 `parseTokens` takes the same options as `Parser`, but only returns the parser's own diagnostics. A
 token ends at `token.offset + token.literal.length`.
 
-To read tokens one at a time, call `lexer.nextToken()` until its `type` is `"EOF"`.
+To read tokens one at a time, call `lexer.nextToken()` until its `type` is `"EOF"`. The lexer emits
+`Word` tokens for unquoted directive arguments, so `parseTokens` sees them too.
 
 ## Evaluating a document
 

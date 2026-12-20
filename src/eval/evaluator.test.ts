@@ -343,11 +343,11 @@ describe("Filenames", () => {
 
 describe("Exports", () => {
     test("returns the variables exported with @export from evaluate", async () => {
-        const document = parse('$$host = "localhost"\n@export { $$host }');
+        const document = parse('$host = "localhost"\n@export { $host }');
 
         expect(await new Evaluator().evaluate(document)).toStrictEqual({
             result: {},
-            exports: new Map([["$$host", "localhost"]]),
+            exports: new Map([["$host", "localhost"]]),
         });
     });
 
@@ -355,20 +355,20 @@ describe("Exports", () => {
         const evaluator = new Evaluator({
             loadFile: (): LoadedFile => ({
                 id: "entry",
-                source: '$$host = "localhost"\n@export { $$host }',
+                source: '$host = "localhost"\n@export { $host }',
             }),
         });
 
         expect(await evaluator.load("entry")).toStrictEqual({
             result: {},
-            exports: new Map([["$$host", "localhost"]]),
+            exports: new Map([["$host", "localhost"]]),
         });
     });
 
     test("starts every evaluate without exports", async () => {
         const evaluator = new Evaluator();
 
-        const first = await evaluator.evaluate(parse('$$host = "localhost"\n@export { $$host }'));
+        const first = await evaluator.evaluate(parse('$host = "localhost"\n@export { $host }'));
         const second = await evaluator.evaluate(parse("a = 1"));
 
         expect(first.exports.size).toBe(1);

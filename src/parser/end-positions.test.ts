@@ -140,7 +140,6 @@ describe("End positions", () => {
         { name: "standalone dotted key", source: "a.b", path: ["body", 0], expected: "a.b" },
         { name: "standalone variable key", source: "$a", path: ["body", 0], expected: "$a" },
         { name: "standalone quoted key", source: '"a"', path: ["body", 0], expected: '"a"' },
-        { name: "block shorthand", source: "c { }", path: ["body", 0], expected: "c { }" },
         { name: "explicit block", source: "c = { }", path: ["body", 0], expected: "c = { }" },
         {
             name: "quoted key",
@@ -322,7 +321,7 @@ describe("End positions", () => {
 
     test.each([
         'a = 1\nb = "two"\n',
-        'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
+        'server = {\n host = "localhost" // inline\n port = 8080\n nested = { enabled }\n}\n',
         'value = [1, "two", true, null, [3]]',
         'value = trim(lower(" X "), 2)',
         'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',
@@ -355,8 +354,8 @@ describe("End positions", () => {
         "a = f(1, 2\nb = 3",
         "a = (true => 1 | $x\nb = 3",
         "a = f([1, 2)\nb = 3",
-        "s {\n a = [1, 2\n}\nb = 3",
-        's {\n host = "x"\n port = 1',
+        "s = {\n a = [1, 2\n}\nb = 3",
+        's = {\n host = "x"\n port = 1',
         "a = [{ b = 1 ]\nc = 2",
         "foo[0 = 1\nb = 2",
         "@use [1, 2\nb = 3",
@@ -369,7 +368,7 @@ describe("End positions", () => {
 
     test.each([
         'a = 1\nb = "two"\n',
-        'server {\n host = "localhost" // inline\n port = 8080\n nested { enabled }\n}\n',
+        'server = {\n host = "localhost" // inline\n port = 8080\n nested = { enabled }\n}\n',
         'value = [1, "two", true, null, [3]]',
         'value = trim(lower(" X "), 2)',
         'value = (true => "yes" | eq($env, "prod") => 443 | 8080)',

@@ -519,15 +519,6 @@ async function exportVariables(block, ctx) {
             throw undefinedVariable(first, scope);
         }
 
-        if (name.startsWith("$$") && exports.has(name)) {
-            return fail(
-                ctx,
-                "eval.constant-assignment",
-                `Cannot modify constant ${quoteLiteral(name)}`,
-                first,
-            );
-        }
-
         exports.set(name, freeze(value));
     }
 
@@ -561,14 +552,6 @@ async function selectImports(selection, { block, exports }, path, ctx) {
 
             if (index < selection.body.length - 1) {
                 return invalidArgument(ctx, "a rest binding must be the last item");
-            }
-
-            if (name.name.startsWith("$$") && variables.has(name.name)) {
-                return fail(
-                    ctx,
-                    "eval.constant-assignment",
-                    `Cannot modify constant ${quoteLiteral(name.name)}`,
-                );
             }
 
             const rest = new BlockValue(

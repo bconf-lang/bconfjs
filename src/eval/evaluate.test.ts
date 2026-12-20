@@ -20,11 +20,11 @@ describe("Documents", () => {
 });
 
 describe("Key-value pairs", () => {
-    test("supports boolean and block shorthand", async () => {
+    test("supports boolean shorthand and explicit blocks", async () => {
         expect(
             await evalSource(`
                     enabled
-                    config { host = "localhost" }
+                    config = { host = "localhost" }
                 `),
         ).toStrictEqual({ enabled: true, config: { host: "localhost" } });
     });
@@ -109,20 +109,6 @@ describe("Key-value pairs", () => {
                     `),
             ).toStrictEqual({ a: null, arr: [null], missing: ["x"] });
         });
-    });
-
-    test("appends through variables and block keys", async () => {
-        expect(
-            await evalSource(`
-                    $ports << 8080
-                    $ports << 443
-                    ports = $ports
-                    list << 1
-                    list << 2
-                    scalar = 1
-                    scalar << 2
-                `),
-        ).toStrictEqual({ ports: [8080, 443], list: [1, 2], scalar: [2] });
     });
 });
 
@@ -239,14 +225,14 @@ describe("Keys", () => {
     });
 
     test("treats __proto__ as an ordinary key", async () => {
-        expect(await evalSource("__proto__ { x = 1 }")).toStrictEqual(
+        expect(await evalSource("__proto__ = { x = 1 }")).toStrictEqual(
             JSON.parse(String.raw`{"__proto__":{"x":1}}`),
         );
         expect(await evalSource("a.__proto__.x = 1")).toStrictEqual(
             JSON.parse(String.raw`{"a":{"__proto__":{"x":1}}}`),
         );
 
-        const result = (await evalSource('"__proto__" { y = 2 }')) as Record<string, object>;
+        const result = (await evalSource('"__proto__" = { y = 2 }')) as Record<string, object>;
 
         expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
         expect(Object.hasOwn(result, "__proto__")).toBe(true);
@@ -275,12 +261,12 @@ describe("Variables", () => {
         ).toStrictEqual({ first: 1, second: 2, copy: { nested: 9 } });
     });
 
-    test("block-local appends do not mutate outer variables", async () => {
+    test("block-local assignments do not mutate outer variables", async () => {
         expect(
             await evalSource(`
                     $list = [1]
                     $child = {
-                        $list << 2
+                        $list = [2]
                         local = $list
                     }
                     outer = $list
@@ -289,23 +275,10 @@ describe("Variables", () => {
         ).toStrictEqual({ outer: [1], inner: [2] });
     });
 
-    test("copies constants and supports mutable nested assignment", async () => {
-        expect(
-            await evalSource(`
-                    $$CONFIG = { port = 8080 }
-                    server.port = $$CONFIG.port
-                    $mutable = $$CONFIG
-                    $mutable.port = 443
-                    a = $mutable.port
-                    b = $$CONFIG.port
-                `),
-        ).toStrictEqual({ server: { port: 8080 }, a: 443, b: 8080 });
-    });
-
     test("does not expose block-local variables to the parent scope", async () => {
         await rejectSource(
             `
-                    block { $inner = 1; value = $inner }
+                    block = { $inner = 1; value = $inner }
                     leak = $inner
                 `,
             /Undefined variable/,
@@ -316,28 +289,18 @@ describe("Variables", () => {
         expect(
             await evalSource(`
                     $x = 1
-                    block { $x = 2; inner = $x }
+                    block = { $x = 2; inner = $x }
                     outer = $x
                 `),
         ).toStrictEqual({ block: { inner: 2 }, outer: 1 });
     });
 
-    test("child assignments shadow parent constants", async () => {
-        expect(
-            await evalSource(`
-                    $$X = 1
-                    block { $$X = 2; inner = $$X }
-                    outer = $$X
-                `),
-        ).toStrictEqual({ block: { inner: 2 }, outer: 1 });
-    });
-
-    test("appends in a nested block shadow parent variables", async () => {
+    test("assignments in a nested block shadow parent variables", async () => {
         expect(
             await evalSource(`
                     $list = [1]
-                    block {
-                        $list << 2
+                    block = {
+                        $list = [2]
                         inner = $list
                     }
                     outer = $list
@@ -360,21 +323,18 @@ describe("Variables", () => {
         ).toStrictEqual({ first: 2, second: 3, a: {}, updated: 2 });
     });
 
-    test("supports append and conditional assignment through variable keys", async () => {
+    test("supports conditional assignment through variable keys", async () => {
         expect(
             await evalSource(`
-                    $c = { $list = [1]; $flag = 1 }
-                    $c.$list << 2
+                    $c = { $flag = 1 }
                     $c.$flag ?= 2
-                    list = $c.$list
                     flag = $c.$flag
                 `),
-        ).toStrictEqual({ list: [1, 2], flag: 1 });
+        ).toStrictEqual({ flag: 1 });
     });
 
-    test("rejects writes to undeclared and constant block variables", async () => {
+    test("rejects writes to undeclared block variables", async () => {
         await rejectSource("$c = { value = 1 }; $c.$missing = 2", /Undefined variable/);
-        await rejectSource("$c = { $$K = 1 }; $c.$$K = 2", /Cannot modify constant/);
     });
 
     test("a path does not reach variables outside the block it leads to", async () => {
@@ -454,17 +414,17 @@ describe("Variables", () => {
     test.each([
         [
             "a path",
-            "$x = { a = 1 }\nblock { $x.b = 2; inner = $x }\nouter = $x.a",
+            "$x = { a = 1 }\nblock = { $x.b = 2; inner = $x }\nouter = $x.a",
             { block: { inner: { b: 2 } }, outer: 1 },
         ],
         [
-            "an append",
-            "$list = [1]\nblock { $list << 2; inner = $list }\nouter = $list",
+            "a value",
+            "$list = [1]\nblock = { $list = [2]; inner = $list }\nouter = $list",
             { block: { inner: [2] }, outer: [1] },
         ],
         [
             "a fallback",
-            "$x = 1\nblock { $x ?= 5; inner = $x }\nouter = $x",
+            "$x = 1\nblock = { $x ?= 5; inner = $x }\nouter = $x",
             { block: { inner: 5 }, outer: 1 },
         ],
     ])(
@@ -478,7 +438,7 @@ describe("Variables", () => {
         expect(
             await evalSource(`
                     $x = { a = 1 }
-                    block {
+                    block = {
                         $x = $x.a
                         inner = $x
                     }
@@ -490,47 +450,13 @@ describe("Variables", () => {
     test.each([
         ["a path", "$x.a = 1", "value = $x", { a: 1 }],
         ["an index path", "$x[2] = 1", "value = $x", [null, null, 1]],
-        ["an append", "$x << 1", "value = $x", [1]],
         ["a fallback", "$x ?= 1", "value = $x", 1],
-        ["a path append", "$x.a << 1", "value = $x", { a: [1] }],
-        ["a constant append", "$$LIST << 1", "value = $$LIST", [1]],
-        ["a constant path", "$$CONFIG.port = 8080", "value = $$CONFIG.port", 8080],
     ])(
         "declares a variable with %s and nothing declared first",
         async (_how, assignment, read, expected) => {
             expect(await evalSource(`${assignment}\n${read}`)).toStrictEqual({ value: expected });
         },
     );
-
-    test.each([
-        ["a reassignment", "$$C = 1\n$$C = 2"],
-        ["a write through a path", "$$C = { }\n$$C.port = 1"],
-        ["an append", "$$C = [1]\n$$C << 2"],
-        ["an append through a path", "$$C = { list = [] }\n$$C.list << 1"],
-        ["a fallback that would add", "$$C = { }\n$$C.new ?= 1"],
-    ])("rejects %s to a constant in the block", async (_how, source) => {
-        await rejectSource(source, /constant/i);
-    });
-
-    test("allows a fallback that does not change a constant", async () => {
-        expect(
-            await evalSource(`
-                    $$C = { port = 1 }
-                    $$C.port ?= 2
-                    value = $$C.port
-                `),
-        ).toStrictEqual({ value: 1 });
-    });
-
-    test("shadows a constant in an outer block with a path", async () => {
-        expect(
-            await evalSource(`
-                    $$C = 1
-                    block { $$C.a = 1; inner = $$C.a }
-                    outer = $$C
-                `),
-        ).toStrictEqual({ block: { inner: 1 }, outer: 1 });
-    });
 
     test.each([
         ["a scalar", "$x = 1\n$x.a = 2", { a: 2 }],
@@ -553,7 +479,6 @@ describe("Variables", () => {
 
     test.each([
         ["a write", "$cfg.$new = 1"],
-        ["an append", "$cfg.$new << 1"],
         ["a fallback", "$cfg.$new ?= 1"],
     ])("rejects %s to an undeclared block variable", async (_how, statement) => {
         await rejectSource(`$cfg = { value = 1 }\n${statement}`, /Undefined variable `\$new`/);
@@ -562,7 +487,7 @@ describe("Variables", () => {
     test("does not change a variable shared by two importing files", async () => {
         const files: Record<string, string> = {
             "/shared": "$state = { list = [1]; port = 80 }\n@export { $state }",
-            "/one": '@import "/shared"\n$state.list << 2\n$state.port = 443\nlist = $state.list\nport = $state.port',
+            "/one": '@import "/shared"\n$state.list = [1, 2]\n$state.port = 443\nlist = $state.list\nport = $state.port',
             "/two": '@import "/shared"\nlist = $state.list\nport = $state.port',
             "/main": 'one = @import "/one"\ntwo = @import "/two"',
         };
@@ -577,9 +502,9 @@ describe("Variables", () => {
 
     describe("Variables inside copied blocks", () => {
         const base = `
-            $base = { $name = "base"; host = "localhost"; inner { $port = 80; open } }
+            $base = { $name = "base"; host = "localhost"; inner = { $port = 80; open } }
             $list = [$base]
-            doc { $name = "doc"; inner { $port = 80 } }
+            doc = { $name = "doc"; inner = { $port = 80 } }
         `;
 
         test("can be read from the original block", async () => {
@@ -621,10 +546,10 @@ describe("Variables", () => {
             await evalSource(`
                     $base = { name = "base"; nested = { list = [1] } }
                     $copy = $base
-                    spread { ...$base }
+                    spread = { ...$base }
                     $ref = ref("$base")
                     $base.name = "changed"
-                    $base.nested.list << 2
+                    $base.nested.list = [1, 2]
                     $base.nested.added = true
                     name = $copy.name
                     list = $copy.nested.list
@@ -647,7 +572,7 @@ describe("Variables", () => {
                     list = values($cfg)
                     pairs = entries($cfg)
                     list[0].b = 2
-                    pairs[1][1].d << 2
+                    pairs[1][1].d = [1, 2]
                     $cfg.c.e = true
                     original = $cfg
                 `),
@@ -667,8 +592,8 @@ describe("Evaluation order", () => {
         {
             name: "a block can read the part of it that is done",
             source: `
-                config { a = 1; b = 2 }
-                config {
+                config = { a = 1; b = 2 }
+                config = {
                     b = 3
                     had_a = defined("config.a")
                     c = ref("config.b")
@@ -689,8 +614,8 @@ describe("Evaluation order", () => {
         {
             name: "only the assigned key is emptied",
             source: `
-                app { name = "demo"; server { port = 80 } }
-                app.server {
+                app = { name = "demo"; server = { port = 80 } }
+                app.server = {
                     title = ref("app.name")
                     had_port = defined("app.server.port")
                 }
@@ -721,13 +646,8 @@ describe("Evaluation order", () => {
             expected: { ports: [443] },
         },
         {
-            name: "an appended block is not visible until it is done",
-            source: 'jobs = [1]\njobs << { first = ref("jobs[0]"); seen = defined("jobs[1]") }',
-            expected: { jobs: [1, { first: 1, seen: false }] },
-        },
-        {
             name: "other values can read the previous value",
-            source: 'config { host = "a" }\nconfig = ref("config.host")',
+            source: 'config = { host = "a" }\nconfig = ref("config.host")',
             expected: { config: "a" },
         },
         {
@@ -745,7 +665,7 @@ describe("Evaluation order", () => {
         {
             name: "a path with a variable in it changes once its value is done",
             source: `
-                a { $x = { b = 1 } }
+                a = { $x = { b = 1 } }
                 a.$x.b = { seen = ref("a.$x.b") }
                 b = ref("a.$x.b")
             `,
@@ -758,7 +678,7 @@ describe("Evaluation order", () => {
     test("a copy of a block that is being filled in stays as it was", async () => {
         expect(
             await evalSource(`
-                a {
+                a = {
                     list = [1, ref("a"), 2]
                     $copy = ref("a")
                     later = 1
@@ -1032,7 +952,7 @@ describe("Spreads", () => {
                 await evalSource(
                     `
                             $base = { host = "localhost"; port = 8080 }
-                            server {
+                            server = {
                                 ...$base
                                 ...{ tls = true }
                                 ...block()
@@ -1076,7 +996,7 @@ describe("Spreads", () => {
             expect(
                 await evalSource(`
                         $base = { host = "localhost"; port = 8080 }
-                        server {
+                        server = {
                             ...$base
                             port = 9000
                         }
@@ -1087,10 +1007,10 @@ describe("Spreads", () => {
         test("block spreads copy final values", async () => {
             expect(
                 await evalSource(`
-                        $base = { list << 1 }
+                        $base = { list = [1] }
                         $copy = {
                             ...$base
-                            list << 2
+                            list = [...$base.list, 2]
                         }
                         list = $copy.list
                     `),
@@ -1101,7 +1021,7 @@ describe("Spreads", () => {
             await expect(
                 evalSource(`
                         $base = { $secret = 1; public = $secret }
-                        copy {
+                        copy = {
                             ...$base
                             leaked = $secret
                         }
@@ -1115,7 +1035,7 @@ describe("Spreads", () => {
             expect(
                 await evalSource(`
                         $base = { nested = { x = 1 } }
-                        copy { ...$base }
+                        copy = { ...$base }
                         copy.nested.x = 2
                         source = $base.nested.x
                     `),
@@ -1127,8 +1047,8 @@ describe("Spreads", () => {
                 await evalSource(`
                         $a = { host = "localhost"; port = 1 }
                         $b = { port = 2; timeout = 3 }
-                        server { ...$a; ...$b; port = 4 }
-                        server2 { port = 4; ...$a }
+                        server = { ...$a; ...$b; port = 4 }
+                        server2 = { port = 4; ...$a }
                         arr = [...[1, 2], ...[3, 4]]
                     `),
             ).toStrictEqual({
@@ -1144,7 +1064,7 @@ describe("Spreads", () => {
             await rejectSource(
                 `
                         $arr = [1]
-                        block { ...$arr }
+                        block = { ...$arr }
                     `,
                 /Spread source must be a block/,
             );
@@ -1168,7 +1088,7 @@ describe("Spreads", () => {
             await rejectSource(
                 `
                         $label = "x"
-                        block { ...$label }
+                        block = { ...$label }
                     `,
                 /Spread source must be a block/,
             );
@@ -1189,7 +1109,7 @@ describe("Comments", () => {
         expect(
             await evalSource(`
                     a = 1 // trailing
-                    block {
+                    block = {
                         // inner comment
                         b = 2
                     }
@@ -1236,8 +1156,8 @@ describe("Errors", () => {
         "a = [1 2, 3]",
         "a = f(1, 2\nb = 3",
         "a = f([1, 2)\nb = 3",
-        "s {\n a = [1, 2\n}\nb = 3",
-        's {\n host = "x"\n port = 1',
+        "s = {\n a = [1, 2\n}\nb = 3",
+        's = {\n host = "x"\n port = 1',
         "a = [{ b = 1 ]\nc = 2",
         "foo[0 = 1\nb = 2",
         "@use [1, 2\nb = 3",

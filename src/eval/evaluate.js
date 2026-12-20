@@ -3,7 +3,6 @@
  * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {
  *   ArrayLiteralNode,
- *   AssignmentOperator,
  *   BlockLiteralNode,
  *   DirectiveNode,
  *   DocumentNode,
@@ -71,7 +70,6 @@ export async function evaluateStatements(statements, scope) {
 
                 if (
                     (node?.type === "block" || node?.type === "array") &&
-                    op !== "<<" &&
                     !path.some((segment) => segment.type === "variableKey")
                 ) {
                     await evaluateContainer(node, scope, path);
@@ -83,7 +81,7 @@ export async function evaluateStatements(statements, scope) {
                     value = await value;
                 }
 
-                assign(scope, path, op, value);
+                assign(scope, path, value);
                 break;
             }
             case "spread": {
@@ -182,7 +180,7 @@ async function evaluateContainer(node, scope, path) {
     container.filling = true;
 
     if (path !== undefined) {
-        assign(scope, path, "=", container);
+        assign(scope, path, container);
     }
 
     if (node.type === "array" && container instanceof ArrayValue) {
@@ -364,7 +362,7 @@ async function evaluateDirectiveStatement(node, scope) {
         }
 
         for (const [name, value] of result.variables ?? []) {
-            assign(scope, [{ type: "variableKey", name, start: node.start }], "=", value);
+            assign(scope, [{ type: "variableKey", name, start: node.start }], value);
         }
 
         return undefined;
@@ -487,11 +485,10 @@ async function resolveQuotedKeys(segments, scope) {
  *
  * @param {Scope} scope Scope of the block the statement is in
  * @param {PathSegment[]} path
- * @param {AssignmentOperator | null} op
  * @param {Value} value
  * @returns {void}
  */
-function assign(scope, path, op, value) {
+function assign(scope, path, value) {
     /** @type {Value} */
     let container = scope.block;
 
@@ -503,18 +500,9 @@ function assign(scope, path, op, value) {
             if (existing === undefined && position > 0) {
                 throw undefinedVariable(segment, scope);
             }
-
-            const { name } = segment;
-            if (existing !== undefined && name.startsWith("$$")) {
-                throw new BconfError(
-                    "eval.constant-assignment",
-                    `Cannot modify constant ${quoteLiteral(name)}`,
-                    { loc: scope.at(segment) },
-                );
-            }
         }
 
-        const stored = storedValue(existing, path[position + 1], op, value);
+        const stored = storedValue(existing, path[position + 1], value);
 
         if (segment.type === "indexKey" && container instanceof ArrayValue) {
             const { length } = container.items;
@@ -546,25 +534,20 @@ function assign(scope, path, op, value) {
 
 /**
  * What an assignment stores for one segment of its path: the value at the last one, and a container
- * for the next segment before that. Appending stores an array at the last segment.
+ * for the next segment before that.
  *
  * @param {Value | undefined} existing
  * @param {PathSegment | undefined} next
- * @param {AssignmentOperator | null} op
  * @param {Value} value
  * @returns {Value}
  */
-function storedValue(existing, next, op, value) {
-    if (next === undefined && op !== "<<") {
+function storedValue(existing, next, value) {
+    if (next === undefined) {
         return value;
     }
 
-    if (next === undefined || next.type === "indexKey") {
-        const array = existing instanceof ArrayValue ? own(existing) : new ArrayValue([]);
-        if (next === undefined) {
-            array.items.push(value);
-        }
-        return array;
+    if (next.type === "indexKey") {
+        return existing instanceof ArrayValue ? own(existing) : new ArrayValue([]);
     }
 
     return existing instanceof BlockValue ? own(existing) : new BlockValue();

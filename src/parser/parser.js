@@ -69,11 +69,10 @@ const CLOSING = new Set(OPEN_TO_CLOSE.values());
 const OPERATORS = new Map([
     ["AssignOp", "="],
     ["ConditionalAssignmentOp", "?="],
-    ["AppendOp", "<<"],
 ]);
 
 /** @type {ReadonlySet<TokenType>} What can follow the key path of a statement with a value */
-const AFTER_KEY_PATH = new Set([...OPERATORS.keys(), "LeftCurlyBrace"]);
+const AFTER_KEY_PATH = new Set(OPERATORS.keys());
 
 /** @type {ReadonlySet<TokenType>} */
 const KEY_START = new Set([
@@ -798,12 +797,11 @@ function readKeyValue(cursor) {
         cursor.advance();
     }
 
-    const hasValue = op !== null || cursor.peek().type === "LeftCurlyBrace";
     return cursor.finish({
         type: "keyValue",
         path,
         op,
-        value: hasValue ? readValue(cursor) : null,
+        value: op === null ? null : readValue(cursor),
         start,
     });
 }

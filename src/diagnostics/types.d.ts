@@ -25,7 +25,6 @@ export type ErrorCode =
     /** A custom function threw, or returned something that is not allowed. */
     | "eval.function-failed"
     | "eval.missing-env"
-    | "eval.constant-assignment"
     | "eval.not-exported"
     /** A URL that cannot be imported, or a local file that a remote one imports. */
     | "eval.invalid-import"

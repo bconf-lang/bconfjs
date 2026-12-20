@@ -25,28 +25,31 @@ describe("Basic tokens", () => {
     });
 
     test("tokenizes symbols and operators", () => {
-        expectTokens("= << ?= . , { } [ ] ( ) ; ... | =>", [
+        expectTokens("= ?= . , { } [ ] ( ) ; ... | =>", [
             t("AssignOp", "=", 0),
-            t("AppendOp", "<<", 2),
-            t("ConditionalAssignmentOp", "?=", 5),
-            t("Dot", ".", 8),
-            t("Comma", ",", 10),
-            t("LeftCurlyBrace", "{", 12),
-            t("RightCurlyBrace", "}", 14),
-            t("LeftSquareBracket", "[", 16),
-            t("RightSquareBracket", "]", 18),
-            t("LeftParen", "(", 20),
-            t("RightParen", ")", 22),
-            t("Semicolon", ";", 24),
-            t("Spread", "...", 26),
-            t("Pipe", "|", 30),
-            t("Arrow", "=>", 32),
-            t("EOF", "", 34),
+            t("ConditionalAssignmentOp", "?=", 2),
+            t("Dot", ".", 5),
+            t("Comma", ",", 7),
+            t("LeftCurlyBrace", "{", 9),
+            t("RightCurlyBrace", "}", 11),
+            t("LeftSquareBracket", "[", 13),
+            t("RightSquareBracket", "]", 15),
+            t("LeftParen", "(", 17),
+            t("RightParen", ")", 19),
+            t("Semicolon", ";", 21),
+            t("Spread", "...", 23),
+            t("Pipe", "|", 27),
+            t("Arrow", "=>", 29),
+            t("EOF", "", 31),
         ]);
     });
 
     test("tokenizes single < as illegal", () => {
         expectTokens("<", [t("Illegal", "<", 0), t("EOF", "", 1)]);
+    });
+
+    test("tokenizes << as two illegal < characters", () => {
+        expectTokens("<<", [t("Illegal", "<", 0), t("Illegal", "<", 1), t("EOF", "", 2)]);
     });
 
     test("tokenizes standalone ? as illegal", () => {
@@ -293,12 +296,12 @@ describe("Variables", () => {
         expectTokens("$", [t("Illegal", "$", 0), t("EOF", "", 1)]);
     });
 
-    test("tokenizes constant variable identifiers", () => {
-        expectTokens("$$const", [t("Variable", "$$const", 0), t("EOF", "", 7)]);
+    test("rejects constant variable identifiers", () => {
+        expect(() => new Lexer("$$const").tokenize()).toThrow("Expected a name after `$` at 1:1");
     });
 
-    test("tokenizes standalone `$$` as illegal", () => {
-        expectTokens("$$", [t("Illegal", "$$", 0), t("EOF", "", 2)]);
+    test("tokenizes standalone `$$` as two illegal `$` characters", () => {
+        expectTokens("$$", [t("Illegal", "$", 0), t("Illegal", "$", 1), t("EOF", "", 2)]);
     });
 
     test("creates separate identifier and mutable variable tokens based on the pos of the `$` even when whitespace is not used", () => {
@@ -309,16 +312,13 @@ describe("Variables", () => {
         ]);
     });
 
-    test("creates separate identifier and constant variable tokens based on the pos of the `$$` even when whitespace is not used", () => {
-        expectTokens("ident$$const", [
-            t("Identifier", "ident", 0),
-            t("Variable", "$$const", 5),
-            t("EOF", "", 12),
+    test("tokenizes extra `$` before a variable as illegal", () => {
+        expectTokens("$$$var", [
+            t("Illegal", "$", 0),
+            t("Illegal", "$", 1),
+            t("Variable", "$var", 2),
+            t("EOF", "", 6),
         ]);
-    });
-
-    test("tokenizes first few `$` as illegal if more than 2 `$` prefix a variable identifier", () => {
-        expectTokens("$$$var", [t("Illegal", "$$", 0), t("Variable", "$var", 2), t("EOF", "", 6)]);
     });
 });
 
@@ -666,20 +666,20 @@ describe("Strings", () => {
     });
 
     test("captures all characters as string content when missing closing quotes for single-line strings", () => {
-        expectTokens('"all string content { } [ ] = << < // $', [
+        expectTokens('"all string content { } [ ] = < // $', [
             t("DoubleQuote", '"', 0),
-            t("Text", "all string content { } [ ] = << < // $", 1),
-            t("EOF", "", 39),
+            t("Text", "all string content { } [ ] = < // $", 1),
+            t("EOF", "", 36),
         ]);
     });
 
     test("continues to the end of input when the closing triple quotes are missing", () => {
-        expectTokens('"""all string content { } [ ] = << < // $ " after quotation', [
+        expectTokens('"""all string content { } [ ] = < // $ " after quotation', [
             t("TripleQuote", '"""', 0),
-            t("Text", "all string content { } [ ] = << < // $ ", 3),
-            t("Illegal", '"', 42),
-            t("Text", " after quotation", 43),
-            t("EOF", "", 59),
+            t("Text", "all string content { } [ ] = < // $ ", 3),
+            t("Illegal", '"', 39),
+            t("Text", " after quotation", 40),
+            t("EOF", "", 56),
         ]);
     });
 
@@ -1111,7 +1111,7 @@ describe("Strings", () => {
         });
 
         test("continues as normal tokens when the closing brace of an embedded value is missing", () => {
-            expectTokens('"string content ${{} [] = << , " technically inside another string', [
+            expectTokens('"string content ${{} [] = < , " technically inside another string', [
                 t("DoubleQuote", '"', 0),
                 t("Text", "string content ", 1),
                 t("DollarLeftCurlyBrace", "${", 16),
@@ -1120,68 +1120,73 @@ describe("Strings", () => {
                 t("LeftSquareBracket", "[", 21),
                 t("RightSquareBracket", "]", 22),
                 t("AssignOp", "=", 24),
-                t("AppendOp", "<<", 26),
-                t("Comma", ",", 29),
-                t("DoubleQuote", '"', 31),
-                t("Text", " technically inside another string", 32),
-                t("EOF", "", 66),
+                t("Illegal", "<", 26),
+                t("Comma", ",", 28),
+                t("DoubleQuote", '"', 30),
+                t("Text", " technically inside another string", 31),
+                t("EOF", "", 65),
             ]);
         });
 
         test("tokenizes deeply nested embedded values and blocks", () => {
-            expectTokens('"${{ foo { bar = """${{ baz { key = "value" } }}""" } }}"', [
+            expectTokens('"${{ foo = { bar = """${{ baz = { key = "value" } }}""" } }}"', [
                 t("DoubleQuote", '"', 0),
                 t("DollarLeftCurlyBrace", "${", 1),
                 t("LeftCurlyBrace", "{", 3),
                 t("Identifier", "foo", 5),
-                t("LeftCurlyBrace", "{", 9),
-                t("Identifier", "bar", 11),
-                t("AssignOp", "=", 15),
-                t("TripleQuote", '"""', 17),
-                t("DollarLeftCurlyBrace", "${", 20),
-                t("LeftCurlyBrace", "{", 22),
-                t("Identifier", "baz", 24),
-                t("LeftCurlyBrace", "{", 28),
-                t("Identifier", "key", 30),
-                t("AssignOp", "=", 34),
-                t("DoubleQuote", '"', 36),
-                t("Text", "value", 37),
-                t("DoubleQuote", '"', 42),
-                t("RightCurlyBrace", "}", 44),
-                t("RightCurlyBrace", "}", 46),
-                t("RightCurlyBrace", "}", 47),
-                t("TripleQuote", '"""', 48),
-                t("RightCurlyBrace", "}", 52),
-                t("RightCurlyBrace", "}", 54),
-                t("RightCurlyBrace", "}", 55),
-                t("DoubleQuote", '"', 56),
-                t("EOF", "", 57),
+                t("AssignOp", "=", 9),
+                t("LeftCurlyBrace", "{", 11),
+                t("Identifier", "bar", 13),
+                t("AssignOp", "=", 17),
+                t("TripleQuote", '"""', 19),
+                t("DollarLeftCurlyBrace", "${", 22),
+                t("LeftCurlyBrace", "{", 24),
+                t("Identifier", "baz", 26),
+                t("AssignOp", "=", 30),
+                t("LeftCurlyBrace", "{", 32),
+                t("Identifier", "key", 34),
+                t("AssignOp", "=", 38),
+                t("DoubleQuote", '"', 40),
+                t("Text", "value", 41),
+                t("DoubleQuote", '"', 46),
+                t("RightCurlyBrace", "}", 48),
+                t("RightCurlyBrace", "}", 50),
+                t("RightCurlyBrace", "}", 51),
+                t("TripleQuote", '"""', 52),
+                t("RightCurlyBrace", "}", 56),
+                t("RightCurlyBrace", "}", 58),
+                t("RightCurlyBrace", "}", 59),
+                t("DoubleQuote", '"', 60),
+                t("EOF", "", 61),
             ]);
         });
 
         test("tokenizes deeply nested blocks inside embedded values", () => {
-            expectTokens('"${{ foo { bar { baz { key = "value" } } } }}"', [
+            expectTokens('"${{ foo = { bar = { baz = { key = "value" } } } }}"', [
                 t("DoubleQuote", '"', 0),
                 t("DollarLeftCurlyBrace", "${", 1),
                 t("LeftCurlyBrace", "{", 3),
                 t("Identifier", "foo", 5),
-                t("LeftCurlyBrace", "{", 9),
-                t("Identifier", "bar", 11),
-                t("LeftCurlyBrace", "{", 15),
-                t("Identifier", "baz", 17),
-                t("LeftCurlyBrace", "{", 21),
-                t("Identifier", "key", 23),
-                t("AssignOp", "=", 27),
-                t("DoubleQuote", '"', 29),
-                t("Text", "value", 30),
+                t("AssignOp", "=", 9),
+                t("LeftCurlyBrace", "{", 11),
+                t("Identifier", "bar", 13),
+                t("AssignOp", "=", 17),
+                t("LeftCurlyBrace", "{", 19),
+                t("Identifier", "baz", 21),
+                t("AssignOp", "=", 25),
+                t("LeftCurlyBrace", "{", 27),
+                t("Identifier", "key", 29),
+                t("AssignOp", "=", 33),
                 t("DoubleQuote", '"', 35),
-                t("RightCurlyBrace", "}", 37),
-                t("RightCurlyBrace", "}", 39),
-                t("RightCurlyBrace", "}", 41),
+                t("Text", "value", 36),
+                t("DoubleQuote", '"', 41),
                 t("RightCurlyBrace", "}", 43),
-                t("RightCurlyBrace", "}", 44),
-                t("DoubleQuote", '"', 45),
-                t("EOF", "", 46),
+                t("RightCurlyBrace", "}", 45),
+                t("RightCurlyBrace", "}", 47),
+                t("RightCurlyBrace", "}", 49),
+                t("RightCurlyBrace", "}", 50),
+                t("DoubleQuote", '"', 51),
+                t("EOF", "", 52),
             ]);
         });
 
@@ -1333,21 +1338,25 @@ describe("Blocks", () => {
     });
 
     test("tokenizes nested blocks", () => {
-        expectTokens('{ foo { bar { baz = "value" } } }', [
-            t("LeftCurlyBrace", "{", 0),
-            t("Identifier", "foo", 2),
-            t("LeftCurlyBrace", "{", 6),
-            t("Identifier", "bar", 8),
+        expectTokens('x = { foo = { bar = { baz = "value" } } }', [
+            t("Identifier", "x", 0),
+            t("AssignOp", "=", 2),
+            t("LeftCurlyBrace", "{", 4),
+            t("Identifier", "foo", 6),
+            t("AssignOp", "=", 10),
             t("LeftCurlyBrace", "{", 12),
-            t("Identifier", "baz", 14),
+            t("Identifier", "bar", 14),
             t("AssignOp", "=", 18),
-            t("DoubleQuote", '"', 20),
-            t("Text", "value", 21),
-            t("DoubleQuote", '"', 26),
-            t("RightCurlyBrace", "}", 28),
-            t("RightCurlyBrace", "}", 30),
-            t("RightCurlyBrace", "}", 32),
-            t("EOF", "", 33),
+            t("LeftCurlyBrace", "{", 20),
+            t("Identifier", "baz", 22),
+            t("AssignOp", "=", 26),
+            t("DoubleQuote", '"', 28),
+            t("Text", "value", 29),
+            t("DoubleQuote", '"', 34),
+            t("RightCurlyBrace", "}", 36),
+            t("RightCurlyBrace", "}", 38),
+            t("RightCurlyBrace", "}", 40),
+            t("EOF", "", 41),
         ]);
     });
 });

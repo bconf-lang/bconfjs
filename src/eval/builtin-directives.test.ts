@@ -50,26 +50,6 @@ describe("Built-in directives", () => {
                 ).toStrictEqual({ host: "example.com", port: 9000, root_env: "dev" });
             });
 
-            test("merges @import append assignments without reapplying them", async () => {
-                const files = {
-                    "/base.bconf": `
-                            list << 1
-                            nested { list << 1 }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                @import "./base.bconf"
-                                list << 2
-                                nested.list << 2
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ list: [1, 2], nested: { list: [1, 2] } });
-            });
-
             test("keeps imported values limited to resolved key-values", async () => {
                 const files = {
                     "/base.bconf": `
@@ -109,7 +89,7 @@ describe("Built-in directives", () => {
             });
 
             test("hides variables declared inside an imported block", async () => {
-                const files = { "/base.bconf": `cfg { $secret = 1; a = 2 }` };
+                const files = { "/base.bconf": `cfg = { $secret = 1; a = 2 }` };
 
                 expect(
                     await evalSource('$c = @import "./base.bconf"\nvalue = $c.cfg.a', {
@@ -133,7 +113,7 @@ describe("Built-in directives", () => {
                 expect(
                     await evalSource(
                         `
-                                wrap {
+                                wrap = {
                                     @import "./base.bconf"
                                     local = 1
                                 }
@@ -150,11 +130,11 @@ describe("Built-in directives", () => {
                             $copy = @import "./base.bconf"
                             $copy.nested.value = 10
                             $copy.list[0] = 10
-                            $copy.nested.list << 3
+                            $copy.nested.list = [1, 2, 3]
                             ...$copy
                             nested.value = 20
                             list[1] = 20
-                            nested.list << 4
+                            nested.list = [1, 2, 3, 4]
                         `,
                     "/reader.bconf": `@import "./base.bconf"`,
                 };
@@ -207,23 +187,6 @@ describe("Built-in directives", () => {
                 ).toStrictEqual({ original: { nested: { list: [1] } } });
             });
 
-            test.for(["a.$$p", "a.b.$$q", "l[0].$$p"])(
-                "hides the private variable at %s in an imported file",
-                async (path) => {
-                    await rejectSource(
-                        `$v = @import "./base.bconf"\nvalue = $v.${path}`,
-                        /Undefined variable/,
-                        {
-                            filename: "/main.bconf",
-                            loadFile: makeResolvingLoader({
-                                "/base.bconf":
-                                    "a = { $$p = 1; b = { $$q = 2 } }; l = [{ $$p = 1 }]",
-                            }),
-                        },
-                    );
-                },
-            );
-
             test("copies an exported block before writing into it", async () => {
                 const files = {
                     "/config.bconf": `
@@ -266,62 +229,6 @@ describe("Built-in directives", () => {
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
                 ).toStrictEqual({ server: { host: "localhost", port: 8080 } });
-            });
-
-            test("imports constants as constants", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $$HOST = "constant"
-                            @export { $$HOST }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                @import "./config.bconf"
-                                value = $$HOST
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ value: "constant" });
-
-                await rejectSource(
-                    `
-                            @import "./config.bconf"
-                            $$HOST = "changed"
-                        `,
-                    /Cannot modify constant/,
-                    { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                );
-            });
-
-            test("rejects merging a constant into a block that already declares it", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $$K = 1
-                            @export { $$K }
-                        `,
-                };
-
-                await rejectSource(
-                    `
-                            @import "./config.bconf"
-                            @import "./config.bconf"
-                        `,
-                    /Cannot modify constant/,
-                    { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                );
-
-                expect(
-                    await evalSource(
-                        `
-                                one { @import "./config.bconf"; k = $$K }
-                                two { @import "./config.bconf"; k = $$K }
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ one: { k: 1 }, two: { k: 1 } });
             });
 
             test("allows imported variables to be reassigned", async () => {
@@ -425,21 +332,20 @@ describe("Built-in directives", () => {
                 const files = {
                     "/config.bconf": `
                             host = "localhost"
-                            $$K = "constant"
                             $env = "prod"
-                            @export { $$K; $env }
+                            @export { $env }
                         `,
                 };
 
                 expect(
                     await evalSource(
                         `
-                                @import "./config.bconf" { host; host; $$K; $$K; $env; $env }
-                                value = $$K
+                                @import "./config.bconf" { host; host; $env; $env }
+                                value = $env
                             `,
                         { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                     ),
-                ).toStrictEqual({ host: "localhost", value: "constant" });
+                ).toStrictEqual({ host: "localhost", value: "prod" });
             });
 
             test("selects values and exported variables by name", async () => {
@@ -617,29 +523,6 @@ describe("Built-in directives", () => {
 
                 expect(error.code).toBe("eval.invalid-argument");
                 expect(error.reason).toBe(reason);
-            });
-
-            test("rejects a rest binding named like a selected constant", async () => {
-                const error = await getRejection(
-                    evalSource('@import "./config.bconf" { $$rest; ...$$rest }', {
-                        filename: "/main.bconf",
-                        loadFile: makeResolvingLoader({
-                            "/config.bconf": "$$rest = 1\n@export { $$rest }",
-                        }),
-                    }),
-                );
-
-                expect(error.code).toBe("eval.constant-assignment");
-                expect(error.reason).toBe("Cannot modify constant `$$rest`");
-            });
-
-            test("binds a constant rest", async () => {
-                expect(
-                    await evalSource(
-                        '@import "./config.bconf" { timeout; ...$$rest }\nvalue = $$rest.$port',
-                        withConfig,
-                    ),
-                ).toStrictEqual({ timeout: 30, value: 1 });
             });
         });
 
@@ -908,7 +791,7 @@ describe("Built-in directives", () => {
                 "/config.bconf": `
                         $host = "outer"
                         @export { $host }
-                        wrap {
+                        wrap = {
                             $inner = 2
                             @export { $inner }
                         }
@@ -948,9 +831,8 @@ describe("Built-in directives", () => {
 
         test.each([
             ["$n = 1", 1],
-            ["$n << 1", [1]],
             ["$n.key = 1", { key: 1 }],
-            ["$n { key = 1 }", { key: 1 }],
+            ["$n = { key = 1 }", { key: 1 }],
             ["$n ?= 1", 1],
         ])("accepts the assignment %s", async (item, expected) => {
             const files = { "/config.bconf": `@export { ${item} }` };
@@ -989,17 +871,6 @@ describe("Built-in directives", () => {
             ).toStrictEqual({ n: 2, m: 1 });
         });
 
-        test("does not conflict with a constant of the same name in the calling scope", async () => {
-            const files = { "/config.bconf": `$$K = 1\n@export { $$K = 2 }\nroot = $$K` };
-
-            expect(
-                await evalSource(`@import "./config.bconf"\nvalue = $$K`, {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader(files),
-                }),
-            ).toStrictEqual({ root: 1, value: 2 });
-        });
-
         test.each([
             ["@export { $n = 1 }\n@export { $n = 2 }"],
             ["$n = 1\n@export { $n }\n$n = 2\n@export { $n }"],
@@ -1013,15 +884,6 @@ describe("Built-in directives", () => {
                 }),
             ).toStrictEqual({ value: 2 });
         });
-
-        test.each(["@export { $$K = 1; $$K = 2 }", "@export { $$K = 1 }\n@export { $$K = 2 }"])(
-            "rejects exporting a constant twice: %s",
-            async (source) => {
-                const error = await getRejection(evalSource(source));
-
-                expect(error.code).toBe("eval.constant-assignment");
-            },
-        );
 
         test.each(["key = 1", "...$rest", '@import "./other.bconf"'])(
             "rejects the item %s",

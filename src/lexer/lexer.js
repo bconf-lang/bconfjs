@@ -27,7 +27,6 @@ const Char = Object.freeze({
     Space: cp(" "),
     Equals: cp("="),
     Question: cp("?"),
-    LessThan: cp("<"),
     GreaterThan: cp(">"),
     Dot: cp("."),
     Comma: cp(","),
@@ -375,12 +374,6 @@ export class Lexer {
                     return { type: "ConditionalAssignmentOp", literal: "?=", offset };
                 }
                 return this.#unexpected("?", offset);
-            case Char.LessThan:
-                if (this.#peek() === Char.LessThan) {
-                    this.#advance();
-                    return { type: "AppendOp", literal: "<<", offset };
-                }
-                return this.#unexpected("<", offset);
 
             // Delimiters
             case Char.LF:
@@ -441,14 +434,10 @@ export class Lexer {
 
                 return { type, literal: isTriple ? `"""` : `"`, offset };
 
-            case Char.Dollar: {
-                const sigil = this.#peek() === Char.Dollar ? "$$" : "$";
-                this.#offset = offset + sigil.length;
-
+            case Char.Dollar:
                 return isIdentifierChar(this.#peek())
-                    ? { type: "Variable", literal: sigil + this.#readIdentifier(), offset }
-                    : this.#illegal(sigil, offset, "Expected a name after `$`");
-            }
+                    ? { type: "Variable", literal: `$${this.#readIdentifier()}`, offset }
+                    : this.#illegal("$", offset, "Expected a name after `$`");
 
             case Char.At:
                 if (isIdentifierChar(this.#peek())) {

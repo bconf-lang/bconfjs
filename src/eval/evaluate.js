@@ -287,7 +287,7 @@ async function evaluateString(node, scope) {
  */
 async function evaluateModifier(node, scope) {
     const { name } = node;
-    const modifier = scope.source.evaluator.modifiers.get(name);
+    const modifier = scope.source.session.evaluator.modifiers.get(name);
     if (modifier === undefined) {
         throw new BconfError("eval.unknown-modifier", `Unknown modifier ${quoteLiteral(name)}`, {
             loc: scope.at(node),
@@ -345,7 +345,7 @@ async function evaluateResolver(node, scope) {
  */
 async function evaluateDirective(node, scope, statement = false) {
     const { name } = node;
-    const directive = scope.source.evaluator.directives.get(name.replace(/^@/, ""));
+    const directive = scope.source.session.evaluator.directives.get(name.replace(/^@/, ""));
     if (directive === undefined) {
         throw new BconfError("eval.unknown-directive", `Unknown directive ${quoteLiteral(name)}`, {
             loc: scope.at(node),
@@ -423,17 +423,18 @@ export async function evaluateCustomNode(node, call, scope) {
  * @returns {Promise<void>}
  */
 function evaluateCustomDocument({ body, source: text, filename }, call, { block, parent, source }) {
-    const { evaluator, chain, locate } = source;
+    const { session, chain, locate, root, exports } = source;
     const lines = new LineIndex(text);
     const returned =
         filename === undefined
-            ? new Source(evaluator, source.filename, () => locate(call.start), chain, source)
+            ? new Source(session, source.filename, () => locate(call.start), chain, root, exports)
             : new Source(
-                  evaluator,
+                  session,
                   filename,
                   (offset) => lines.locationAt(offset),
                   [...chain, filename],
-                  source,
+                  root,
+                  exports,
               );
 
     return returned.attribute(() => evaluateStatements(body, new Scope(block, parent, returned)));
@@ -749,7 +750,7 @@ function missingSegment(value, segment, scope) {
  * @returns {Promise<Value | undefined>}
  */
 export async function lookup(text, node, scope, written) {
-    const { evaluator, filename, locate, chain, root } = scope.source;
+    const { session, filename, locate, chain, root, exports } = scope.source;
     /**
      * @param {number} offset Offset in the path
      * @returns {SourceLocation}
@@ -770,7 +771,7 @@ export async function lookup(text, node, scope, written) {
         );
     }
 
-    const source = new Source(evaluator, filename, locateInPath, chain, scope.source);
+    const source = new Source(session, filename, locateInPath, chain, root, exports);
     return findValue(root, await resolvePath(segments, new Scope(root, null, source)));
 }
 

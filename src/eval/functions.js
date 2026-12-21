@@ -151,12 +151,12 @@ export class FunctionContextImpl {
 
     /** @returns {Record<string, string | undefined>} */
     get env() {
-        return this.#scope.source.evaluator.env;
+        return this.#scope.source.session.evaluator.env;
     }
 
     /** @returns {EvaluationState} */
     get state() {
-        return this.#scope.source.evaluator.state;
+        return this.#scope.source.session.evaluator.state;
     }
 
     /** @returns {string | undefined} */
@@ -248,7 +248,7 @@ export class FunctionContextImpl {
      */
     async load(specifier, opts) {
         const scope = this.#scope;
-        const file = await scope.source.evaluator.run(
+        const file = await scope.source.session.evaluator.run(
             specifier,
             scope.source,
             () => scope.at(this.node),
@@ -264,14 +264,15 @@ export class FunctionContextImpl {
      */
     warn(message, opts) {
         const { source } = this.#scope;
+        const { evaluator, warned } = source.session;
         if (opts?.once) {
-            if (source.warned.has(message)) {
+            if (warned.has(message)) {
                 return;
             }
-            source.warned.add(message);
+            warned.add(message);
         }
 
-        logWarn(source.evaluator, message, source.locate(this.node.start), source.filename);
+        logWarn(evaluator, message, source.locate(this.node.start), source.filename);
     }
 
     /**
@@ -308,7 +309,7 @@ export class FunctionContextImpl {
     after(callback) {
         const { block, source } = this.#scope;
         block.checked = true;
-        source.after.push(() => callback(block));
+        source.session.after.push(() => callback(block));
     }
 
     /** @returns {ScopedContext} */

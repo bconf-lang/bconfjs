@@ -2,56 +2,53 @@
  * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {Evaluator} from "./evaluator.js"
  * @import {Value} from "./types.d.ts"
+ * @import {BlockValue} from "./values.js"
  */
 
 import { attachFilename, BconfError } from "../diagnostics/errors.js";
-import { BlockValue } from "./values.js";
+
+/** State shared by every file, import and custom document of one evaluation. */
+export class Session {
+    /** @type {Evaluator} */ evaluator;
+    /** @type {Set<string>} Warnings already logged */
+    warned = new Set();
+    /** @type {(() => void)[]} Callbacks to run after evaluation finishes */
+    after = [];
+
+    /** @param {Evaluator} evaluator */
+    constructor(evaluator) {
+        this.evaluator = evaluator;
+    }
+}
 
 /**
  * The text that nodes come from, and the document it is evaluated for. Parts of one document can
- * come from other text, such as a key path in a string or a file a directive returned.
+ * come from other text, such as a key path in a string or a file a directive returned; they share
+ * the document's `root` and `exports`.
  */
 export class Source {
-    /** @type {Evaluator} */ evaluator;
+    /** @type {Session} */ session;
     /** @type {string | undefined} */ filename;
     /** @type {(offset: number) => SourceLocation} */ locate;
     /** @type {readonly string[]} Files being evaluated, ending with this one */ chain;
-    /** @type {BlockValue} */ root = new BlockValue();
-    /** @type {Map<string, Value>} */ exports = new Map();
-    /** @type {Set<string>} Warnings already logged in this evaluation, imports included */
-    warned;
-    /** @type {(() => void)[]} Callbacks to run after evaluation finishes, imports included */
-    after = [];
+    /** @type {BlockValue} */ root;
+    /** @type {Map<string, Value>} */ exports;
 
     /**
-     * @param {Evaluator} evaluator
+     * @param {Session} session
      * @param {string | undefined} filename
      * @param {(offset: number) => SourceLocation} locate
      * @param {readonly string[]} chain
-     * @param {{
-     *     root: BlockValue;
-     *     exports: Map<string, Value>;
-     *     warned: Set<string>;
-     *     after: (() => void)[];
-     * }} [document]
-     *   Document to add to
-     * @param {Set<string>} [warned] Warnings already logged by the document that imports this one
-     * @param {(() => void)[]} [after] Callbacks of the document that imports this one
+     * @param {BlockValue} root Block the document builds
+     * @param {Map<string, Value>} exports
      */
-    constructor(evaluator, filename, locate, chain, document, warned, after) {
-        this.evaluator = evaluator;
+    constructor(session, filename, locate, chain, root, exports) {
+        this.session = session;
         this.filename = filename;
         this.locate = locate;
         this.chain = chain;
-        this.warned = warned ?? new Set();
-        this.after = after ?? [];
-
-        if (document !== undefined) {
-            this.root = document.root;
-            this.exports = document.exports;
-            this.warned = document.warned;
-            this.after = document.after;
-        }
+        this.root = root;
+        this.exports = exports;
     }
 
     /**

@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { Evaluator } from "../src/eval/evaluator.js";
-import { Parser } from "../src/parser/parser.js";
+import { Parser } from "../src/parser/index.js";
 import { cases } from "./cases.js";
 
 const SIZE = 1000;

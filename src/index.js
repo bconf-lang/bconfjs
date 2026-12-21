@@ -6,7 +6,7 @@
  */
 
 import { Evaluator } from "./eval/evaluator.js";
-import { Parser } from "./parser/parser.js";
+import { parseDocument } from "./parser/parser.js";
 
 export { BconfError } from "./diagnostics/errors.js";
 
@@ -17,7 +17,7 @@ export { BconfError } from "./diagnostics/errors.js";
  * @returns {Promise<T>}
  */
 async function parse(source, opts) {
-    const { document } = new Parser(source, { filename: opts?.filename }).parse();
+    const document = parseDocument(source, { filename: opts?.filename });
     const { result } = await new Evaluator(opts).evaluate(document);
     return result;
 }

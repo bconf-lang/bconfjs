@@ -1,3 +1,5 @@
+/** @import {Literal} from "./internal.d.ts" */
+
 const VALID_INT_REGEX = /[+-]?(?:0|[1-9]\d*(?:_\d+)*)/;
 
 export const VALID_NUMBER_REGEX = new RegExp(
@@ -83,6 +85,70 @@ export function toInteger(value) {
 
     const integer = BigInt(value);
     return BigInt.asIntN(64, integer) === integer ? integer : undefined;
+}
+
+/**
+ * What kind of literal text is written as, without reading its value. A number that is out of range
+ * still counts as `"int"` or `"float"`.
+ *
+ * @param {string} text
+ * @returns {"boolean" | "null" | "int" | "float" | undefined} `undefined` if it is not a literal
+ */
+export function literalKind(text) {
+    switch (text) {
+        case "true":
+        case "false":
+            return "boolean";
+        case "null":
+            return "null";
+    }
+
+    // Numbers start with a sign or digit, so most text skips the slower regex.
+    if (!(text.charCodeAt(0) <= 0x39) || !VALID_NUMBER_REGEX.test(text)) {
+        return undefined;
+    }
+
+    return isFloatNumberSource(text) ? "float" : "int";
+}
+
+/**
+ * Reads literal text as a boolean, null, number, or an out-of-range number.
+ *
+ * @param {string} text
+ * @returns {Literal | undefined} `undefined` if the text is not a literal
+ */
+export function classifyLiteral(text) {
+    switch (literalKind(text)) {
+        case "boolean":
+            return { type: "boolean", value: text === "true" };
+        case "null":
+            return { type: "null" };
+        case "float":
+            return readNumberLiteral(text, true);
+        case "int":
+            return readNumberLiteral(text, false);
+        default:
+            return undefined;
+    }
+}
+
+/**
+ * Reads text that is already known to be a number literal.
+ *
+ * @param {string} text
+ * @param {boolean} isFloat
+ * @returns {Literal}
+ */
+export function readNumberLiteral(text, isFloat) {
+    if (isFloat) {
+        const value = parseNumericLiteral(text);
+        return Number.isFinite(value)
+            ? { type: "float", value }
+            : { type: "out-of-range", isFloat };
+    }
+
+    const value = parseIntegerLiteral(text);
+    return value === undefined ? { type: "out-of-range", isFloat } : { type: "int", value };
 }
 
 /**

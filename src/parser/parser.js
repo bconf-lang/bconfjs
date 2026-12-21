@@ -8,6 +8,7 @@
  *   Token,
  *   TokenType
  * } from "../lexer/index.d.ts"
+ * @import {Literal} from "../lexer/internal.d.ts"
  * @import {
  *   ArrayLiteralNode,
  *   AssignmentOperator,
@@ -26,7 +27,8 @@
  *   SpreadNode,
  *   Statement,
  *   StringChunk,
- *   StringLiteralNode
+ *   StringLiteralNode,
+ *   WordNode
  * } from "./ast.d.ts"
  * @import {
  *   Container,
@@ -42,11 +44,12 @@ import { LineIndex } from "../diagnostics/lines.js";
 import { describeToken, quoteLiteral } from "../diagnostics/utils.js";
 import { Lexer } from "../lexer/lexer.js";
 import {
+    classifyLiteral,
     endsWord,
     isWordStart,
-    parseIntegerLiteral,
+    literalKind,
     parseNumericLiteral,
-    VALID_NUMBER_REGEX,
+    readNumberLiteral,
     wordEnd,
 } from "../lexer/utils.js";
 
@@ -1112,33 +1115,29 @@ function readValueOfType(cursor, token, argument = false) {
 function readNumber(cursor) {
     const { type, literal, offset } = cursor.advance();
     let source = literal;
+    // The lexer already told ints from floats, so only a number split at its dot is classified again.
+    let isFloat = type === "Float";
 
     if (type === "Integer" && cursor.peek().type === "Dot") {
         const dot = cursor.peek();
         const fraction = cursor.peek(1);
         const joined = `${literal}.${fraction.literal}`;
+        const kind =
+            dot.offset === offset + literal.length && fraction.offset === dot.offset + 1
+                ? literalKind(joined)
+                : undefined;
 
-        if (
-            dot.offset === offset + literal.length &&
-            fraction.offset === dot.offset + 1 &&
-            VALID_NUMBER_REGEX.test(joined)
-        ) {
+        if (kind === "int" || kind === "float") {
             source = joined;
+            isFloat = kind === "float";
             cursor.advance();
             cursor.advance();
         }
     }
 
-    if (type === "Integer" && source === literal) {
-        const value = parseIntegerLiteral(source);
-        if (value !== undefined) {
-            return cursor.finish({ type: "int", value, start: offset });
-        }
-    } else {
-        const value = parseNumericLiteral(source);
-        if (Number.isFinite(value)) {
-            return cursor.finish({ type: "float", value, start: offset });
-        }
+    const node = literalNode(cursor, readNumberLiteral(source, isFloat), offset);
+    if (node !== null) {
+        return node;
     }
 
     cursor.raise(
@@ -1147,6 +1146,27 @@ function readNumber(cursor) {
         `Numeric literal ${quoteLiteral(source)} is out of range`,
     );
     return cursor.finish({ type: "badExpression", start: offset });
+}
+
+/**
+ * @param {TokenCursor} cursor
+ * @param {Literal | undefined} literal
+ * @param {number} start
+ * @returns {WordNode["value"]} `null` if it is not a literal or is out of range
+ */
+function literalNode(cursor, literal, start) {
+    switch (literal?.type) {
+        case "int":
+            return cursor.finish({ type: "int", value: literal.value, start });
+        case "float":
+            return cursor.finish({ type: "float", value: literal.value, start });
+        case "boolean":
+            return cursor.finish({ type: "boolean", value: literal.value, start });
+        case "null":
+            return cursor.finish({ type: "null", start });
+        default:
+            return null;
+    }
 }
 
 /**
@@ -1276,7 +1296,8 @@ function readDirective(cursor) {
             type === "Null"
         ) {
             cursor.advance();
-            args.push(cursor.finish({ type: "word", text: literal, start: offset }));
+            const value = literalNode(cursor, classifyLiteral(literal), offset);
+            args.push(cursor.finish({ type: "word", text: literal, value, start: offset }));
         } else {
             args.push(readValue(cursor, true));
         }

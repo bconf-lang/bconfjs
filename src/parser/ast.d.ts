@@ -110,7 +110,13 @@ export type NullLiteralNode = NodeRange & {
 
 export type WordNode = NodeRange & {
     type: "word";
+    /** The text exactly as written. */
     text: string;
+    /**
+     * The value when all of the text is a valid number, boolean, or null. `null` otherwise,
+     * including a number that is out of range.
+     */
+    value: IntLiteralNode | FloatLiteralNode | BooleanLiteralNode | NullLiteralNode | null;
 };
 
 export type StringLiteralNode = NodeRange & {

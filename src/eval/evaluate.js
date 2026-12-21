@@ -31,13 +31,7 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import {
-    isFloatNumberSource,
-    parseIntegerLiteral,
-    parseNumericLiteral,
-    toInteger,
-    VALID_NUMBER_REGEX,
-} from "../lexer/utils.js";
+import { classifyLiteral, toInteger } from "../lexer/utils.js";
 import { parseKeyPath } from "../parser/parser.js";
 import { Scope, Source } from "./scope.js";
 import {
@@ -142,47 +136,31 @@ export function evaluate(node, scope) {
 }
 
 /**
- * Gives a word its value when its text is a valid number, boolean, or null.
+ * Evaluates a word's parsed value. Words built by hand may not have one, so their text is
+ * classified again to give the same errors.
  *
  * @param {WordNode} node
  * @param {Scope} scope
- * @returns {Value}
+ * @returns {MaybePromise<Value>}
  */
 function evaluateWord(node, scope) {
-    const { text } = node;
+    const { value } = node;
 
-    switch (text) {
-        case "true":
-            return true;
-        case "false":
-            return false;
-        case "null":
-            return null;
+    if (value !== null && value !== undefined) {
+        return evaluate(value, scope);
     }
 
-    if (!VALID_NUMBER_REGEX.test(text)) {
+    if (classifyLiteral(node.text)?.type === "out-of-range") {
         throw new BconfError(
-            "eval.type-mismatch",
-            `Expected a value but found word ${quoteLiteral(text)}`,
+            "syntax.number-out-of-range",
+            `Numeric word ${quoteLiteral(node.text)} is out of range`,
             { loc: scope.at(node) },
         );
     }
 
-    if (isFloatNumberSource(text)) {
-        const value = parseNumericLiteral(text);
-        if (Number.isFinite(value)) {
-            return new FloatValue(value);
-        }
-    } else {
-        const value = parseIntegerLiteral(text);
-        if (value !== undefined) {
-            return value;
-        }
-    }
-
     throw new BconfError(
-        "syntax.number-out-of-range",
-        `Numeric word ${quoteLiteral(text)} is out of range`,
+        "eval.type-mismatch",
+        `Expected a value but found word ${quoteLiteral(node.text)}`,
         { loc: scope.at(node) },
     );
 }

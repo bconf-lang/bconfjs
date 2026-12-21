@@ -2609,6 +2609,53 @@ describe("Directives", () => {
             );
         });
 
+        test("gives words the value of their text when it is a literal", () => {
+            assertDocument(
+                "@f 1.10 true null -5 007 abc 1e400",
+                directive(
+                    "@f",
+                    [
+                        { type: "word", text: "1.10", value: float(1.1, 3), start: 3 },
+                        { type: "word", text: "true", value: bool(true, 8), start: 8 },
+                        { type: "word", text: "null", value: nullLiteral(13), start: 13 },
+                        { type: "word", text: "-5", value: int(-5, 18), start: 18 },
+                        { type: "word", text: "007", value: null, start: 21 },
+                        { type: "word", text: "abc", value: null, start: 25 },
+                        { type: "word", text: "1e400", value: null, start: 29 },
+                    ],
+                    0,
+                ),
+            );
+        });
+
+        test("gives a word's value the same range with endPositions", () => {
+            const source = "@f 1.10 true";
+            const statement = parse(source, { endPositions: true }).body[0];
+
+            expect(statement).toStrictEqual({
+                type: "directive",
+                name: "@f",
+                args: [
+                    {
+                        type: "word",
+                        text: "1.10",
+                        value: { type: "float", value: 1.1, start: 3, end: 7 },
+                        start: 3,
+                        end: 7,
+                    },
+                    {
+                        type: "word",
+                        text: "true",
+                        value: { type: "boolean", value: true, start: 8, end: 12 },
+                        start: 8,
+                        end: 12,
+                    },
+                ],
+                start: 0,
+                end: 12,
+            });
+        });
+
         test("keeps // inside a word and starts a comment at the start of an argument", () => {
             const source = "@fetch https://example.com/a?b=1#top  // comment\nnext = 1";
 

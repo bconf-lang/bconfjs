@@ -11,6 +11,7 @@ import type {
     WordNode,
 } from "../parser/ast.d.ts";
 import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
+import type { ArrayValue, BlockValue, FloatValue } from "./values.js";
 
 export type MaybePromise<T> = T | Promise<T>;
 
@@ -34,6 +35,23 @@ export type ResolvedValue =
     | null
     | ResolvedValue[]
     | ResolvedObject;
+
+/**
+ * An evaluated value. Integers are numbers, or bigints if a number cannot hold them exactly. Floats
+ * are kept apart from them, and variables live on blocks only.
+ */
+export type Value =
+    | string
+    | number
+    | bigint
+    | boolean
+    | null
+    | FloatValue
+    | ArrayValue
+    | BlockValue;
+
+/** A runtime value, or plain JavaScript that is converted to one. */
+export type ValueInput = Value | readonly ValueInput[] | { readonly [key: string]: ValueInput };
 
 export type LoadedFile = {
     /**
@@ -74,13 +92,13 @@ export type FunctionContext = {
     /** Throws a `BconfError` with code `"eval.custom"`. */
     fail(message: string, opts?: { related?: RelatedInformation[]; cause?: unknown }): never;
     /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
-    lookup(path: string): Promise<ResolvedValue | undefined>;
+    lookup(path: string): Promise<Value | undefined>;
     /** Evaluates an expression, word, or document and returns the evaluated node. */
     evaluate(node: Expression | WordNode | DocumentNode): Promise<EvaluatedValue>;
-    /** Evaluates an expression, word, or document and returns the plain value. */
-    resolve(node: Expression | WordNode | DocumentNode): Promise<ResolvedValue>;
-    /** Converts a plain value to an evaluated node that starts at the call location. */
-    toNode(value: ResolvedValue): EvaluatedValue;
+    /** Evaluates an expression, word, or document and returns its runtime value. */
+    resolve(node: Expression | WordNode | DocumentNode): Promise<Value>;
+    /** Converts a runtime value or plain JavaScript value to an evaluated node. */
+    toNode(value: ValueInput): EvaluatedValue;
 };
 
 /** What a document evaluates to. */
@@ -90,18 +108,18 @@ export type Evaluation<T extends object = ResolvedObject> = {
     exports: ReadonlyMap<string, ResolvedValue>;
 };
 
-/** A custom modifier. Arguments and the return value are plain JavaScript values. */
-export type ModifierFn = (
-    args: ResolvedValue[],
-    ctx: FunctionContext,
-) => MaybePromise<ResolvedValue>;
+/**
+ * A custom modifier. Arguments are runtime values. The return value can be a runtime value or a
+ * plain JavaScript value, which is converted.
+ */
+export type ModifierFn = (args: Value[], ctx: FunctionContext) => MaybePromise<ValueInput>;
 
-export type DirectiveResult = EvaluatedValue | DocumentNode | undefined;
+export type DirectiveResult = EvaluatedValue | DocumentNode | Value | undefined;
 
 /**
- * A custom directive. Its arguments and result are AST nodes. The result takes the place of the
- * call, and a document counts as a block. It can contain dynamic values, which are resolved in the
- * calling scope, but it cannot be one itself.
+ * A custom directive. Its arguments are AST nodes. The result can be a runtime value or an AST
+ * node: a node takes the place of the call, and a document counts as a block. A node can contain
+ * dynamic values, which are resolved in the calling scope, but it cannot be one itself.
  */
 export type DirectiveFn = (
     args: (WordNode | Expression)[],

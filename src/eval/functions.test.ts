@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { Evaluator } from "./evaluator.js";
+import { ArrayValue, BlockValue, FloatValue, toPlain, typeOf } from "./index.js";
 import { Parser } from "../parser/parser.js";
 import { evalSource, getRejection, makeLoader, parse, rejectSource } from "../../test/helpers.ts";
 import {
@@ -36,6 +37,7 @@ import type {
     LoadedFile,
     ModifierFn,
     ResolvedValue,
+    Value,
 } from "./types.d.ts";
 import type { Expression, KeyValueNode, VariablePathNode } from "../parser/ast.d.ts";
 
@@ -54,11 +56,8 @@ function makeVariable(name: string, start: number): VariablePathNode {
     return variable([varKey(name, start)], start);
 }
 
-async function lookupWithModifier(
-    source: string,
-    path: string,
-): Promise<ResolvedValue | undefined> {
-    let seen: ResolvedValue | undefined;
+async function lookupWithModifier(source: string, path: string): Promise<Value | undefined> {
+    let seen: Value | undefined;
 
     await evalSource(`${source}\nvalue = probe()`, {
         modifiers: {
@@ -73,7 +72,7 @@ async function lookupWithModifier(
 }
 
 describe("Custom modifiers", () => {
-    test("supports synchronous and asynchronous modifiers with plain values", async () => {
+    test("supports synchronous and asynchronous modifiers with runtime values", async () => {
         expect(
             await evalSource(
                 `
@@ -96,8 +95,8 @@ describe("Custom modifiers", () => {
         ).toStrictEqual({ a: "sync:string", b: "async:number" });
     });
 
-    test("passes every argument type as a plain value", async () => {
-        let seen: unknown;
+    test("passes every argument type as a runtime value", async () => {
+        let seen: Value[] = [];
 
         expect(
             await evalSource(
@@ -116,19 +115,21 @@ describe("Custom modifiers", () => {
                 },
             ),
         ).toStrictEqual({ result: "ok" });
-        expect(seen).toStrictEqual([
-            "text",
-            3,
-            2.5,
-            true,
-            null,
-            [1, "a"],
-            { host: "localhost" },
-            7,
-        ]);
+        expect(seen).toHaveLength(8);
+        expect(seen[0]).toBe("text");
+        expect(seen[1]).toBe(3);
+        expect(seen[2]).toBeInstanceOf(FloatValue);
+        expect((seen[2] as FloatValue).value).toBe(2.5);
+        expect(seen[3]).toBe(true);
+        expect(seen[4]).toBeNull();
+        expect(seen[5]).toBeInstanceOf(ArrayValue);
+        expect(toPlain(seen[5] as ArrayValue)).toStrictEqual([1, "a"]);
+        expect(seen[6]).toBeInstanceOf(BlockValue);
+        expect(toPlain(seen[6] as BlockValue)).toStrictEqual({ host: "localhost" });
+        expect(seen[7]).toBe(7);
     });
 
-    test("returns every plain type, including nested values", async () => {
+    test("returns every runtime type, including nested values", async () => {
         expect(
             await evalSource(
                 `
@@ -184,6 +185,86 @@ describe("Custom modifiers", () => {
         });
     });
 
+    test("preserves floats through an identity modifier", async () => {
+        expect(
+            await evalSource('value = "${id(1.0)}"', {
+                modifiers: { id: ([value]) => value! },
+            }),
+        ).toStrictEqual({ value: "1.0" });
+    });
+
+    test("passes a block argument as the same shared BlockValue", async () => {
+        const seen: BlockValue[] = [];
+
+        await evalSource(
+            `
+                            $cfg = { host = "localhost" }
+                            first = capture($cfg)
+                            second = capture($cfg)
+                        `,
+            {
+                modifiers: {
+                    capture: (args) => {
+                        const argument = args[0];
+                        if (!(argument instanceof BlockValue)) {
+                            throw new Error("Expected a BlockValue");
+                        }
+                        seen.push(argument);
+                        return argument;
+                    },
+                },
+            },
+        );
+
+        expect(seen).toHaveLength(2);
+        expect(seen[0]).toBe(seen[1]);
+        expect(seen[0]?.frozen).toBe(true);
+        expect(toPlain(seen[0]!)).toStrictEqual({ host: "localhost" });
+    });
+
+    test("converts plain JavaScript values returned by a modifier", async () => {
+        const kinds: string[] = [];
+
+        expect(
+            await evalSource(
+                `
+                            f = inspect(plainFloat())
+                            b = inspect(plainBlock())
+                        `,
+                {
+                    modifiers: {
+                        plainFloat: () => 1.5,
+                        plainBlock: () => ({ list: [1, 2] }),
+                        inspect: ([value]) => {
+                            if (value !== undefined) {
+                                kinds.push(typeOf(value));
+                            }
+                            return value!;
+                        },
+                    },
+                },
+            ),
+        ).toStrictEqual({ f: 1.5, b: { list: [1, 2] } });
+        expect(kinds).toStrictEqual(["float", "block"]);
+    });
+
+    test("validates and converts unfrozen containers returned by a modifier", async () => {
+        const mixed = new ArrayValue([{ a: 1 } as unknown as Value]);
+        expect(
+            await evalSource("value = mixed()", { modifiers: { mixed: () => mixed } }),
+        ).toStrictEqual({ value: [{ a: 1 }] });
+        expect(mixed.items[0]).toBeInstanceOf(BlockValue);
+
+        const invalid = new ArrayValue([1, undefined as unknown as Value]);
+        const error = await getRejection(
+            evalSource("value = bad()", { modifiers: { bad: () => invalid } }),
+        );
+        expect(error.code).toBe("eval.function-failed");
+        expect(error.reason).toBe(
+            "Modifier `bad` must return a value but returned nothing at `[1]`",
+        );
+    });
+
     const circular: Record<string, unknown> = {};
     circular.self = circular;
 
@@ -218,10 +299,10 @@ describe("Custom modifiers", () => {
         expect(error, label).toBeInstanceOf(BconfError);
         expect(error.code, label).toBe("eval.function-failed");
         expect(error.reason, label).toBe(
-            `Modifier \`echo\` must return a plain value but returned ${actual}`,
+            `Modifier \`echo\` must return a value but returned ${actual}`,
         );
         expect(error.message, label).toBe(
-            `Modifier \`echo\` must return a plain value but returned ${actual} at 1:9`,
+            `Modifier \`echo\` must return a value but returned ${actual} at 1:9`,
         );
         expect(error.loc, label).toStrictEqual({ offset: 8, row: 1, col: 9 });
     });
@@ -267,48 +348,7 @@ describe("Custom modifiers", () => {
         });
     });
 
-    test("mutating arguments does not affect variables", async () => {
-        expect(
-            await evalSource(
-                `
-                            $cfg = { host = "localhost"; list = [1] }
-                            $list = [1, 2]
-                            result = mutate($cfg, $list)
-                            after = $cfg
-                            afterList = $list
-                        `,
-                {
-                    modifiers: {
-                        mutate: (args) => {
-                            const config = args[0];
-                            const list = args[1];
-                            if (
-                                typeof config !== "object" ||
-                                config === null ||
-                                Array.isArray(config) ||
-                                !Array.isArray(list)
-                            ) {
-                                throw new Error("unexpected argument types");
-                            }
-                            config.host = "changed";
-                            if (!Array.isArray(config.list)) {
-                                throw new Error("unexpected argument types");
-                            }
-                            config.list.push(2);
-                            list.push(3);
-                            return null;
-                        },
-                    },
-                },
-            ),
-        ).toStrictEqual({
-            result: null,
-            after: { host: "localhost", list: [1] },
-            afterList: [1, 2],
-        });
-    });
-
-    test("overriding a built-in name uses the plain convention", async () => {
+    test("overriding a built-in name uses the runtime value convention", async () => {
         const calls: unknown[][] = [];
 
         expect(
@@ -403,21 +443,27 @@ describe("Custom modifiers", () => {
             string,
             ResolvedValue
         >;
-        let seen: Record<string, unknown> | undefined;
+        let seen: BlockValue | undefined;
 
         const result = (await evalSource("a = echo({ __proto__ = { x = 1 } })\nb = echoPlain()", {
             modifiers: {
                 echo: (args) => {
-                    seen = args[0] as Record<string, unknown>;
-                    return args[0] ?? null;
+                    const argument = args[0];
+                    if (!(argument instanceof BlockValue)) {
+                        throw new Error("Expected a BlockValue");
+                    }
+                    seen = argument;
+                    return argument;
                 },
                 echoPlain: () => value,
             },
         })) as Record<string, Record<string, unknown>>;
 
-        expect(seen).toBeDefined();
-        expect(Object.hasOwn(seen ?? {}, "__proto__")).toBe(true);
-        expect(Object.getPrototypeOf(seen ?? {})).toBe(Object.prototype);
+        expect(seen).toBeInstanceOf(BlockValue);
+        expect(seen?.entries.has("__proto__")).toBe(true);
+        const nested = seen?.entries.get("__proto__");
+        expect(nested).toBeInstanceOf(BlockValue);
+        expect((nested as BlockValue).entries.get("x")).toBe(1);
         expect(result).toStrictEqual(
             JSON.parse(String.raw`{"a":{"__proto__":{"x":1}},"b":{"__proto__":{"x":1},"y":2}}`),
         );
@@ -554,6 +600,53 @@ describe("Custom directives", () => {
         },
     );
 
+    const runtimeCases: [string, Value, unknown][] = [
+        ["string", "text", "text"],
+        ["int", 42, 42],
+        ["bigint", 2n ** 60n, 2n ** 60n],
+        ["float", new FloatValue(1.5), 1.5],
+        ["boolean", true, true],
+        ["null", null, null],
+        ["array", new ArrayValue([1, "a"]), [1, "a"]],
+        ["block", new BlockValue(new Map([["key", 3]])), { key: 3 }],
+    ];
+
+    test.each(runtimeCases)("accepts a runtime %s value", async (name, result, expected) => {
+        const directives: Record<string, () => DirectiveResult> = {
+            [name]: () => result,
+        };
+
+        expect(await evalSource(`value = @${name}`, { directives })).toStrictEqual({
+            value: expected,
+        });
+    });
+
+    test("returns a runtime block value as-is, keeping its variables", async () => {
+        const returned = new BlockValue(new Map([["inner", "ok"]]), new Map([["$v", 2]]));
+        let seen: Value | undefined;
+
+        expect(
+            await evalSource(
+                `
+                            $b = @block
+                            inner = $b.inner
+                            variable = $b.$v
+                            same = pass(@block)
+                        `,
+                {
+                    directives: { block: () => returned },
+                    modifiers: {
+                        pass: ([value]) => {
+                            seen = value;
+                            return value!;
+                        },
+                    },
+                },
+            ),
+        ).toStrictEqual({ inner: "ok", variable: 2, same: { inner: "ok" } });
+        expect(seen).toBe(returned);
+    });
+
     test("resolves dynamic content in a returned string", async () => {
         expect(
             await evalSource(
@@ -647,6 +740,22 @@ describe("Custom directives", () => {
         ).toStrictEqual({ value: null });
     });
 
+    test("distinguishes a directive returning null from one returning nothing", async () => {
+        const directives = { nil: (): null => null, nothing: (): undefined => undefined };
+
+        expect(await evalSource("value = @nil\nmissing = @nothing", { directives })).toStrictEqual({
+            value: null,
+            missing: null,
+        });
+        expect(await evalSource("@nothing", { directives })).toStrictEqual({});
+
+        const error = await getRejection(evalSource("@nil", { directives }));
+        expect(error.code).toBe("eval.function-failed");
+        expect(error.reason).toBe(
+            "Directive `@nil` must produce no result as a statement but produced null",
+        );
+    });
+
     test("looks up directives as own properties only", async () => {
         expect(
             await evalSource("@toString", {
@@ -700,10 +809,9 @@ describe("Custom directives", () => {
             ["an identifier", identifier("key", start), "identifier"],
             ["a bad expression", badExpression(start), "badExpression"],
             ["a bad statement", badStatement(start), "badStatement"],
-            ["a number", 42, "a value of type `number`"],
-            ["a string", "text", "a value of type `string`"],
-            ["null", null, "null"],
             ["a plain object", {}, "a value of type `object`"],
+            ["a plain array", [], "a value of type `object`"],
+            ["a function", (): number => 1, "a value of type `function`"],
         ];
 
         test.each(invalidResults)(
@@ -734,6 +842,24 @@ describe("Custom directives", () => {
             ["an array", array([], start), "an array"],
             ["a block", block([], start), "a block"],
             ["a document", documentNode([], "", start), "a document"],
+        ])("rejects %s produced by a statement directive", async (label, result, produced) => {
+            const error = await getRejection(
+                evalSource("@probe", { directives: { probe: () => result } }),
+            );
+            expect(error.code, label).toBe("eval.function-failed");
+            expect(error.reason, label).toBe(
+                `Directive \`@probe\` must produce no result as a statement but produced ${produced}`,
+            );
+        });
+
+        test.each<[string, Value, string]>([
+            ["a runtime string", "text", "a string"],
+            ["a runtime int", 1, "int (1)"],
+            ["a runtime float", new FloatValue(1.5), "float (1.5)"],
+            ["a runtime boolean", true, "boolean (true)"],
+            ["a runtime null", null, "null"],
+            ["a runtime array", new ArrayValue([1]), "an array"],
+            ["a runtime block", new BlockValue(new Map([["key", 1]])), "a block"],
         ])("rejects %s produced by a statement directive", async (label, result, produced) => {
             const error = await getRejection(
                 evalSource("@probe", { directives: { probe: () => result } }),
@@ -932,7 +1058,9 @@ describe("Word arguments", () => {
             "int",
             "int",
         ]);
-        expect(seen.map(({ value }) => value)).toStrictEqual([1.1, true, false, null, 0, 8080]);
+        expect(seen[0]?.value).toBeInstanceOf(FloatValue);
+        expect(seen[0]?.value).toStrictEqual(new FloatValue(1.1));
+        expect(seen.slice(1).map(({ value }) => value)).toStrictEqual([true, false, null, 0, 8080]);
     });
 
     test.each(["007", "foo"])(
@@ -987,7 +1115,7 @@ describe("Word arguments", () => {
 });
 
 describe("Custom function context", () => {
-    test("resolve returns a plain value and toNode converts it back", async () => {
+    test("resolve returns a runtime value and toNode converts it back", async () => {
         expect(
             await evalSource(
                 `
@@ -1001,10 +1129,10 @@ describe("Custom function context", () => {
                             if (node === undefined) {
                                 return undefined;
                             }
-                            const plain = await ctx.resolve(node);
+                            const value = await ctx.resolve(node);
                             return ctx.toNode({
-                                value: plain,
-                                upper: typeof plain === "string" ? plain.toUpperCase() : "",
+                                value,
+                                upper: typeof value === "string" ? value.toUpperCase() : "",
                             });
                         },
                     },
@@ -1085,7 +1213,23 @@ describe("Custom function context", () => {
         expect(error.reason).toBe(`Invalid node: \`${String(number)}\` is not a valid ${type}`);
     });
 
-    test("rejects non-plain values passed to toNode", async () => {
+    test("toNode accepts runtime values", async () => {
+        let node: EvaluatedValue | undefined;
+
+        const result = await evalSource("value = @float", {
+            directives: {
+                float: (_args, ctx) => {
+                    node = ctx.toNode(new FloatValue(1.5));
+                    return node;
+                },
+            },
+        });
+
+        expect(result).toStrictEqual({ value: 1.5 });
+        expect(node).toMatchObject({ type: "float", value: 1.5 });
+    });
+
+    test("rejects invalid values passed to toNode", async () => {
         const error = await getRejection(
             evalSource("@bad", {
                 directives: {
@@ -1094,9 +1238,7 @@ describe("Custom function context", () => {
             }),
         );
         expect(error.code).toBe("eval.function-failed");
-        expect(error.reason).toBe(
-            "Directive `@bad` must return a plain value but returned a function",
-        );
+        expect(error.reason).toBe("Directive `@bad` must return a value but returned a function");
         expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
     });
 
@@ -1237,8 +1379,11 @@ describe("Custom function context", () => {
             expect(await lookupWithModifier("a = null", "a")).toBeNull();
         });
 
-        test("returns a block as a plain object", async () => {
-            expect(await lookupWithModifier("block = { a = 1 }", "block")).toStrictEqual({ a: 1 });
+        test("returns a block as a runtime block", async () => {
+            const value = await lookupWithModifier("block = { a = 1 }", "block");
+
+            expect(value).toBeInstanceOf(BlockValue);
+            expect(toPlain(value as BlockValue)).toStrictEqual({ a: 1 });
         });
 
         test("rejects an invalid path like ref", async () => {
@@ -1258,7 +1403,7 @@ describe("Custom function context", () => {
         });
 
         test("works from a directive", async () => {
-            let seen: ResolvedValue | undefined;
+            let seen: Value | undefined;
 
             await evalSource('server = { host = "localhost" }\n@probe', {
                 directives: {
@@ -1270,6 +1415,35 @@ describe("Custom function context", () => {
             });
 
             expect(seen).toBe("localhost");
+        });
+
+        test("returns a value that later writes do not share", async () => {
+            const leak = {
+                leak: async ([path]: Value[], ctx: FunctionContext): Promise<Value> =>
+                    (await ctx.lookup(typeof path === "string" ? path : "")) ?? null,
+            };
+
+            expect(
+                await evalSource(
+                    `
+                        $base = { host = "original"; $secret = "kept" }
+                        a = { x = 1 }
+                        b = leak("a")
+                        b.x = 2
+                        c = leak("$base")
+                        c.host = "changed"
+                        out = $base
+                        secret = $base.$secret
+                    `,
+                    { modifiers: leak },
+                ),
+            ).toStrictEqual({
+                a: { x: 1 },
+                b: { x: 2 },
+                c: { host: "changed" },
+                out: { host: "original" },
+                secret: "kept",
+            });
         });
     });
 });

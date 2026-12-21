@@ -22,10 +22,13 @@
  * @import {
  *   Call,
  *   InternalDirectiveFn,
- *   PathSegment,
- *   Value
+ *   PathSegment
  * } from "./internal.d.ts"
- * @import {MaybePromise} from "./types.d.ts"
+ * @import {
+ *   EvaluatedValue,
+ *   MaybePromise,
+ *   Value
+ * } from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
@@ -34,15 +37,8 @@ import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { classifyLiteral, toInteger } from "../lexer/utils.js";
 import { parseKeyPath } from "../parser/parser.js";
 import { Scope, Source } from "./scope.js";
-import {
-    ArrayValue,
-    BlockValue,
-    FloatValue,
-    describeValue,
-    freeze,
-    own,
-    primitiveToString,
-} from "./values.js";
+import { describeValue, primitiveToString } from "./operations.js";
+import { ArrayValue, BlockValue, FloatValue, freeze, isValue, own } from "./values.js";
 
 /**
  * @param {Statement[]} statements
@@ -363,11 +359,21 @@ async function evaluateDirective(node, scope) {
         return null;
     }
 
-    if (result instanceof BlockValue) {
-        return result;
+    if (isNodeResult(result)) {
+        return evaluateCustomNode(result, node, scope);
     }
 
-    return evaluateCustomNode(result, node, scope);
+    return result;
+}
+
+/**
+ * Whether a directive result is an AST node or document rather than a runtime value.
+ *
+ * @param {Value | EvaluatedValue | DocumentNode} result
+ * @returns {result is EvaluatedValue | DocumentNode}
+ */
+function isNodeResult(result) {
+    return !isValue(result);
 }
 
 /**
@@ -386,12 +392,11 @@ async function evaluateDirectiveStatement(node, scope) {
         return;
     }
 
-    const produced =
-        result instanceof BlockValue
-            ? "a block"
-            : result.type === "doc"
-              ? "a document"
-              : describeNode(result);
+    const produced = isNodeResult(result)
+        ? result.type === "doc"
+            ? "a document"
+            : describeNode(result)
+        : describeValue(result);
 
     throw new BconfError(
         "eval.function-failed",

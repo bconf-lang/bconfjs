@@ -53,8 +53,7 @@ export declare function toPlain(value: Value): ResolvedValue;
 export declare function fromPlain(value: unknown): Value;
 
 /** @internal */
-export declare function unwrapFloat(value: number | bigint | FloatValue): number | bigint;
-export declare function unwrapFloat(value: Value): Exclude<Value, FloatValue>;
+export declare function unwrapFloat<T extends Value>(value: T): Exclude<T, FloatValue> | number;
 
 /** @internal */
 export declare function freeze<T extends Value>(value: T): T;
@@ -70,6 +69,9 @@ export declare function primitiveToString(value: Value): string | undefined;
 
 /** @internal */
 export declare function describeValue(value: Value): string;
+
+/** @internal */
+export declare function showValue(value: Value): string;
 
 /** @internal */
 export declare function constrainedEqual(left: Value, right: Value): boolean;

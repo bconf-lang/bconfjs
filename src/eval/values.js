@@ -6,6 +6,7 @@
  * } from "./types.d.ts"
  */
 
+import { quoteLiteral } from "../diagnostics/utils.js";
 import { toInteger } from "../lexer/literals.js";
 
 const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
@@ -424,6 +425,16 @@ export function describeValue(value) {
     }
 
     return `${typeOf(value)} (${String(primitive)})`;
+}
+
+/**
+ * Describes a value like `describeValue`, but with the text of a string.
+ *
+ * @param {Value} value
+ * @returns {string}
+ */
+export function showValue(value) {
+    return typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value);
 }
 
 /**

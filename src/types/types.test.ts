@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { Evaluator } from "./evaluator.js";
+import { Evaluator } from "../eval/evaluator.js";
 import { typeDirectives } from "bconfjs/types";
 import { evalSource, getRejection, makeLoader, parse } from "../../test/helpers.ts";
 

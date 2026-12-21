@@ -35,6 +35,21 @@ export type PathSegment = IdentifierNode | VariableKeyComponent | IndexKeyCompon
 /** An integer, or a float in its wrapper. */
 export type NumberValue = number | bigint | FloatValue;
 
+/** What each type of argument of a built-in modifier allows. A `list` is a string or an array. */
+export type ArgumentTypes = {
+    any: Value;
+    string: string;
+    number: NumberValue;
+    boolean: boolean;
+    block: BlockValue;
+    list: string | Value[];
+};
+
+export type ArgumentType = keyof ArgumentTypes;
+
+/** The arguments of a modifier that declares `T`. */
+export type Arguments<T extends ArgumentType[]> = { [I in keyof T]: ArgumentTypes[T[I]] };
+
 /** The kind of a type, which is the value of its `kind` detail. */
 export type TypeKind =
     | "any"

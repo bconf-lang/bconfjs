@@ -144,17 +144,49 @@ describe("Parser API", () => {
             expect(tokens).toStrictEqual(before);
         });
 
-        test("reports the same word-follower error as the parser", () => {
-            const source = "@f foo$bar";
+        test.each([
+            "@type int : { min = 1 }",
+            "@fetch https://example.com/a?b=1#top { a = 1 }",
+            "@run git tag 1.10",
+            "@a @b x y",
+            "@directive 123 (@exec) pwd",
+            "x = [@d 1.5, 2]",
+            'x = f(@d x, "y")',
+            "x = (@d 1.5 | 2)",
+            's = "a ${@d x} b"',
+            "@d { a = 1 } more",
+            "@d {\n a = 1\n} more",
+            "@d $a .b",
+            "@d $a.b",
+            "@d $a [0]",
+            "@d $a[0]",
+            "@d\tx\r\ny = 1",
+            "@d x // comment\ny = 1",
+            "@d x; y = 1",
+            "@d http://x.com/a//b",
+        ])("parses %j like Parser", (source) => {
             const { tokens } = new Lexer(source).tokenize();
-            const expected = new Parser(source, { recover: true }).parse().diagnostics;
 
-            expect(expected.map(({ reason }) => reason)).toStrictEqual([
-                "Expected whitespace or a delimiter after the word but found `$`",
-            ]);
-            expect(parseTokens(tokens, source, { recover: true }).diagnostics).toStrictEqual(
-                expected,
-            );
+            expect(parseTokens(tokens, source)).toStrictEqual(new Parser(source).parse());
+        });
+
+        test.each([
+            "@f foo$bar",
+            "@d:x",
+            "@d x ]",
+            '@f foo"bar"',
+            "x = f(@d x, y)",
+            "@type int : { min = 1 }",
+            "@fetch https://example.com/a { a = 1 }",
+        ])("parses %j like Parser with recover", (source) => {
+            const opts = { recover: true };
+            const { tokens, diagnostics } = new Lexer(source, opts).tokenize();
+            const parsed = parseTokens(tokens, source, opts);
+
+            expect({
+                document: parsed.document,
+                diagnostics: [...diagnostics, ...parsed.diagnostics],
+            }).toStrictEqual(new Parser(source, opts).parse());
         });
 
         test("throws on an illegal token unless it recovers", () => {
@@ -2307,6 +2339,16 @@ describe("Directives", () => {
                         variable([varKey("$ports", 7)], 7),
                         modifier("trim", [variable([varKey("$name", 19)], 19)], 14),
                     ],
+                    0,
+                ),
+            );
+        });
+        test("parses a variable path argument before a separated array argument", () => {
+            assertDocument(
+                "@d $a.b [0]",
+                directive(
+                    "@d",
+                    [variable([varKey("$a", 3), identifier("b", 6)], 3), array([int(0, 9)], 8)],
                     0,
                 ),
             );

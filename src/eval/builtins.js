@@ -15,7 +15,7 @@
  */
 
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import { classifyLiteral, literalKind, parseNumericLiteral, toInteger } from "../lexer/utils.js";
+import { literalKind, readFloat, readInteger, toInteger } from "../lexer/literals.js";
 import { isRemote } from "./loaders/remote.js";
 import {
     codePointLength,
@@ -200,11 +200,7 @@ function unwrapFloat(value) {
  */
 function toNumber(value) {
     if (typeof value === "string") {
-        const literal = classifyLiteral(value);
-        if (literal?.type === "int") {
-            return literal.value;
-        }
-        return literal?.type === "float" ? new FloatValue(literal.value) : undefined;
+        return literalKind(value) === "int" ? readInteger(value) : toFloat(value);
     }
 
     if (typeof value === "boolean") {
@@ -217,13 +213,13 @@ function toNumber(value) {
 }
 
 /**
- * @param {string} source
- * @returns {FloatValue | undefined}
+ * @param {string} text
+ * @returns {FloatValue | undefined} `undefined` if it is not a number or is out of range
  */
-function readFloat(source) {
-    const kind = literalKind(source);
-    const value = kind === "int" || kind === "float" ? parseNumericLiteral(source) : Number.NaN;
-    return Number.isFinite(value) ? new FloatValue(value) : undefined;
+function toFloat(text) {
+    const kind = literalKind(text);
+    const value = kind === "int" || kind === "float" ? readFloat(text) : undefined;
+    return value === undefined ? undefined : new FloatValue(value);
 }
 
 /**
@@ -299,7 +295,7 @@ export const builtinModifiers = {
         expectArgs(ctx, args, 1);
         const value = arg(args, 0);
         // A string is read as a float directly, so it can be larger than an integer.
-        const number = typeof value === "string" ? readFloat(value) : toNumber(value);
+        const number = typeof value === "string" ? toFloat(value) : toNumber(value);
 
         if (number === undefined) {
             return invalidConversion(ctx, value, "a float");

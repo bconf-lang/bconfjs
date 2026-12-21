@@ -6,7 +6,7 @@
  * } from "./types.d.ts"
  */
 
-import { toInteger } from "../lexer/utils.js";
+import { toInteger } from "../lexer/literals.js";
 
 export class FloatValue {
     /** @type {number} */ value;

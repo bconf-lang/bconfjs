@@ -24,7 +24,7 @@
  */
 
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import { toInteger } from "../lexer/utils.js";
+import { toInteger } from "../lexer/literals.js";
 import {
     codePointLength,
     compareCodePoints,

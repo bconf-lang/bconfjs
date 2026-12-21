@@ -30,7 +30,7 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import { classifyLiteral, toInteger } from "../lexer/utils.js";
+import { literalKind, toInteger } from "../lexer/literals.js";
 import { parseKeyPath } from "../parser/parser.js";
 import { FunctionContextImpl, directiveResult, functionError, isThenable } from "./functions.js";
 import { Scope, Source } from "./scope.js";
@@ -129,8 +129,7 @@ export function evaluate(node, scope) {
 }
 
 /**
- * Evaluates a word's parsed value. Words built by hand may not have one, so their text is
- * classified again to give the same errors.
+ * Evaluates a word's parsed value.
  *
  * @param {WordNode} node
  * @param {Scope} scope
@@ -143,7 +142,9 @@ function evaluateWord(node, scope) {
         return evaluate(value, scope);
     }
 
-    if (classifyLiteral(node.text)?.type === "out-of-range") {
+    // A number in range has a value, so this one is out of range.
+    const kind = literalKind(node.text);
+    if (kind === "int" || kind === "float") {
         throw new BconfError(
             "syntax.number-out-of-range",
             `Numeric word ${quoteLiteral(node.text)} is out of range`,

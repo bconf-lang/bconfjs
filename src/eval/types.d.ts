@@ -1,17 +1,10 @@
 import type {
-    ArrayLiteralNode,
-    BlockLiteralNode,
-    BooleanLiteralNode,
     DirectiveNode,
     DocumentNode,
     Expression,
-    FloatLiteralNode,
-    IntLiteralNode,
     ModifierNode,
-    NullLiteralNode,
     SpreadNode,
     Statement,
-    StringLiteralNode,
     WordNode,
 } from "../parser/ast.d.ts";
 import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
@@ -19,15 +12,6 @@ import type { ErrorCode } from "../diagnostics/types.d.ts";
 import type { BlockValue, FloatValue } from "./values.js";
 
 export type MaybePromise<T> = T | Promise<T>;
-
-export type EvaluatedValue =
-    | StringLiteralNode
-    | IntLiteralNode
-    | FloatLiteralNode
-    | BooleanLiteralNode
-    | NullLiteralNode
-    | ArrayLiteralNode
-    | BlockLiteralNode;
 
 export type ResolvedObject = { [key: string]: ResolvedValue };
 
@@ -109,12 +93,8 @@ export type FunctionContext = {
         path: string,
         opts?: { at?: Expression | SpreadNode | WordNode },
     ): Promise<Value | undefined>;
-    /** Evaluates an expression, word, or document and returns the evaluated node. */
-    evaluate(node: Expression | WordNode | DocumentNode): Promise<EvaluatedValue>;
-    /** Evaluates an expression, word, or document and returns its runtime value. */
+    /** Evaluates an expression, word, or document, which becomes a block. */
     resolve(node: Expression | WordNode | DocumentNode): Promise<Value>;
-    /** Converts a runtime value or plain JavaScript value to an evaluated node. */
-    toNode(value: ValueInput): EvaluatedValue;
     /**
      * Loads and evaluates a file relative to the calling document. When the loader fails, it throws
      * `eval.file-load-failed`, or with `optional` resolves to `undefined`. Other errors, including
@@ -165,12 +145,11 @@ export type Evaluation<T extends object = ResolvedObject> = {
  */
 export type ModifierFn = (args: Value[], ctx: FunctionContext) => MaybePromise<ValueInput>;
 
-export type DirectiveResult = EvaluatedValue | DocumentNode | Value | undefined;
+export type DirectiveResult = ValueInput | undefined;
 
 /**
- * A custom directive. Its arguments are AST nodes. The result can be a runtime value or an AST
- * node: a node takes the place of the call, and a document counts as a block. A node can contain
- * dynamic values, which are resolved in the calling scope, but it cannot be one itself.
+ * A custom directive. Its arguments are AST nodes, which `ctx.resolve` evaluates. It returns the
+ * same values as a modifier, or `undefined` for no result.
  */
 export type DirectiveFn = (
     args: (WordNode | Expression)[],
@@ -178,8 +157,8 @@ export type DirectiveFn = (
 ) => MaybePromise<DirectiveResult>;
 
 /**
- * A custom directive definition. `discardable` lets the directive's result be dropped without being
- * evaluated when the directive is used as a statement.
+ * A custom directive definition. `discardable` lets the directive's result be dropped when the
+ * directive is used as a statement.
  */
 export type DirectiveDefinition =
     | DirectiveFn

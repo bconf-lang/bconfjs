@@ -8,7 +8,6 @@ import {
     parseRecovering,
     rejectSource,
 } from "../../test/helpers.ts";
-import { array, block, entry, int } from "../../test/nodes.ts";
 import type { DirectiveResult, EvaluatorOpts, FunctionContext } from "./types.d.ts";
 
 describe("Documents", () => {
@@ -1010,11 +1009,7 @@ describe("Spreads", () => {
                             array: () => [1, 2],
                         },
                         directives: {
-                            array: (_args, ctx) =>
-                                array(
-                                    [int(3, ctx.loc.offset), int(4, ctx.loc.offset)],
-                                    ctx.loc.offset,
-                                ),
+                            array: () => [3, 4],
                         },
                     },
                 ),
@@ -1042,17 +1037,7 @@ describe("Spreads", () => {
                             block: () => ({ fromModifier: 6 }),
                         },
                         directives: {
-                            block: (_args, ctx) =>
-                                block(
-                                    [
-                                        entry(
-                                            "fromDirective",
-                                            int(5, ctx.loc.offset),
-                                            ctx.loc.offset,
-                                        ),
-                                    ],
-                                    ctx.loc.offset,
-                                ),
+                            block: () => ({ fromDirective: 5 }),
                         },
                     },
                 ),
@@ -1253,7 +1238,7 @@ describe("Errors", () => {
             directives: {
                 async use(args, ctx: FunctionContext): Promise<DirectiveResult> {
                     const expressions = args.filter((arg) => arg.type !== "word");
-                    await Promise.all(expressions.map((arg) => ctx.evaluate(arg)));
+                    await Promise.all(expressions.map((arg) => ctx.resolve(arg)));
 
                     return undefined;
                 },

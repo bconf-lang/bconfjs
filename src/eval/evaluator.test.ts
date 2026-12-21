@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { Evaluator } from "./evaluator.js";
 import { Parser } from "../parser/index.js";
 import { evalSource, getRejection, makeLoader, parse } from "../../test/helpers.ts";
-import { directive, int, string, text } from "../../test/nodes.ts";
+import { directive, string, text } from "../../test/nodes.ts";
 import type {
     DirectiveResult,
     EvaluatorOpts,
@@ -138,7 +138,7 @@ describe("Loading files", () => {
                 "/b": "value = double(2)\n...@mark",
             }),
             modifiers: { double: ([value]) => (value as number) * 2 },
-            directives: { mark: (_args, ctx) => ctx.toNode({ marked: true }) },
+            directives: { mark: () => ({ marked: true }) },
         };
 
         expect(await evalSource('...@import "/a"', opts)).toStrictEqual({
@@ -419,10 +419,10 @@ describe("Concurrent evaluation", () => {
                     const path = string([text("/shared", ctx.loc.offset)], false, ctx.loc.offset);
                     const statement = directive("@import", [path], ctx.loc.offset);
                     const results = await Promise.all([
-                        ctx.evaluate(statement),
-                        ctx.evaluate(statement),
+                        ctx.resolve(statement),
+                        ctx.resolve(statement),
                     ]);
-                    return int(results.length, ctx.loc.offset);
+                    return results.length;
                 },
             },
         };

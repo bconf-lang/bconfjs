@@ -17,3 +17,8 @@ pnpm format
 `-t` to run only some of them, such as `pnpm bench -t evaluate`.
 
 `pnpm test` also checks that both stages take linear time.
+
+## Bundle size
+
+`pnpm size` prints how much each entry point adds to a web page, bundled for browsers and minified,
+with and without gzip. Pass a git ref to compare with it, such as `pnpm size main`.

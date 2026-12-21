@@ -449,22 +449,20 @@ export const builtinModifiers = {
 };
 
 /**
- * Exports the variables of an `@export` block. Assignments are evaluated together in a private
- * child scope, so they stay private and later ones see earlier ones. A standalone `$name` exports
- * the variable visible where `@export` is called.
+ * Exports the variables of an `@export` block, in order. Assignments run in a private block, so
+ * they stay private and later ones see earlier ones. A standalone `$name` exports the variable
+ * visible where `@export` is called.
  *
  * @param {BlockLiteralNode} block
  * @param {FunctionContext} ctx
  * @returns {Promise<undefined>}
  */
 async function exportVariables(block, ctx) {
-    /** @type {Statement[]} */
-    const assignments = [];
+    const scoped = ctx.scoped();
 
     for (const statement of block.body) {
         const segments = statement.type === "keyValue" ? statement.path.segments : [];
-        const first = segments[0];
-
+        const [first] = segments;
         if (statement.type !== "keyValue" || first?.type !== "variableKey") {
             return invalidArgument(ctx, "only variables can be exported", statement);
         }
@@ -473,43 +471,19 @@ async function exportVariables(block, ctx) {
             return invalidArgument(ctx, "a standalone export must be a single variable", statement);
         }
 
-        if (statement.value !== null) {
-            assignments.push(statement);
-        }
-    }
-
-    /** @type {BlockValue | undefined} */
-    let evaluated;
-    if (assignments.length > 0) {
-        /** @type {BlockLiteralNode} */
-        const node = { type: "block", body: assignments, start: block.start };
-        evaluated = /** @type {BlockValue} */ (await ctx.resolve(node));
-    }
-
-    for (const statement of block.body) {
-        const segments = statement.type === "keyValue" ? statement.path.segments : [];
-        const first = segments[0];
-
-        if (first?.type !== "variableKey") {
-            continue;
-        }
-
-        if (statement.type === "keyValue" && statement.value !== null) {
-            const value = evaluated?.variables?.get(first.name);
-            if (value === undefined) {
-                throw ctx.fail(`Undefined variable ${quoteLiteral(first.name)}`, {
-                    code: "eval.undefined-variable",
-                    at: first,
-                });
-            }
-            ctx.export(first.name, value);
-            continue;
-        }
-
         /** @type {VariablePathNode} */
         const variable = { type: "variable", segments: [first], start: statement.start };
-        // oxlint-disable-next-line no-await-in-loop -- exports are applied in order
-        ctx.export(first.name, await ctx.resolve(variable));
+        let value;
+        if (statement.value === null) {
+            // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
+            value = await ctx.resolve(variable);
+        } else {
+            // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
+            await scoped.run([statement]);
+            // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
+            value = await scoped.resolve(variable);
+        }
+        ctx.export(first.name, value);
     }
 
     return undefined;

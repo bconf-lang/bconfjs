@@ -21,6 +21,7 @@ export type {
     ModifierFn,
     ResolvedObject,
     ResolvedValue,
+    ScopedContext,
     EvaluatorOpts,
 } from "./eval/index.d.ts";
 

@@ -1,39 +1,9 @@
-import type {
-    DirectiveNode,
-    DocumentNode,
-    Expression,
-    IdentifierNode,
-    IndexKeyComponent,
-    ModifierNode,
-    VariableKeyComponent,
-    WordNode,
-} from "../parser/ast.d.ts";
-import type { Scope } from "./scope.js";
-import type { EvaluatedValue, MaybePromise, Value } from "./types.d.ts";
+import type { IdentifierNode, IndexKeyComponent, VariableKeyComponent } from "../parser/ast.d.ts";
+import type { Value } from "./types.d.ts";
 import type { BlockValue, FloatValue } from "./values.js";
 
 /** A key path segment whose name is known. Quoted keys are evaluated to an identifier. */
 export type PathSegment = IdentifierNode | VariableKeyComponent | IndexKeyComponent;
-
-/**
- * One call of a modifier or directive.
- *
- * Temporary: only the `@type` and `@schema` bridge still uses this shape until they move to
- * `FunctionContext`.
- */
-export type Call = { node: ModifierNode | DirectiveNode; scope: Scope };
-
-/**
- * How a directive is called internally. A node is returned unevaluated, so its dynamic parts are
- * resolved in the scope of the call.
- *
- * Temporary: only the `@type` and `@schema` bridge still uses this shape until they move to
- * `FunctionContext`.
- */
-export type InternalDirectiveFn = (
-    args: (WordNode | Expression)[],
-    call: Call,
-) => MaybePromise<Value | EvaluatedValue | DocumentNode | undefined>;
 
 /** An integer, or a float in its wrapper. */
 export type NumberValue = number | bigint | FloatValue;

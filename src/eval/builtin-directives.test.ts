@@ -946,6 +946,15 @@ describe("Built-in directives", () => {
             },
         );
 
+        test.each([
+            ['$missing; $b = ref("nope")', "eval.undefined-variable"],
+            ['$a = ref("nope"); 5', "eval.undefined-key"],
+        ])("reports the first invalid item of %s", async (items, code) => {
+            const error = await getRejection(evalSource(`@export { ${items} }`));
+
+            expect(error.code).toBe(code);
+        });
+
         test("locates invalid items at the item", async () => {
             const simple = await getRejection(evalSource("@export { key = 1 }"));
             expect(simple.loc?.offset).toBe(10);

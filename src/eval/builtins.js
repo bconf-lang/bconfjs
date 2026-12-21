@@ -18,13 +18,15 @@ import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { literalKind, readFloat, readInteger, toInteger } from "../lexer/literals.js";
 import { isRemote } from "./loaders/remote.js";
 import {
+    BlockValue,
+    FloatValue,
     codePointLength,
     compareCodePoints,
     constrainedEqual,
     describeValue,
     primitiveToString,
-} from "./operations.js";
-import { BlockValue, FloatValue, unwrapFloat } from "./values.js";
+    unwrapFloat,
+} from "./values.js";
 
 /** The bconf versions this implementation supports. */
 const SUPPORTED_VERSIONS = new Set(["0.6.0"]);

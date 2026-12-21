@@ -26,13 +26,16 @@
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { toInteger } from "../lexer/literals.js";
 import {
+    BlockValue,
     codePointLength,
     compareCodePoints,
     constrainedEqual,
     describeValue,
+    freeze,
     primitiveToString,
-} from "./operations.js";
-import { BlockValue, freeze, typeOf, unwrapFloat } from "./values.js";
+    typeOf,
+    unwrapFloat,
+} from "./values.js";
 
 const NUMBER_KINDS = new Set(["number", "int", "float"]);
 

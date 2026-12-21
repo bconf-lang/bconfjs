@@ -63,3 +63,18 @@ export declare function own<T extends Value[] | BlockValue>(container: T): T;
 
 /** @internal */
 export declare function toValue(value: unknown, invalid: (found: string) => Error): Value;
+
+/** @internal */
+export declare function primitiveToString(value: Value): string | undefined;
+
+/** @internal */
+export declare function describeValue(value: Value): string;
+
+/** @internal */
+export declare function constrainedEqual(left: Value, right: Value): boolean;
+
+/** @internal */
+export declare function codePointLength(text: string): number;
+
+/** @internal */
+export declare function compareCodePoints(left: string, right: string): number;

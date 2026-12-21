@@ -35,7 +35,7 @@ import { parseKeyPath } from "../parser/parser.js";
 import { FunctionContextImpl, directiveResult, functionError, isThenable } from "./functions.js";
 import { Scope, Source } from "./scope.js";
 import { describeValue, primitiveToString } from "./operations.js";
-import { ArrayValue, BlockValue, FloatValue, freeze, isValue, own, toValue } from "./values.js";
+import { BlockValue, FloatValue, freeze, isValue, own, toValue } from "./values.js";
 
 /**
  * @param {Statement[]} statements
@@ -72,8 +72,8 @@ export async function evaluateStatements(statements, scope) {
                     throw typeMismatch(statement.source, "Spread source", "a block", value, scope);
                 }
 
-                for (const [name, entry] of freeze(value).entries) {
-                    block.entries.set(name, entry);
+                for (const [name, entry] of freeze(value)) {
+                    block.set(name, entry);
                 }
                 break;
             }
@@ -168,7 +168,7 @@ function evaluateWord(node, scope) {
  */
 function evaluateNumber(node, scope) {
     if (node.type === "float" && Number.isFinite(node.value)) {
-        return new FloatValue(node.value + 0);
+        return new FloatValue(node.value);
     }
 
     const integer = node.type === "int" ? toInteger(node.value) : undefined;
@@ -199,13 +199,11 @@ async function evaluateBlock(node, scope) {
 /**
  * @param {ArrayLiteralNode | BlockLiteralNode} node
  * @param {Scope} scope
- * @returns {Promise<ArrayValue | BlockValue>}
+ * @returns {Promise<Value[] | BlockValue>}
  */
 async function evaluateContainer(node, scope) {
     if (node.type === "array") {
-        const container = new ArrayValue();
-        await evaluateList(node.values, scope, container.items);
-        return container;
+        return evaluateList(node.values, scope);
     }
 
     return evaluateBlock(node, scope);
@@ -231,11 +229,11 @@ async function evaluateList(nodes, scope, values = []) {
             continue;
         }
 
-        if (!(value instanceof ArrayValue)) {
+        if (!Array.isArray(value)) {
             throw typeMismatch(node.source, "Spread source", "an array", value, scope);
         }
 
-        for (const item of freeze(value).items) {
+        for (const item of freeze(value)) {
             values.push(item);
         }
     }
@@ -509,7 +507,7 @@ async function resolveQuotedKeys(segments, scope) {
 function assign(scope, path, value) {
     /** @type {BlockValue} */
     let block = scope.block;
-    /** @type {ArrayValue | undefined} */
+    /** @type {Value[] | undefined} */
     let array;
 
     for (const [position, segment] of path.entries()) {
@@ -534,19 +532,19 @@ function assign(scope, path, value) {
                 );
             }
 
-            length = array.items.length;
+            length = array.length;
             const slot = segment.index < 0 ? length + segment.index : segment.index;
             if (slot < 0 || slot >= length) {
                 throw outOfBounds(segment, length, scope);
             }
-            items = array.items;
+            items = array;
             index = slot;
         } else {
             if (segment.type === "variableKey") {
                 block.variables ??= new Map();
                 map = block.variables;
             } else {
-                map = block.entries;
+                map = block;
             }
             name = segment.name;
         }
@@ -568,11 +566,11 @@ function assign(scope, path, value) {
             existing = map.get(name);
         }
 
-        /** @type {ArrayValue | undefined} */
+        /** @type {Value[] | undefined} */
         let nextArray;
         /** @type {BlockValue | undefined} */
         let nextBlock;
-        /** @type {ArrayValue | BlockValue} */
+        /** @type {Value[] | BlockValue} */
         let child;
 
         if (existing === undefined) {
@@ -591,7 +589,7 @@ function assign(scope, path, value) {
             child = new BlockValue();
             nextBlock = child;
         } else if (next.type === "indexKey") {
-            if (!(existing instanceof ArrayValue)) {
+            if (!Array.isArray(existing)) {
                 throw typeMismatch(
                     next,
                     `Value indexed with \`${next.index}\``,
@@ -638,7 +636,7 @@ function assign(scope, path, value) {
  */
 function readSegment(value, segment) {
     if (segment.type === "indexKey") {
-        return value instanceof ArrayValue ? value.items.at(segment.index) : undefined;
+        return Array.isArray(value) ? value.at(segment.index) : undefined;
     }
 
     if (!(value instanceof BlockValue)) {
@@ -647,7 +645,7 @@ function readSegment(value, segment) {
 
     return segment.type === "variableKey"
         ? value.variables?.get(segment.name)
-        : value.entries.get(segment.name);
+        : value.get(segment.name);
 }
 
 /**
@@ -723,8 +721,8 @@ function readVariable(node, path, scope) {
 function missingSegment(value, segment, scope) {
     if (segment.type === "indexKey") {
         const { index } = segment;
-        return value instanceof ArrayValue
-            ? outOfBounds(segment, value.items.length, scope)
+        return Array.isArray(value)
+            ? outOfBounds(segment, value.length, scope)
             : typeMismatch(segment, `Value indexed with \`${index}\``, "an array", value, scope);
     }
 

@@ -308,7 +308,9 @@ export class FunctionContextImpl {
      */
     after(callback) {
         const { block, source } = this.#scope;
-        block.checked = true;
+        // A block with variables is always copied instead of frozen, so a copy of this one cannot
+        // stop the document from changing it.
+        block.variables ??= new Map();
         source.session.after.push(() => callback(block));
     }
 

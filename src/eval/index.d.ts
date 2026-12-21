@@ -3,7 +3,7 @@ import type { DocumentNode } from "../parser/ast.d.ts";
 import type { Evaluation, EvaluatorOpts, FileLoader, ResolvedObject } from "./types.d.ts";
 
 export type * from "./types.d.ts";
-export { ArrayValue, BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./values.js";
+export { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./values.js";
 
 /** File loader used by `@import` when no `loadFile` option is given. */
 export declare const defaultFileLoader: FileLoader;

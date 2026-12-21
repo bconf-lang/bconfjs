@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ArrayValue, BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./index.js";
+import { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./index.js";
 import type { Value } from "./types.d.ts";
 
 describe("Public values", () => {
@@ -10,7 +10,7 @@ describe("Public values", () => {
         ["float", new FloatValue(1.5)],
         ["boolean", true],
         ["null", null],
-        ["array", new ArrayValue([1])],
+        ["array", [1]],
         ["block", new BlockValue(new Map([["a", 1]]))],
     ])("typeOf returns %s", (expected, value) => {
         expect(typeOf(value)).toBe(expected);
@@ -30,15 +30,14 @@ describe("Public values", () => {
 
         expect(value).toBeInstanceOf(BlockValue);
         const block = value as BlockValue;
-        expect(block.entries.get("text")).toBe("x");
-        expect(block.entries.get("int")).toBe(2);
-        expect(block.entries.get("huge")).toBe(2n ** 60n);
-        expect(block.entries.get("float")).toBeInstanceOf(FloatValue);
-        expect((block.entries.get("float") as FloatValue).value).toBe(1.5);
-        expect(block.entries.get("negativeZero")).toBe(0);
-        expect(block.entries.get("boolean")).toBe(true);
-        expect(block.entries.get("nothing")).toBeNull();
-        expect(block.entries.get("list")).toBeInstanceOf(ArrayValue);
+        expect(block.get("text")).toBe("x");
+        expect(block.get("int")).toBe(2);
+        expect(block.get("huge")).toBe(2n ** 60n);
+        expect(block.get("float")).toStrictEqual(new FloatValue(1.5));
+        expect(block.get("negativeZero")).toBe(0);
+        expect(block.get("boolean")).toBe(true);
+        expect(block.get("nothing")).toBeNull();
+        expect(block.get("list")).toStrictEqual([1, 2]);
         expect(toPlain(value)).toStrictEqual({
             text: "x",
             int: 2,
@@ -49,6 +48,30 @@ describe("Public values", () => {
             nothing: null,
             list: [1, 2],
         });
+    });
+
+    test("blocks and floats convert themselves with toPlain", () => {
+        const block = new BlockValue([
+            ["port", 80],
+            ["ratios", [new FloatValue(1), new FloatValue(0.5)]],
+            ["tls", new BlockValue([["on", true]])],
+        ]);
+        block.variables = new Map([["$hidden", 1]]);
+
+        expect(block.toPlain()).toStrictEqual({ port: 80, ratios: [1, 0.5], tls: { on: true } });
+        expect(JSON.stringify({ block })).toBe(
+            '{"block":{"port":80,"ratios":[1,0.5],"tls":{"on":true}}}',
+        );
+        expect(new FloatValue(2).toPlain()).toBe(2);
+    });
+
+    test("a float works like a number in operators and like bconf in strings", () => {
+        const float = new FloatValue(5);
+
+        expect(Number(float) * 2).toBe(10);
+        expect(float > new FloatValue(4.5)).toBe(true);
+        expect(String(float)).toBe("5.0");
+        expect(String(new FloatValue(1e21))).toBe("1000000000000000000000.0");
     });
 
     test("accepts the same object twice without a cycle", () => {

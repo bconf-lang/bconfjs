@@ -1,6 +1,6 @@
 /**
- * @import {BconfError} from "../diagnostics/errors.js"
  * @import {
+ *   ResolvedObject,
  *   ResolvedValue,
  *   Value
  * } from "./types.d.ts"
@@ -8,39 +8,108 @@
 
 import { toInteger } from "../lexer/literals.js";
 
+/** Set on an array or block that never changes, so that it can be shared instead of copied. */
+const FROZEN = Symbol("frozen");
+
+/** A float. Numbers and bigints are integers, so that `5.0` and `5` stay different. */
 export class FloatValue {
     /** @type {number} */ value;
 
     /** @param {number} value */
     constructor(value) {
-        this.value = value;
+        // Adding 0 removes the sign of zero.
+        this.value = value + 0;
     }
-}
 
-export class ArrayValue {
-    /** @type {Value[]} */ items;
-    /** @type {boolean} */ frozen = false;
-
-    /** @param {Value[]} [items] */
-    constructor(items = []) {
-        this.items = items;
+    /** @returns {number} */
+    toPlain() {
+        return this.value;
     }
-}
 
-export class BlockValue {
-    /** @type {Map<string, Value>} */ entries;
-    /** @type {Map<string, Value> | null} */ variables;
-    /** @type {boolean} */ frozen = false;
-    /** @type {boolean} Has a schema, so it is never shared: a copy has no schema */ checked = false;
+    /** @returns {number} The number that operators such as `*` and `<` use */
+    valueOf() {
+        return this.value;
+    }
 
     /**
-     * @param {Map<string, Value>} [entries]
+     * Writes the float in decimal form, like bconf does. `String` uses an exponent for very large
+     * and very small numbers.
+     *
+     * @returns {string}
+     */
+    toString() {
+        const text = String(this.value);
+
+        if (!text.includes("e")) {
+            return text.includes(".") ? text : `${text}.0`;
+        }
+
+        const [, sign = "", whole = "", fraction = "", exponent] =
+            /^(-?)(\d)(?:\.(\d+))?e(.+)$/.exec(text) ?? [];
+        const shift = Number(exponent);
+
+        return shift > 0
+            ? `${sign}${whole}${fraction.padEnd(shift, "0")}.0`
+            : `${sign}0.${"0".repeat(-shift - 1)}${whole}${fraction}`;
+    }
+}
+
+/**
+ * The entries of a block, and the variables it declares.
+ *
+ * @augments {Map<string, Value>}
+ */
+export class BlockValue extends Map {
+    /** @type {Map<string, Value> | null} */ variables;
+    /** @type {boolean} */ [FROZEN] = false;
+
+    /**
+     * @param {Iterable<readonly [string, Value]> | null} [entries]
      * @param {Map<string, Value> | null} [variables]
      */
-    constructor(entries = new Map(), variables = null) {
-        this.entries = entries;
+    constructor(entries = null, variables = null) {
+        super(entries);
         this.variables = variables;
     }
+
+    /** @returns {ResolvedObject} The entries as an object, without the variables */
+    toPlain() {
+        /** @type {ResolvedObject} */
+        const result = {};
+
+        for (const [name, entry] of this) {
+            const plain = toPlain(entry);
+
+            if (name === "__proto__") {
+                // Assigning it would set the prototype instead of adding a key.
+                Object.defineProperty(result, name, {
+                    value: plain,
+                    configurable: true,
+                    enumerable: true,
+                    writable: true,
+                });
+            } else {
+                result[name] = plain;
+            }
+        }
+
+        return result;
+    }
+
+    /** @returns {ResolvedObject} What `JSON.stringify` writes, which would be no entries for a `Map` */
+    toJSON() {
+        return this.toPlain();
+    }
+}
+
+/**
+ * Takes a float out of its wrapper, so that numbers can be compared.
+ *
+ * @param {Value} value
+ * @returns {Exclude<Value, FloatValue>}
+ */
+export function unwrapFloat(value) {
+    return value instanceof FloatValue ? value.value : value;
 }
 
 /**
@@ -58,7 +127,7 @@ export function typeOf(value) {
         return "float";
     }
 
-    if (value instanceof ArrayValue) {
+    if (Array.isArray(value)) {
         return "array";
     }
 
@@ -88,14 +157,28 @@ export function typeOf(value) {
 export function isValue(value) {
     return (
         value === null ||
-        typeof value === "string" ||
-        typeof value === "number" ||
-        typeof value === "bigint" ||
-        typeof value === "boolean" ||
-        value instanceof FloatValue ||
-        value instanceof ArrayValue ||
-        value instanceof BlockValue
+        (typeof value === "object"
+            ? value instanceof FloatValue || value instanceof BlockValue || Array.isArray(value)
+            : ["string", "number", "bigint", "boolean"].includes(typeof value))
     );
+}
+
+/**
+ * @param {Value[] | BlockValue} container
+ * @returns {boolean}
+ */
+function isFrozen(container) {
+    return /** @type {{ [FROZEN]?: boolean }} */ (container)[FROZEN] === true;
+}
+
+/**
+ * @template {Value[] | BlockValue} T
+ * @param {T} container
+ * @returns {T}
+ */
+function markFrozen(container) {
+    /** @type {{ [FROZEN]?: boolean }} */ (container)[FROZEN] = true;
+    return container;
 }
 
 /**
@@ -108,59 +191,42 @@ export function isValue(value) {
  * @returns {T}
  */
 export function freeze(value) {
-    if (value instanceof ArrayValue) {
-        if (value.frozen) {
+    if (Array.isArray(value)) {
+        if (isFrozen(value)) {
             return value;
         }
 
-        let items = value.items;
-
-        for (let index = 0; index < items.length; index += 1) {
-            const item = items[index];
-            const immutable = freeze(item);
-            if (immutable !== item) {
-                if (items === value.items) {
-                    items = items.slice();
-                }
-                items[index] = immutable;
+        /** @type {Value[]} */
+        const source = value;
+        let items = source;
+        for (const [index, item] of source.entries()) {
+            const frozen = freeze(item);
+            if (frozen !== item) {
+                items = items === source ? source.slice() : items;
+                items[index] = frozen;
             }
         }
 
-        if (items === value.items) {
-            value.frozen = true;
-            return value;
-        }
-
-        return /** @type {T} */ (
-            markFrozen(new ArrayValue(items === value.items ? items.slice() : items))
-        );
+        return /** @type {T} */ (markFrozen(items));
     }
 
     if (value instanceof BlockValue) {
-        if (value.frozen) {
+        if (isFrozen(value)) {
             return value;
         }
 
-        let entries = value.entries;
-
-        for (const [name, entry] of entries) {
-            const immutable = freeze(entry);
-            if (immutable !== entry) {
-                if (entries === value.entries) {
-                    entries = new Map(entries);
-                }
-                entries.set(name, immutable);
+        /** @type {BlockValue} */
+        const source = value;
+        let block = source.variables === null ? source : new BlockValue(source);
+        for (const [name, entry] of source) {
+            const frozen = freeze(entry);
+            if (frozen !== entry) {
+                block = block === source ? new BlockValue(source) : block;
+                block.set(name, frozen);
             }
         }
 
-        if (entries === value.entries && value.variables === null && !value.checked) {
-            value.frozen = true;
-            return value;
-        }
-
-        return /** @type {T} */ (
-            markFrozen(new BlockValue(entries === value.entries ? new Map(entries) : entries))
-        );
+        return /** @type {T} */ (markFrozen(block));
     }
 
     return value;
@@ -169,30 +235,18 @@ export function freeze(value) {
 /**
  * Returns a container that can be written to: the value itself unless it is frozen.
  *
- * @template {ArrayValue | BlockValue} T
+ * @template {Value[] | BlockValue} T
  * @param {T} container
  * @returns {T}
  */
 export function own(container) {
-    if (!container.frozen) {
+    if (!isFrozen(container)) {
         return container;
     }
 
     return /** @type {T} */ (
-        container instanceof ArrayValue
-            ? new ArrayValue(container.items.slice())
-            : new BlockValue(new Map(container.entries))
+        Array.isArray(container) ? container.slice() : new BlockValue(container)
     );
-}
-
-/**
- * @template {ArrayValue | BlockValue} T
- * @param {T} container
- * @returns {T}
- */
-function markFrozen(container) {
-    container.frozen = true;
-    return container;
 }
 
 /**
@@ -202,226 +256,140 @@ function markFrozen(container) {
  * @returns {ResolvedValue}
  */
 export function toPlain(value) {
-    if (value instanceof FloatValue) {
-        return value.value;
+    if (Array.isArray(value)) {
+        return value.map(toPlain);
     }
 
-    if (value instanceof ArrayValue) {
-        return value.items.map(toPlain);
-    }
-
-    if (value instanceof BlockValue) {
-        /** @type {Record<string, ResolvedValue>} */
-        const result = {};
-
-        for (const [name, entry] of value.entries) {
-            const plain = toPlain(entry);
-
-            if (name === "__proto__") {
-                // Assigning it would set the prototype instead of adding a key.
-                Object.defineProperty(result, name, {
-                    value: plain,
-                    configurable: true,
-                    enumerable: true,
-                    writable: true,
-                });
-                continue;
-            }
-
-            result[name] = plain;
-        }
-
-        return result;
-    }
-
-    return value;
+    return value instanceof FloatValue || value instanceof BlockValue ? value.toPlain() : value;
 }
 
 /**
- * Converts a plain JavaScript value to a value, rejecting what does not round-trip.
+ * Converts a plain JavaScript value to a value. Throws a `TypeError` for what has no equivalent.
  *
  * @param {unknown} value
  * @returns {Value}
  */
 export function fromPlain(value) {
-    return convert(
-        value,
-        "",
-        null,
-        (actual) => new TypeError(`Expected a plain value but found ${actual}`),
-        false,
-    );
+    return toValue(value, (found) => new TypeError(`Expected a plain value but found ${found}`));
 }
 
 /**
- * Converts the result of a custom function to a value. Runtime values pass through, and plain
- * JavaScript values are converted like `fromPlain`. An unfrozen container is validated, since it
- * may have been built by the caller; a frozen one already came from the evaluator.
+ * Converts what a function returned to a value. Arrays and plain objects are copied. A block is
+ * used as it is, so that it keeps its variables, but its entries are converted too.
  *
  * @param {unknown} value
- * @param {(actual: string) => BconfError} invalid Builds the error for a rejected value
+ * @param {(found: string) => Error} invalid Builds the error for a rejected value
+ * @param {string} [path] Key path of `value`, used in error messages
+ * @param {Set<object>} [parents] What `value` is in, to detect cycles
  * @returns {Value}
  */
-export function toValue(value, invalid) {
-    return convert(value, "", null, invalid, true);
-}
+export function toValue(value, invalid, path = "", parents) {
+    switch (typeof value) {
+        case "string":
+        case "boolean":
+            return value;
+        case "number":
+            if (!Number.isFinite(value)) {
+                throw invalid(at(path, String(value)));
+            }
+            return Number.isSafeInteger(value) ? value + 0 : new FloatValue(value);
+        case "bigint": {
+            const integer = toInteger(value);
+            if (integer === undefined) {
+                throw invalid(at(path, "a bigint that does not fit in 64 bits"));
+            }
+            return integer;
+        }
+        case "object":
+            break;
+        default:
+            throw invalid(at(path, value === undefined ? "nothing" : `a ${typeof value}`));
+    }
 
-/**
- * @param {unknown} value
- * @param {string} path Key path of `value`, used in error messages
- * @param {Set<object> | null} stack Objects on the current path, for cycle detection
- * @param {(actual: string) => Error} invalid
- * @param {boolean} runtime Whether to accept runtime values
- * @returns {Value}
- */
-function convert(value, path, stack, invalid, runtime) {
     if (value === null) {
         return null;
     }
 
-    if (typeof value === "string" || typeof value === "boolean") {
+    if (value instanceof FloatValue) {
+        if (!Number.isFinite(value.value)) {
+            throw invalid(at(path, String(value.value)));
+        }
         return value;
     }
 
-    if (typeof value === "number") {
-        if (!Number.isFinite(value)) {
-            throw invalid(describeAt(String(value), path));
-        }
-
-        return Number.isSafeInteger(value) ? value + 0 : new FloatValue(value);
+    // What is frozen came from the evaluator, so it is valid already.
+    if ((Array.isArray(value) || value instanceof BlockValue) && isFrozen(value)) {
+        return value;
     }
 
-    if (typeof value === "bigint") {
-        const integer = toInteger(value);
-        if (integer === undefined) {
-            throw invalid(describeAt("a bigint that does not fit in 64 bits", path));
-        }
-
-        return integer;
+    const seen = parents ?? new Set();
+    if (seen.has(value)) {
+        throw invalid(at(path, "a circular reference"));
     }
 
-    if (runtime) {
-        if (value instanceof FloatValue) {
-            if (typeof value.value !== "number" || !Number.isFinite(value.value)) {
-                throw invalid(describeAt(String(value.value), path));
-            }
-
-            return value;
-        }
-
-        if (value instanceof ArrayValue) {
-            if (value.frozen) {
-                return value;
-            }
-
-            const seen = stack ?? new Set();
-            enter(value, path, seen, invalid);
-            for (let index = 0; index < value.items.length; index += 1) {
-                const item = value.items[index];
-                const converted = convert(item, `${path}[${index}]`, seen, invalid, true);
-                if (converted !== item) {
-                    value.items[index] = converted;
-                }
-            }
-            seen.delete(value);
-            return value;
-        }
-
-        if (value instanceof BlockValue) {
-            if (value.frozen) {
-                return value;
-            }
-
-            const seen = stack ?? new Set();
-            enter(value, path, seen, invalid);
-            convertEntries(value.entries, path, seen, invalid);
-            if (value.variables !== null) {
-                convertEntries(value.variables, path, seen, invalid);
-            }
-            seen.delete(value);
-            return value;
-        }
-    }
-
-    if (Array.isArray(value)) {
-        const seen = stack ?? new Set();
-        enter(value, path, seen, invalid);
-        // Unlike `map`, `Array.from` visits holes, which are rejected like any other `undefined`.
-        const items = Array.from(value, (item, index) =>
-            convert(item, `${path}[${index}]`, seen, invalid, runtime),
-        );
-        seen.delete(value);
-        return new ArrayValue(items);
-    }
-
-    if (typeof value === "object") {
-        const prototype = /** @type {unknown} */ (Object.getPrototypeOf(value));
-        if (prototype !== Object.prototype && prototype !== null) {
-            throw invalid(describeAt(describeObject(value), path));
-        }
-
-        const seen = stack ?? new Set();
-        enter(value, path, seen, invalid);
-        /** @type {Map<string, Value>} */
-        const entries = new Map();
-
-        for (const [key, item] of Object.entries(/** @type {Record<string, unknown>} */ (value))) {
-            if (key.length === 0) {
-                throw invalid(describeAt("an empty key", path));
-            }
-
-            entries.set(
-                key,
-                convert(item, path === "" ? key : `${path}.${key}`, seen, invalid, runtime),
-            );
-        }
-
-        seen.delete(value);
-        return new BlockValue(entries);
-    }
-
-    throw invalid(describeAt(value === undefined ? "nothing" : `a ${typeof value}`, path));
-}
-
-/**
- * @param {Map<string, Value>} entries
- * @param {string} path
- * @param {Set<object>} stack
- * @param {(actual: string) => Error} invalid
- * @returns {void}
- */
-function convertEntries(entries, path, stack, invalid) {
-    for (const [key, entry] of entries) {
-        if (key.length === 0) {
-            throw invalid(describeAt("an empty key", path));
-        }
-
-        const converted = convert(
-            entry,
-            path === "" ? key : `${path}.${key}`,
-            stack,
-            invalid,
-            true,
-        );
-        if (converted !== entry) {
-            entries.set(key, converted);
-        }
-    }
+    seen.add(value);
+    const container = convertContainer(value, invalid, path, seen);
+    seen.delete(value);
+    return container;
 }
 
 /**
  * @param {object} value
+ * @param {(found: string) => Error} invalid
  * @param {string} path
- * @param {Set<object>} stack
- * @param {(actual: string) => Error} invalid
- * @returns {void}
+ * @param {Set<object>} parents
+ * @returns {Value[] | BlockValue}
  */
-function enter(value, path, stack, invalid) {
-    if (stack.has(value)) {
-        throw invalid(describeAt("a circular reference", path));
+function convertContainer(value, invalid, path, parents) {
+    if (Array.isArray(value)) {
+        /** @type {Value[]} */
+        const items = [];
+        // Unlike `map`, this visits holes, which are rejected like any other `undefined`.
+        for (let index = 0; index < value.length; index += 1) {
+            items.push(toValue(value[index], invalid, `${path}[${index}]`, parents));
+        }
+        return items;
     }
 
-    stack.add(value);
+    /**
+     * @param {Iterable<[string, unknown]>} entries
+     * @param {Map<string, Value>} target
+     */
+    const convertEntries = (entries, target) => {
+        for (const [key, entry] of entries) {
+            if (key === "") {
+                throw invalid(at(path, "an empty key"));
+            }
+            const entryPath = path === "" ? key : `${path}.${key}`;
+            target.set(key, toValue(entry, invalid, entryPath, parents));
+        }
+    };
+
+    if (value instanceof BlockValue) {
+        convertEntries(value, value);
+        if (value.variables !== null) {
+            convertEntries(value.variables, value.variables);
+        }
+        return value;
+    }
+
+    const prototype = /** @type {unknown} */ (Object.getPrototypeOf(value));
+    if (prototype !== Object.prototype && prototype !== null) {
+        throw invalid(at(path, describeObject(value)));
+    }
+
+    const block = new BlockValue();
+    convertEntries(Object.entries(value), block);
+    return block;
+}
+
+/**
+ * @param {string} path
+ * @param {string} found
+ * @returns {string}
+ */
+function at(path, found) {
+    return path === "" ? found : `${found} at \`${path}\``;
 }
 
 /**
@@ -429,21 +397,9 @@ function enter(value, path, stack, invalid) {
  * @returns {string}
  */
 function describeObject(value) {
-    const constructor = /** @type {{ constructor?: { name?: unknown } }} */ (value).constructor;
-    const name = constructor?.name;
+    const name = /** @type {{ constructor?: { name?: unknown } }} */ (value).constructor?.name;
 
-    if (typeof name !== "string" || name === "" || name === "Object") {
-        return "an object with a custom prototype";
-    }
-
-    return `a ${name}`;
-}
-
-/**
- * @param {string} description
- * @param {string} path
- * @returns {string}
- */
-function describeAt(description, path) {
-    return path === "" ? description : `${description} at \`${path}\``;
+    return typeof name !== "string" || name === "" || name === "Object"
+        ? "an object with a custom prototype"
+        : `a ${name}`;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { Evaluator } from "./evaluator.js";
-import { ArrayValue, BlockValue, FloatValue, toPlain, typeOf } from "./index.js";
+import { BlockValue, FloatValue, toPlain, typeOf } from "./index.js";
 import { Parser } from "../parser/index.js";
 import { evalSource, getRejection, makeLoader, parse, rejectSource } from "../../test/helpers.ts";
 import {
@@ -109,7 +109,7 @@ describe("Custom modifiers", () => {
                 `
                             $var = 7
                             $cfg = { host = "localhost" }
-                            result = capture("text", 3, 2.5, true, null, [1, "a"], $cfg, $var)
+                            result = capture("text", 3, 2.5, true, null, [1, "a"], $cfg, $var, 2.0)
                         `,
                 {
                     modifiers: {
@@ -121,18 +121,17 @@ describe("Custom modifiers", () => {
                 },
             ),
         ).toStrictEqual({ result: "ok" });
-        expect(seen).toHaveLength(8);
+        expect(seen).toHaveLength(9);
         expect(seen[0]).toBe("text");
         expect(seen[1]).toBe(3);
-        expect(seen[2]).toBeInstanceOf(FloatValue);
-        expect((seen[2] as FloatValue).value).toBe(2.5);
+        expect(seen[2]).toStrictEqual(new FloatValue(2.5));
         expect(seen[3]).toBe(true);
         expect(seen[4]).toBeNull();
-        expect(seen[5]).toBeInstanceOf(ArrayValue);
-        expect(toPlain(seen[5] as ArrayValue)).toStrictEqual([1, "a"]);
+        expect(seen[5]).toStrictEqual([1, "a"]);
         expect(seen[6]).toBeInstanceOf(BlockValue);
         expect(toPlain(seen[6] as BlockValue)).toStrictEqual({ host: "localhost" });
         expect(seen[7]).toBe(7);
+        expect(seen[8]).toStrictEqual(new FloatValue(2));
     });
 
     test("returns every runtime type, including nested values", async () => {
@@ -224,7 +223,6 @@ describe("Custom modifiers", () => {
 
         expect(seen).toHaveLength(2);
         expect(seen[0]).toBe(seen[1]);
-        expect(seen[0]?.frozen).toBe(true);
         expect(toPlain(seen[0]!)).toStrictEqual({ host: "localhost" });
     });
 
@@ -254,14 +252,14 @@ describe("Custom modifiers", () => {
         expect(kinds).toStrictEqual(["float", "block"]);
     });
 
-    test("validates and converts unfrozen containers returned by a modifier", async () => {
-        const mixed = new ArrayValue([{ a: 1 } as unknown as Value]);
+    test("converts a copy of an array returned by a modifier", async () => {
+        const mixed = [{ a: 1 } as unknown as Value];
         expect(
             await evalSource("value = mixed()", { modifiers: { mixed: () => mixed } }),
         ).toStrictEqual({ value: [{ a: 1 }] });
-        expect(mixed.items[0]).toBeInstanceOf(BlockValue);
+        expect(mixed).toStrictEqual([{ a: 1 }]);
 
-        const invalid = new ArrayValue([1, undefined as unknown as Value]);
+        const invalid = [1, undefined as unknown as Value];
         const error = await getRejection(
             evalSource("value = bad()", { modifiers: { bad: () => invalid } }),
         );
@@ -466,10 +464,10 @@ describe("Custom modifiers", () => {
         })) as Record<string, Record<string, unknown>>;
 
         expect(seen).toBeInstanceOf(BlockValue);
-        expect(seen?.entries.has("__proto__")).toBe(true);
-        const nested = seen?.entries.get("__proto__");
+        expect(seen?.has("__proto__")).toBe(true);
+        const nested = seen?.get("__proto__");
         expect(nested).toBeInstanceOf(BlockValue);
-        expect((nested as BlockValue).entries.get("x")).toBe(1);
+        expect((nested as BlockValue).get("x")).toBe(1);
         expect(result).toStrictEqual(
             JSON.parse(String.raw`{"a":{"__proto__":{"x":1}},"b":{"__proto__":{"x":1},"y":2}}`),
         );
@@ -613,7 +611,7 @@ describe("Custom directives", () => {
         ["float", new FloatValue(1.5), 1.5],
         ["boolean", true, true],
         ["null", null, null],
-        ["array", new ArrayValue([1, "a"]), [1, "a"]],
+        ["array", [1, "a"], [1, "a"]],
         ["block", new BlockValue(new Map([["key", 3]])), { key: 3 }],
     ];
 
@@ -816,7 +814,6 @@ describe("Custom directives", () => {
             ["a bad expression", badExpression(start), "badExpression"],
             ["a bad statement", badStatement(start), "badStatement"],
             ["a plain object", {}, "a value of type `object`"],
-            ["a plain array", [], "a value of type `object`"],
             ["a function", (): number => 1, "a value of type `function`"],
         ];
 
@@ -864,7 +861,7 @@ describe("Custom directives", () => {
             ["a runtime float", new FloatValue(1.5), "float (1.5)"],
             ["a runtime boolean", true, "boolean (true)"],
             ["a runtime null", null, "null"],
-            ["a runtime array", new ArrayValue([1]), "an array"],
+            ["a runtime array", [1], "an array"],
             ["a runtime block", new BlockValue(new Map([["key", 1]])), "a block"],
         ])("rejects %s produced by a statement directive", async (label, result, produced) => {
             const error = await getRejection(
@@ -1064,7 +1061,6 @@ describe("Word arguments", () => {
             "int",
             "int",
         ]);
-        expect(seen[0]?.value).toBeInstanceOf(FloatValue);
         expect(seen[0]?.value).toStrictEqual(new FloatValue(1.1));
         expect(seen.slice(1).map(({ value }) => value)).toStrictEqual([true, false, null, 0, 8080]);
     });

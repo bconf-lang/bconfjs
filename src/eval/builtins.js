@@ -24,7 +24,7 @@ import {
     describeValue,
     primitiveToString,
 } from "./operations.js";
-import { ArrayValue, BlockValue, FloatValue } from "./values.js";
+import { BlockValue, FloatValue, unwrapFloat } from "./values.js";
 
 /** The bconf versions this implementation supports. */
 const SUPPORTED_VERSIONS = new Set(["0.6.0"]);
@@ -160,7 +160,7 @@ function sortedEntries(ctx, args) {
         return wrongType(ctx, 0, "a block", describeValue(value));
     }
 
-    const entries = [...value.entries];
+    const entries = [...value];
     entries.sort(([left], [right]) => compareCodePoints(left, right));
     return entries;
 }
@@ -188,19 +188,11 @@ function pickNumber(ctx, args, wins) {
 
 /**
  * @param {Value} value
- * @returns {Exclude<Value, FloatValue>}
- */
-function unwrapFloat(value) {
-    return value instanceof FloatValue ? value.value : value;
-}
-
-/**
- * @param {Value} value
  * @returns {number | bigint | FloatValue | undefined} `undefined` if it cannot be converted
  */
 function toNumber(value) {
     if (typeof value === "string") {
-        return literalKind(value) === "int" ? readInteger(value) : toFloat(value);
+        return literalKind(value) === "int" ? readInteger(value) : parseFloatText(value);
     }
 
     if (typeof value === "boolean") {
@@ -216,7 +208,7 @@ function toNumber(value) {
  * @param {string} text
  * @returns {FloatValue | undefined} `undefined` if it is not a number or is out of range
  */
-function toFloat(text) {
+function parseFloatText(text) {
     const kind = literalKind(text);
     const value = kind === "int" || kind === "float" ? readFloat(text) : undefined;
     return value === undefined ? undefined : new FloatValue(value);
@@ -295,7 +287,7 @@ export const builtinModifiers = {
         expectArgs(ctx, args, 1);
         const value = arg(args, 0);
         // A string is read as a float directly, so it can be larger than an integer.
-        const number = typeof value === "string" ? toFloat(value) : toNumber(value);
+        const number = typeof value === "string" ? parseFloatText(value) : toNumber(value);
 
         if (number === undefined) {
             return invalidConversion(ctx, value, "a float");
@@ -371,8 +363,8 @@ export const builtinModifiers = {
             return source.includes(stringArg(ctx, args, 1));
         }
 
-        return source instanceof ArrayValue
-            ? source.items.some((item) => constrainedEqual(item, arg(args, 1)))
+        return Array.isArray(source)
+            ? source.some((item) => constrainedEqual(item, arg(args, 1)))
             : wrongType(ctx, 0, "a string or array", describeValue(source));
     },
 
@@ -384,17 +376,16 @@ export const builtinModifiers = {
             return codePointLength(value);
         }
 
-        return value instanceof ArrayValue
-            ? value.items.length
+        return Array.isArray(value)
+            ? value.length
             : wrongType(ctx, 0, "a string or array", describeValue(value));
     },
 
-    keys: (args, ctx) => new ArrayValue(sortedEntries(ctx, args).map(([name]) => name)),
+    keys: (args, ctx) => sortedEntries(ctx, args).map(([name]) => name),
 
-    values: (args, ctx) => new ArrayValue(sortedEntries(ctx, args).map(([, value]) => value)),
+    values: (args, ctx) => sortedEntries(ctx, args).map(([, value]) => value),
 
-    entries: (args, ctx) =>
-        new ArrayValue(sortedEntries(ctx, args).map((entry) => new ArrayValue(entry))),
+    entries: (args, ctx) => sortedEntries(ctx, args).map((entry) => entry),
 
     trim(args, ctx) {
         expectArgs(ctx, args, 1, 2);
@@ -496,7 +487,7 @@ async function exportVariables(block, ctx) {
  */
 async function readOption(ctx, node, option, type) {
     const values = /** @type {BlockValue} */ (await ctx.resolve(node));
-    for (const [name, value] of values.entries) {
+    for (const [name, value] of values) {
         if (name !== option) {
             invalidArgument(
                 ctx,
@@ -514,7 +505,7 @@ async function readOption(ctx, node, option, type) {
         }
     }
 
-    return values.entries.get(option);
+    return values.get(option);
 }
 
 /**
@@ -631,7 +622,7 @@ export const builtinDirectives = {
             return new BlockValue();
         }
 
-        return new BlockValue(new Map(file.block.entries), new Map(file.exports));
+        return new BlockValue(file.block, new Map(file.exports));
     },
 
     async export(args, ctx) {

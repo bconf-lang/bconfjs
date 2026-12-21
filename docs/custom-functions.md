@@ -25,17 +25,29 @@ Bconf values map to JavaScript like this:
 | float   | `FloatValue`         |
 | boolean | `boolean`            |
 | null    | `null`               |
-| array   | `ArrayValue`         |
+| array   | `Array`              |
 | block   | `BlockValue`         |
 
-`FloatValue`, `ArrayValue`, `BlockValue`, `fromPlain`, `toPlain`, and `typeOf` are exported from
-`bconfjs/eval`. Arrays and blocks are shared with the document rather than copied, so don't change
-the ones you are given. `typeOf(value)` returns one of `"string"`, `"int"`, `"float"`, `"boolean"`,
-`"null"`, `"array"`, or `"block"`.
+In JavaScript `5.0` and `5` are the same number, so a float is always a `FloatValue`, even `2.5`.
+Operators can use it like a number: `float * 2` and `float > 3` work. `===` and `typeof` do not, so
+use the number in its `value` for those. TypeScript also needs `value` for arithmetic.
 
-A modifier can also return a plain JavaScript value, including an array or object, which is
-converted like `fromPlain`. A number that JavaScript holds exactly as an integer becomes an int, and any other number a float. The same
-goes for `ctx.toNode`.
+You can return a plain number. A whole one is an int if JavaScript can hold it exactly, and any other
+is a float. Return a `FloatValue` when the result should always be a float: `5.0 * 2` is the number
+`10`, which becomes an int.
+
+`typeOf(value)` returns `"string"`, `"int"`, `"float"`, `"boolean"`, `"null"`, `"array"`, or
+`"block"`.
+
+A `BlockValue` is a `Map` of the entries in the block, with the variables it declares in
+`variables`. Arrays and blocks are shared with the document rather than copied, so don't change the
+ones you are given.
+
+To work with plain JavaScript instead, call `toPlain()` on a `BlockValue` or `FloatValue`, or
+`toPlain(value)` for any value. It leaves out variables. A modifier can also return a plain value,
+including an array or object, which is converted in the same way as `fromPlain`.
+
+`FloatValue`, `BlockValue`, `fromPlain`, `toPlain`, and `typeOf` are exported from `bconfjs/eval`.
 
 ## Directives
 

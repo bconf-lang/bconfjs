@@ -445,6 +445,16 @@ describe("Built-in directives", () => {
                     "eval.circular-file",
                 ],
                 [
+                    "a failed import in the file",
+                    '...@import "./a.bconf" { optional }',
+                    {
+                        loadFile: makeResolvingLoader({
+                            "/a.bconf": '...@import "./missing.bconf"',
+                        }),
+                    },
+                    "eval.file-load-failed",
+                ],
+                [
                     "an import nested too deeply",
                     '...@import "./a.bconf" { optional }',
                     { maxImportDepth: 0, loadFile: makeResolvingLoader({ "/a.bconf": "" }) },
@@ -459,7 +469,7 @@ describe("Built-in directives", () => {
                             source: new Uint8Array([0xff]),
                         }),
                     },
-                    "eval.file-load-failed",
+                    "syntax.unexpected",
                 ],
             ])("still fails with %s when optional", async (_case, source, opts, code) => {
                 const error = await getRejection(

@@ -91,7 +91,8 @@ describe("Loading files", () => {
         expect(doubleBom.reason).toBe("Unexpected character `\uFEFF`");
 
         const invalid = await getRejection(evaluator.load("invalid"));
-        expect(invalid.code).toBe("eval.file-load-failed");
+        expect(invalid.code).toBe("syntax.unexpected");
+        expect(invalid.reason).toBe("Invalid UTF-8");
         expect(invalid.cause).toBeInstanceOf(TypeError);
     });
 

@@ -2,15 +2,13 @@
  * @import {SourceLocation} from "../diagnostics/index.d.ts"
  * @import {DocumentNode} from "../parser/ast.d.ts"
  * @import {
- *   ImportedFile,
- *   InternalDirective,
- *   InternalModifierFn
- * } from "./internal.d.ts"
- * @import {
+ *   DirectiveFn,
  *   Evaluation,
  *   EvaluatorOpts,
  *   FileLoader,
+ *   ImportedFile,
  *   Logger,
+ *   ModifierFn,
  *   ResolvedObject
  * } from "./types.d.ts"
  */
@@ -22,10 +20,9 @@ import { quoteLiteral } from "../diagnostics/utils.js";
 import { Parser } from "../parser/parser.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { evaluateStatements } from "./evaluate.js";
-import { adaptDirective, adaptModifier } from "./functions.js";
-import { warn } from "./log.js";
+import { normalizeDirective } from "./functions.js";
 import { Scope, Source } from "./scope.js";
-import { BlockValue, toPlain } from "./values.js";
+import { toPlain } from "./values.js";
 
 /**
  * A file that is loaded directly is not named in any document.
@@ -44,9 +41,9 @@ const DEFAULT_MAX_IMPORT_DEPTH = 20;
  * document is in its `Source`.
  */
 export class Evaluator {
-    /** @type {Map<string, InternalModifierFn>} */
-    modifiers = new Map(Object.entries(builtinModifiers));
-    /** @type {Map<string, InternalDirective>} */
+    /** @type {Map<string, ModifierFn>} */
+    modifiers;
+    /** @type {Map<string, { run: DirectiveFn; discardable: boolean }>} */
     directives;
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
@@ -58,15 +55,17 @@ export class Evaluator {
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
-        this.directives = new Map();
-        for (const [name, run] of Object.entries(builtinDirectives)) {
-            this.directives.set(name, { run, discardable: false });
-        }
+        this.modifiers = new Map(Object.entries(builtinModifiers));
         for (const [name, modifier] of Object.entries(opts.modifiers ?? {})) {
-            this.modifiers.set(name, adaptModifier(modifier));
+            this.modifiers.set(name, modifier);
         }
-        for (const [name, directive] of Object.entries(opts.directives ?? {})) {
-            this.directives.set(name, adaptDirective(directive));
+
+        this.directives = new Map();
+        for (const [name, definition] of Object.entries(builtinDirectives)) {
+            this.directives.set(name, normalizeDirective(definition));
+        }
+        for (const [name, definition] of Object.entries(opts.directives ?? {})) {
+            this.directives.set(name, normalizeDirective(definition));
         }
 
         this.env = opts.env ?? {};
@@ -118,11 +117,29 @@ export class Evaluator {
     /**
      * Loads and evaluates a file that keeps runtime values.
      *
+     * @overload
      * @param {string} specifier
      * @param {Source} from Where the file is loaded from
      * @param {() => SourceLocation} [locate] Location to report if it cannot be loaded
-     * @param {boolean} [optional] Return an empty file when the loader fails
      * @returns {Promise<ImportedFile>}
+     */
+    /**
+     * Loads and evaluates a file that keeps runtime values. Resolves to `undefined` when `optional`
+     * is set and the loader fails; any other error is still thrown.
+     *
+     * @overload
+     * @param {string} specifier
+     * @param {Source} from
+     * @param {(() => SourceLocation) | undefined} locate
+     * @param {boolean} optional
+     * @returns {Promise<ImportedFile | undefined>}
+     */
+    /**
+     * @param {string} specifier
+     * @param {Source} from
+     * @param {() => SourceLocation} [locate]
+     * @param {boolean} [optional]
+     * @returns {Promise<ImportedFile | undefined>}
      */
     async run(specifier, from, locate, optional = false) {
         const { filename, chain: outer } = from;
@@ -151,13 +168,7 @@ export class Evaluator {
             }
 
             if (optional) {
-                warn(
-                    this,
-                    `Optional file ${quoteLiteral(specifier)} could not be loaded`,
-                    locate?.(),
-                    filename,
-                );
-                return { block: new BlockValue(), exports: new Map() };
+                return undefined;
             }
 
             throw fileLoadError(specifier, filename, locate?.(), error);
@@ -167,7 +178,11 @@ export class Evaluator {
         try {
             text = typeof file.source === "string" ? file.source : decoder.decode(file.source);
         } catch (error) {
-            throw fileLoadError(specifier, filename, locate?.(), error);
+            throw new BconfError("syntax.unexpected", "Invalid UTF-8", {
+                loc: locate?.(),
+                filename,
+                cause: error,
+            });
         }
 
         const chain = [...outer, file.id];

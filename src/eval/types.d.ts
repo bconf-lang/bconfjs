@@ -2,15 +2,19 @@ import type {
     ArrayLiteralNode,
     BlockLiteralNode,
     BooleanLiteralNode,
+    DirectiveNode,
     DocumentNode,
     Expression,
     FloatLiteralNode,
     IntLiteralNode,
+    ModifierNode,
     NullLiteralNode,
+    SpreadNode,
     StringLiteralNode,
     WordNode,
 } from "../parser/ast.d.ts";
 import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
+import type { ErrorCode } from "../diagnostics/types.d.ts";
 import type { ArrayValue, BlockValue, FloatValue } from "./values.js";
 
 export type MaybePromise<T> = T | Promise<T>;
@@ -81,6 +85,8 @@ export type Logger = {
 
 /** Context passed to custom modifiers and directives. Nodes are evaluated in the calling scope. */
 export type FunctionContext = {
+    /** The call. */
+    readonly node: ModifierNode | DirectiveNode;
     /** Source location of the call. */
     loc: SourceLocation;
     /** The `env` option. */
@@ -89,17 +95,48 @@ export type FunctionContext = {
     state: EvaluationState;
     /** Filename of the document being evaluated. */
     filename: string | undefined;
-    /** Throws a `BconfError` with code `"eval.custom"`. */
-    fail(message: string, opts?: { related?: RelatedInformation[]; cause?: unknown }): never;
-    /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
-    lookup(path: string): Promise<Value | undefined>;
+    /** Throws a `BconfError`, by default with code `"eval.custom"` at the call. */
+    fail(
+        message: string,
+        opts?: {
+            code?: ErrorCode;
+            at?: { start: number };
+            related?: RelatedInformation[];
+            cause?: unknown;
+        },
+    ): never;
+    /**
+     * Reads a key path from the document root, or returns `undefined` when it does not exist. `at`
+     * is the argument the path came from; when it is a string literal, errors point inside it.
+     */
+    lookup(
+        path: string,
+        opts?: { at?: Expression | SpreadNode | WordNode },
+    ): Promise<Value | undefined>;
     /** Evaluates an expression, word, or document and returns the evaluated node. */
     evaluate(node: Expression | WordNode | DocumentNode): Promise<EvaluatedValue>;
     /** Evaluates an expression, word, or document and returns its runtime value. */
     resolve(node: Expression | WordNode | DocumentNode): Promise<Value>;
     /** Converts a runtime value or plain JavaScript value to an evaluated node. */
     toNode(value: ValueInput): EvaluatedValue;
+    /**
+     * Loads and evaluates a file relative to the calling document. When the loader fails, it throws
+     * `eval.file-load-failed`, or with `optional` resolves to `undefined`. Other errors, including
+     * those from files it imports, are always thrown.
+     */
+    load(specifier: string): Promise<ImportedFile>;
+    load(specifier: string, opts: { optional?: boolean }): Promise<ImportedFile | undefined>;
+    /**
+     * Logs a warning at the call through the `logger` option. `once` logs a given message only the
+     * first time per evaluation, imports included.
+     */
+    warn(message: string, opts?: { once?: boolean }): void;
+    /** Adds a variable, including its `$`, to the document's exports. */
+    export(name: string, value: ValueInput): void;
 };
+
+/** A file evaluated by `FunctionContext.load`. */
+export type ImportedFile = { block: BlockValue; exports: ReadonlyMap<string, Value> };
 
 /** What a document evaluates to. */
 export type Evaluation<T extends object = ResolvedObject> = {

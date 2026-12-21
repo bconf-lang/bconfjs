@@ -81,14 +81,18 @@ const config = await bconf.parse("@write\nvalue = 1", {
 
 ## Context
 
-Both kinds of function get the same context as their second argument:
+Both kinds of function get the same context as their second argument. Call its methods on it, as in `ctx.fail(...)`; they don't work when taken out of it.
 
-| Member                 | Description                                                                   |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `fail(message, opts?)` | Throws an error at the call, with the code `eval.custom`.                     |
-| `lookup(path)`         | Resolves to the runtime value at a key path from the root, or to `undefined`. |
-| `resolve(node)`        | Evaluates an expression or document, and resolves to a runtime value.         |
-| `evaluate(node)`       | The same, but resolves to a node.                                             |
-| `toNode(value)`        | Turns a runtime value or plain value into a node.                             |
-| `loc`, `filename`      | Where the call is.                                                            |
-| `env`, `state`         | The options with the same names.                                              |
+| Member                   | Description                                                                                                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `node`                   | The call.                                                                                                                                                                |
+| `fail(message, opts?)`   | Throws an error at the call, with code `eval.custom`. `opts` can set `code`, `at`, `related`, and `cause`.                                                               |
+| `lookup(path, opts?)`    | Resolves to the runtime value at a key path from the root, or to `undefined`. `opts.at` is the argument the path came from.                                              |
+| `resolve(node)`          | Evaluates an expression or document, and resolves to a runtime value.                                                                                                    |
+| `evaluate(node)`         | The same, but resolves to a node.                                                                                                                                        |
+| `toNode(value)`          | Turns a runtime value or plain value into a node.                                                                                                                        |
+| `load(specifier, opts?)` | Loads and evaluates a file relative to the calling document, and resolves to `{ block, exports }`. With `opts.optional`, it resolves to `undefined` if the loader fails. |
+| `warn(message, opts?)`   | Logs a warning at the call through `logger`. `opts.once` logs a message only once per evaluation, imports included.                                                      |
+| `export(name, value)`    | Adds a variable, including its `$`, to the document's exports.                                                                                                           |
+| `loc`, `filename`        | Where the call is.                                                                                                                                                       |
+| `env`, `state`           | The options with the same names.                                                                                                                                         |

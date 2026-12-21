@@ -19,11 +19,7 @@
  *   VariablePathNode,
  *   WordNode
  * } from "../parser/ast.d.ts"
- * @import {
- *   Call,
- *   InternalDirectiveFn,
- *   PathSegment
- * } from "./internal.d.ts"
+ * @import {PathSegment} from "./internal.d.ts"
  * @import {
  *   EvaluatedValue,
  *   MaybePromise,
@@ -36,9 +32,10 @@ import { LineIndex } from "../diagnostics/lines.js";
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { classifyLiteral, toInteger } from "../lexer/utils.js";
 import { parseKeyPath } from "../parser/parser.js";
+import { FunctionContextImpl, directiveResult, functionError, isThenable } from "./functions.js";
 import { Scope, Source } from "./scope.js";
 import { describeValue, primitiveToString } from "./operations.js";
-import { ArrayValue, BlockValue, FloatValue, freeze, isValue, own } from "./values.js";
+import { ArrayValue, BlockValue, FloatValue, freeze, isValue, own, toValue } from "./values.js";
 
 /**
  * @param {Statement[]} statements
@@ -81,7 +78,7 @@ export async function evaluateStatements(statements, scope) {
                 break;
             }
             case "directive":
-                await evaluateDirectiveStatement(statement, scope);
+                await evaluateDirective(statement, scope, true);
                 break;
             case "badStatement":
                 throw invalidSyntax(statement, scope);
@@ -192,7 +189,7 @@ function evaluateNumber(node, scope) {
  * @param {Scope} scope
  * @returns {Promise<BlockValue>}
  */
-export async function evaluateBlock(node, scope) {
+async function evaluateBlock(node, scope) {
     const container = new BlockValue();
     await evaluateStatements(node.body, new Scope(container, scope, scope.source));
     return container;
@@ -297,7 +294,18 @@ async function evaluateModifier(node, scope) {
         });
     }
 
-    return modifier(await evaluateList(node.args, scope), { node, scope });
+    const args = await evaluateList(node.args, scope);
+    let result;
+    try {
+        result = modifier(args, new FunctionContextImpl(node, scope));
+        if (isThenable(result)) {
+            result = await result;
+        }
+    } catch (error) {
+        throw functionError(node, scope, error);
+    }
+
+    return toValue(result, (actual) => invalidResult(node, "a value", actual, scope));
 }
 
 /**
@@ -327,11 +335,15 @@ async function evaluateResolver(node, scope) {
 }
 
 /**
+ * Calls a directive and evaluates its result. A directive used as a statement must produce no
+ * result unless it is discardable, because nothing would use it.
+ *
  * @param {DirectiveNode} node
  * @param {Scope} scope
- * @returns {{ result: ReturnType<InternalDirectiveFn>; discardable: boolean }}
+ * @param {boolean} [statement]
+ * @returns {Promise<Value>}
  */
-function callDirective(node, scope) {
+async function evaluateDirective(node, scope, statement = false) {
     const { name } = node;
     const directive = scope.source.evaluator.directives.get(name.replace(/^@/, ""));
     if (directive === undefined) {
@@ -340,30 +352,36 @@ function callDirective(node, scope) {
         });
     }
 
-    return {
-        result: directive.run(node.args, { node, scope }),
-        discardable: directive.discardable,
-    };
-}
+    let returned;
+    try {
+        returned = directive.run(node.args, new FunctionContextImpl(node, scope));
+        if (isThenable(returned)) {
+            returned = await returned;
+        }
+    } catch (error) {
+        throw functionError(node, scope, error);
+    }
 
-/**
- * @param {DirectiveNode} node
- * @param {Scope} scope
- * @returns {Promise<Value>}
- */
-async function evaluateDirective(node, scope) {
-    const { result: pending } = callDirective(node, scope);
-    const result = await pending;
-
-    if (result === undefined) {
+    const result = directiveResult(returned, node, scope);
+    if (result === undefined || (statement && directive.discardable)) {
         return null;
     }
 
-    if (isNodeResult(result)) {
-        return evaluateCustomNode(result, node, scope);
+    if (statement) {
+        const produced = isNodeResult(result)
+            ? result.type === "doc"
+                ? "a document"
+                : describeNode(result)
+            : describeValue(result);
+
+        throw new BconfError(
+            "eval.function-failed",
+            `Directive ${quoteLiteral(name)} must produce no result as a statement but produced ${produced}`,
+            { loc: scope.at(node) },
+        );
     }
 
-    return result;
+    return isNodeResult(result) ? evaluateCustomNode(result, node, scope) : result;
 }
 
 /**
@@ -374,35 +392,6 @@ async function evaluateDirective(node, scope) {
  */
 function isNodeResult(result) {
     return !isValue(result);
-}
-
-/**
- * Evaluates a directive used as a statement. A directive that is not discardable must produce no
- * result, because nothing would use it.
- *
- * @param {DirectiveNode} node
- * @param {Scope} scope
- * @returns {Promise<void>}
- */
-async function evaluateDirectiveStatement(node, scope) {
-    const { result: pending, discardable } = callDirective(node, scope);
-    const result = await pending;
-
-    if (result === undefined || discardable) {
-        return;
-    }
-
-    const produced = isNodeResult(result)
-        ? result.type === "doc"
-            ? "a document"
-            : describeNode(result)
-        : describeValue(result);
-
-    throw new BconfError(
-        "eval.function-failed",
-        `Directive ${quoteLiteral(node.name)} must produce no result as a statement but produced ${produced}`,
-        { loc: scope.at(node) },
-    );
 }
 
 /**
@@ -753,12 +742,13 @@ function missingSegment(value, segment, scope) {
  * Finds a key path from the document root. Returns `undefined` when it does not exist.
  *
  * @param {string} text
- * @param {Call} call
+ * @param {ModifierNode | DirectiveNode} node
+ * @param {Scope} scope
  * @param {Expression | SpreadNode | WordNode} [written] Argument the path came from. If it is a
  *   string literal, an error points at the invalid character in it.
  * @returns {Promise<Value | undefined>}
  */
-export async function lookup(text, { node, scope }, written) {
+export async function lookup(text, node, scope, written) {
     const { evaluator, filename, locate, chain, root } = scope.source;
     /**
      * @param {number} offset Offset in the path

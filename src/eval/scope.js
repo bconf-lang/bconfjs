@@ -143,7 +143,7 @@ export class Scope {
  * @param {unknown} error
  * @returns {boolean}
  */
-function isStackOverflow(error) {
+export function isStackOverflow(error) {
     return (
         error instanceof Error &&
         (error.name === "RangeError" || error.name === "InternalError") &&

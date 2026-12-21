@@ -247,7 +247,7 @@ export function fromPlain(value) {
     return convert(
         value,
         "",
-        new Set(),
+        null,
         (actual) => new TypeError(`Expected a plain value but found ${actual}`),
         false,
     );
@@ -263,13 +263,13 @@ export function fromPlain(value) {
  * @returns {Value}
  */
 export function toValue(value, invalid) {
-    return convert(value, "", new Set(), invalid, true);
+    return convert(value, "", null, invalid, true);
 }
 
 /**
  * @param {unknown} value
  * @param {string} path Key path of `value`, used in error messages
- * @param {Set<object>} stack Objects on the current path, for cycle detection
+ * @param {Set<object> | null} stack Objects on the current path, for cycle detection
  * @param {(actual: string) => Error} invalid
  * @param {boolean} runtime Whether to accept runtime values
  * @returns {Value}
@@ -314,15 +314,16 @@ function convert(value, path, stack, invalid, runtime) {
                 return value;
             }
 
-            enter(value, path, stack, invalid);
+            const seen = stack ?? new Set();
+            enter(value, path, seen, invalid);
             for (let index = 0; index < value.items.length; index += 1) {
                 const item = value.items[index];
-                const converted = convert(item, `${path}[${index}]`, stack, invalid, true);
+                const converted = convert(item, `${path}[${index}]`, seen, invalid, true);
                 if (converted !== item) {
                     value.items[index] = converted;
                 }
             }
-            stack.delete(value);
+            seen.delete(value);
             return value;
         }
 
@@ -331,23 +332,25 @@ function convert(value, path, stack, invalid, runtime) {
                 return value;
             }
 
-            enter(value, path, stack, invalid);
-            convertEntries(value.entries, path, stack, invalid);
+            const seen = stack ?? new Set();
+            enter(value, path, seen, invalid);
+            convertEntries(value.entries, path, seen, invalid);
             if (value.variables !== null) {
-                convertEntries(value.variables, path, stack, invalid);
+                convertEntries(value.variables, path, seen, invalid);
             }
-            stack.delete(value);
+            seen.delete(value);
             return value;
         }
     }
 
     if (Array.isArray(value)) {
-        enter(value, path, stack, invalid);
+        const seen = stack ?? new Set();
+        enter(value, path, seen, invalid);
         // Unlike `map`, `Array.from` visits holes, which are rejected like any other `undefined`.
         const items = Array.from(value, (item, index) =>
-            convert(item, `${path}[${index}]`, stack, invalid, runtime),
+            convert(item, `${path}[${index}]`, seen, invalid, runtime),
         );
-        stack.delete(value);
+        seen.delete(value);
         return new ArrayValue(items);
     }
 
@@ -357,7 +360,8 @@ function convert(value, path, stack, invalid, runtime) {
             throw invalid(describeAt(describeObject(value), path));
         }
 
-        enter(value, path, stack, invalid);
+        const seen = stack ?? new Set();
+        enter(value, path, seen, invalid);
         /** @type {Map<string, Value>} */
         const entries = new Map();
 
@@ -368,11 +372,11 @@ function convert(value, path, stack, invalid, runtime) {
 
             entries.set(
                 key,
-                convert(item, path === "" ? key : `${path}.${key}`, stack, invalid, runtime),
+                convert(item, path === "" ? key : `${path}.${key}`, seen, invalid, runtime),
             );
         }
 
-        stack.delete(value);
+        seen.delete(value);
         return new BlockValue(entries);
     }
 

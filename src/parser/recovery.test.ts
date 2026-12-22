@@ -258,7 +258,7 @@ describe("Error recovery", () => {
     });
 
     test("recovers a bad index and continues with the assignment", () => {
-        const source = "value[=] = 1";
+        const source = "value[x] = 1";
 
         assertRecoveringDocument(
             source,

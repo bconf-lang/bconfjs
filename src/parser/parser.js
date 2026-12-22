@@ -97,45 +97,23 @@ const SPREADABLE = new Set([
 /** @type {ReadonlySet<TokenType>} */
 const ARGUMENT_START = new Set([...KEY_START, ...NESTING, "Word"]);
 
-/** @type {ReadonlySet<TokenType>} Recovery stops at these where statements are read */
-export const STATEMENT_STOP = new Set(["Newline", "Semicolon", "RightCurlyBrace", "EOF"]);
-
-/** @type {ReadonlySet<TokenType>} Where a statement can go on if an index has no `]` */
-const AFTER_INDEX = new Set(["RightSquareBracket", ...AFTER_KEY_PATH, ...STATEMENT_STOP]);
+/** @type {Container} */
+export const DOCUMENT = { name: "document", close: "EOF", expected: "" };
 
 /** @type {Container} */
-export const DOCUMENT = { name: "document", close: "EOF", expected: "", stop: STATEMENT_STOP };
+export const BLOCK = { name: "block", close: "RightCurlyBrace", expected: "`}`" };
 
 /** @type {Container} */
-const BLOCK = {
-    name: "block",
-    close: "RightCurlyBrace",
-    expected: "`}`",
-    stop: STATEMENT_STOP,
-};
+export const INDEX = { name: "array index", close: "RightSquareBracket", expected: "`]`" };
 
 /** @type {Container} */
-const INDEX = {
-    name: "array index",
-    close: "RightSquareBracket",
-    expected: "`]`",
-    stop: new Set(["RightSquareBracket"]),
-};
-
-/** @type {Container} */
-const EMBEDDED = {
-    name: "embedded value",
-    close: "RightCurlyBrace",
-    expected: "`}`",
-    stop: new Set(["RightCurlyBrace"]),
-};
+const EMBEDDED = { name: "embedded value", close: "RightCurlyBrace", expected: "`}`" };
 
 /** @type {List} */
 const ARRAY = {
     name: "array",
     close: "RightSquareBracket",
     expected: "`]`",
-    stop: new Set(["Comma", "RightSquareBracket"]),
     separator: "Comma",
 };
 
@@ -144,18 +122,11 @@ const ARGUMENTS = {
     name: "modifier arguments",
     close: "RightParen",
     expected: "`)`",
-    stop: new Set(["Comma", "RightParen"]),
     separator: "Comma",
 };
 
 /** @type {List} */
-const RESOLVER = {
-    name: "resolver",
-    close: "RightParen",
-    expected: "`)`",
-    stop: new Set(["Pipe", "RightParen"]),
-    separator: "Pipe",
-};
+const RESOLVER = { name: "resolver", close: "RightParen", expected: "`)`", separator: "Pipe" };
 
 /** What the escape sequences that stand for one character become. */
 const ESCAPES = new Map([
@@ -363,12 +334,13 @@ export class TokenCursor {
     }
 
     /**
-     * Reports an error.
+     * Reports an error in what was already read.
      *
      * @param {{ offset: number }} token
      * @param {ErrorCode} code
      * @param {string} reason Location-free description of the problem
      * @param {RelatedInformation[]} [related]
+     * @returns {BadExpression} What takes its place
      */
     raise(token, code, reason, related) {
         throw this.error(token, code, reason, related);
@@ -380,10 +352,9 @@ export class TokenCursor {
      * @param {ErrorCode} code
      * @param {string} reason Location-free description of the problem
      * @param {RelatedInformation[]} [related]
-     * @param {ReadonlySet<TokenType>} [_stop]
      * @returns {BadExpression}
      */
-    fail(code, reason, related, _stop) {
+    fail(code, reason, related) {
         throw this.error(this.peek(), code, reason, related);
     }
 
@@ -392,15 +363,13 @@ export class TokenCursor {
      *
      * @param {string} what What should have come here, such as `a value`
      * @param {RelatedInformation[]} [related]
-     * @param {ReadonlySet<TokenType>} [stop]
      * @returns {BadExpression}
      */
-    expected(what, related, stop) {
+    expected(what, related) {
         return this.fail(
             "syntax.unexpected",
             `Expected ${what} but found ${describeToken(this.peek())}`,
             related,
-            stop,
         );
     }
 
@@ -409,11 +378,10 @@ export class TokenCursor {
      *
      * @param {Container} container
      * @param {Token} open
-     * @param {{ separator?: string; stop?: ReadonlySet<TokenType> }} [opts] `separator` is what
-     *   else could come here
+     * @param {string} [separator] What else could come here
      * @returns {BadExpression}
      */
-    failUnclosed({ name, expected }, open, { separator, stop } = {}) {
+    failUnclosed({ name, expected }, open, separator) {
         const related = [
             { reason: `${name} opened here`, loc: this.#lines.locationAt(open.offset) },
         ];
@@ -429,7 +397,6 @@ export class TokenCursor {
                       ? `${expected} to close the ${name}`
                       : `${separator} or ${expected}`,
                   related,
-                  stop,
               );
     }
 
@@ -666,8 +633,7 @@ function readKey(cursor) {
             const key = readString(cursor);
 
             if (key.type === "string" && key.chunks.length === 0) {
-                cursor.raise(token, "syntax.empty-key", "Quoted keys cannot be empty");
-                return cursor.finish({ type: "badExpression", start: token.offset });
+                return cursor.raise(token, "syntax.empty-key", "Quoted keys cannot be empty");
             }
 
             return key;
@@ -700,7 +666,7 @@ function readIndex(cursor) {
         cursor.skipLines();
 
         if (cursor.peek().type !== INDEX.close) {
-            index = cursor.failUnclosed(INDEX, open, { stop: AFTER_INDEX });
+            index = cursor.failUnclosed(INDEX, open);
         }
     } else {
         index = cursor.expected("an integer array index");
@@ -790,17 +756,14 @@ function readLiteral(cursor) {
         }
     }
 
-    const node = createLiteral(cursor, literal, type, offset);
-    if (node !== null) {
-        return node;
-    }
-
-    cursor.raise(
-        { offset },
-        "syntax.number-out-of-range",
-        `Numeric literal ${quoteLiteral(literal)} is out of range`,
+    return (
+        createLiteral(cursor, literal, type, offset) ??
+        cursor.raise(
+            { offset },
+            "syntax.number-out-of-range",
+            `Numeric literal ${quoteLiteral(literal)} is out of range`,
+        )
     );
-    return cursor.finish({ type: "badExpression", start: offset });
 }
 
 /**
@@ -897,14 +860,12 @@ function readBranch(cursor) {
             case "directive":
             case "badExpression":
                 break;
-            default: {
-                cursor.raise(
+            default:
+                condition = cursor.raise(
                     first,
                     "syntax.invalid-value",
                     "Resolver conditions must be a boolean or dynamic value",
                 );
-                condition = cursor.finish({ type: "badExpression", start: value.start });
-            }
         }
 
         cursor.advance();
@@ -1020,7 +981,7 @@ function readList(cursor, list, readItem, badItem) {
             }
 
             const separator = hasCommas ? "`,`" : "`|`";
-            items.push(badItem(cursor.failUnclosed(list, open, { separator })));
+            items.push(badItem(cursor.failUnclosed(list, open, separator)));
         }
 
         if (cursor.peek().type !== list.separator) {
@@ -1111,20 +1072,18 @@ function readString(cursor) {
                 cursor.advance();
                 const { value, problem } = decodeEscape(token.literal);
 
-                if (problem !== undefined) {
-                    cursor.raise(
-                        token,
-                        "syntax.invalid-escape",
-                        `Invalid escape sequence ${quoteLiteral(token.literal)}: ${problem}`,
-                    );
-                }
-
                 chunks.push(
-                    cursor.finish(
-                        value === undefined
-                            ? { type: "badExpression", start: token.offset }
-                            : { type: "escapeSequenceChunk", value, start: token.offset },
-                    ),
+                    value === undefined
+                        ? cursor.raise(
+                              token,
+                              "syntax.invalid-escape",
+                              `Invalid escape sequence ${quoteLiteral(token.literal)}: ${problem}`,
+                          )
+                        : cursor.finish({
+                              type: "escapeSequenceChunk",
+                              value,
+                              start: token.offset,
+                          }),
                 );
                 break;
             }
@@ -1141,7 +1100,6 @@ function readString(cursor) {
                         name: "string",
                         close: open.type,
                         expected: "a closing quote",
-                        stop: new Set([open.type]),
                     },
                     open,
                 );

@@ -1,6 +1,33 @@
 import type { IdentifierNode, IndexKeyComponent, VariableKeyComponent } from "../parser/ast.d.ts";
-import type { Value } from "./types.d.ts";
+import type { SourceLocation } from "../diagnostics/index.d.ts";
+import type { Evaluator } from "./evaluator.js";
+import type { MaybePromise, Value } from "./types.d.ts";
 import type { BlockValue, FloatValue } from "./values.js";
+
+/** State shared by every file, import and custom document of one evaluation. */
+export type Session = {
+    evaluator: Evaluator;
+    /** Warnings already logged with `once`. */
+    warned: Set<string>;
+    /** Callbacks to run after evaluation finishes. */
+    after: (() => MaybePromise<void>)[];
+};
+
+/**
+ * The text that nodes come from, and the document it is evaluated for. Parts of one document can
+ * come from other text, such as a key path in a string or a document a directive resolves; they
+ * share the document's `root` and `exports`.
+ */
+export type Source = {
+    session: Session;
+    filename: string | undefined;
+    locate: (offset: number) => SourceLocation;
+    /** Files being evaluated, ending with this one. */
+    chain: readonly string[];
+    /** Block the document builds. */
+    root: BlockValue;
+    exports: Map<string, Value>;
+};
 
 /** A key path segment whose name is known. Quoted keys are evaluated to an identifier. */
 export type PathSegment = IdentifierNode | VariableKeyComponent | IndexKeyComponent;

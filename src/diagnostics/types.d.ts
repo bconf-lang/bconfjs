@@ -31,7 +31,6 @@ export type ErrorCode =
     /** A block that does not match its `@schema`. */
     | "eval.schema-mismatch"
     | "eval.missing-env"
-    | "eval.not-exported"
     /** A URL that cannot be imported, or a local file that a remote one imports. */
     | "eval.invalid-import"
     | "eval.unknown-modifier"

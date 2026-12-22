@@ -44,7 +44,7 @@
 import { BconfError, formatReason } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { literalKind } from "../lexer/literals.js";
+import { literalType } from "../lexer/literals.js";
 import { parseDocument, parseKeyPath } from "../parser/parser.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import {
@@ -445,8 +445,8 @@ function evaluateWord(node, scope) {
     }
 
     // A number in range has a value, so this one is out of range.
-    const kind = literalKind(node.text);
-    if (kind === "int" || kind === "float") {
+    const type = literalType(node.text);
+    if (type === "Integer" || type === "Float") {
         throw scope.error(
             "syntax.number-out-of-range",
             `Numeric word ${quoteLiteral(node.text)} is out of range`,

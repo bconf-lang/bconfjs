@@ -277,31 +277,16 @@ function sortedEntries(block) {
     return entries;
 }
 
-/**
- * Reads the key path that is the first argument of the call.
- *
- * @param {string} path
- * @param {FunctionContext} ctx
- * @returns {Promise<Value | undefined>}
- */
-function lookupArgument(path, ctx) {
-    const [at] = ctx.node.args;
-    return ctx.lookup(path, at && { at });
-}
-
 /** @type {Record<string, ModifierFn>} */
 export const builtinModifiers = {
     ref: modifier(["string"], async ([path], ctx) => {
-        const value = await lookupArgument(path, ctx);
+        const value = await ctx.lookup(path);
         return value === undefined
             ? ctx.fail(`Undefined key ${quoteLiteral(path)}`, { code: "eval.undefined-key" })
             : value;
     }),
 
-    defined: modifier(
-        ["string"],
-        async ([path], ctx) => (await lookupArgument(path, ctx)) !== undefined,
-    ),
+    defined: modifier(["string"], async ([path], ctx) => (await ctx.lookup(path)) !== undefined),
 
     env: modifier(
         ["string"],

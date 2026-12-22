@@ -71,30 +71,19 @@ describe("Key paths", () => {
         ["", "Expected a key but found end of input"],
         ["[0]", "Expected a key but found `[`"],
         ["'''a'''", "Expected a key but found a string"],
-        [" a", "Unexpected whitespace before the key path"],
-        ["\uFEFFa", "Unexpected whitespace before the key path"],
+        [" a", "Expected nothing before or after the key path"],
+        ["\uFEFFa", "Expected nothing before or after the key path"],
         ["// c\na", "Expected a key but found a comment"],
-        ["a ", "Unexpected whitespace after the key path"],
-        ["a\n", "Expected the end of the key path but found a newline"],
-        ["a // comment", "Expected the end of the key path but found a comment"],
-        ["a = 1", "Expected the end of the key path but found `=`"],
-        ["a {", "Expected the end of the key path but found `{`"],
-        ["a,b", "Expected the end of the key path but found `,`"],
-        ["a b", "Expected the end of the key path but found identifier `b`"],
+        ["a ", "Expected nothing before or after the key path"],
+        ["a\n", "Expected nothing before or after the key path"],
+        ["a // comment", "Expected nothing before or after the key path"],
+        ["a = 1", "Expected nothing before or after the key path"],
+        ["a {", "Expected nothing before or after the key path"],
+        ["a,b", "Expected nothing before or after the key path"],
+        ["a b", "Expected nothing before or after the key path"],
     ])("rejects %j as a key path", (source, reason) => {
         const error = getThrown(() => parseKeyPath(source));
         expect(error.code).toBe("syntax.unexpected");
         expect(error.reason).toBe(reason);
-    });
-
-    test.each([
-        ["server..hosts", 7],
-        ["hosts[x].name", 6],
-        ["a b", 2],
-        [" a", 0],
-        ["a.b  ", 3],
-        ["a.", 2],
-    ])("locates the problem in %j", (source, offset) => {
-        expect(getThrown(() => parseKeyPath(source)).loc?.offset).toBe(offset);
     });
 });

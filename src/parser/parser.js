@@ -203,7 +203,7 @@ export function readDocument(cursor, source, { filename, endPositions }) {
 
 /**
  * Parses a string such as `server.hosts[0]` as one key path. Throws a `BconfError` if the string is
- * anything else. Offsets and locations are relative to the string.
+ * anything else.
  *
  * @param {string} source
  * @returns {KeyPathNode}
@@ -211,32 +211,11 @@ export function readDocument(cursor, source, { filename, endPositions }) {
 export function parseKeyPath(source) {
     const lexer = new Lexer(source);
     const cursor = new TokenCursor(() => lexer.nextToken(), source);
-    const start = cursor.peek().offset;
     const path = readKeyPath(cursor);
-
-    if (start > 0) {
-        cursor.raise(
-            { offset: 0 },
-            "syntax.unexpected",
-            "Unexpected whitespace before the key path",
-        );
-    }
-
     const next = cursor.peek();
-    if (next.type !== "EOF") {
-        cursor.raise(
-            next,
-            "syntax.unexpected",
-            `Expected the end of the key path but found ${describeToken(next)}`,
-        );
-    }
 
-    if (cursor.isAfterGap()) {
-        cursor.raise(
-            { offset: source.trimEnd().length },
-            "syntax.unexpected",
-            "Unexpected whitespace after the key path",
-        );
+    if (path.start > 0 || next.type !== "EOF" || cursor.isAfterGap()) {
+        cursor.raise(next, "syntax.unexpected", "Expected nothing before or after the key path");
     }
 
     return path;

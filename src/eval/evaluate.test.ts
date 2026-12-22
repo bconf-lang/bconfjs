@@ -1184,20 +1184,6 @@ describe("Comments", () => {
 });
 
 describe("Errors", () => {
-    test("reports key path syntax errors without a duplicated location", async () => {
-        const error = await getRejection(evalSource('value = ref("x..y")'));
-        expect(error.message).toBe("Invalid key path `x..y`: Expected a key but found `.` at 1:16");
-    });
-
-    test("locates invalid key paths in trimmed multi-line strings", async () => {
-        const marked = 'value = ref("""\n    a.^.b\n    """)';
-        const error = await getRejection(evalSource(marked.replace("^", "")));
-
-        expect(error.code).toBe("eval.invalid-key");
-        expect(error.reason).toBe("Invalid key path `a..b`: Expected a key but found `.`");
-        expect(error.loc?.offset).toBe(marked.indexOf("^"));
-    });
-
     test.each([
         ["a key path", "a. = 1", 3],
         ["an embedded key", '"a${}" = 1', 4],

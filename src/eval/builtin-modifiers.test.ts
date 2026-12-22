@@ -71,82 +71,33 @@ describe("Built-in modifiers", () => {
             ).toStrictEqual({ web_1: { port: 1 }, inner: { port: 1, found: false } });
         });
 
-        // `^` marks where the error is reported and is not part of the source.
         test.each([
             [
                 "eval.undefined-variable",
                 "Undefined variable `$x`",
-                String.raw`a = 1; value = ref("\"\${^$x}\".port")`,
-            ],
-            [
-                "eval.type-mismatch",
-                "Embedded value must be a primitive value but found a block",
-                String.raw`$x = {}; value = defined("\"^\${$x}\"")`,
+                String.raw`a = 1; value = ref("\"\${$x}\".port")`,
             ],
             [
                 "eval.invalid-key",
                 "Quoted key cannot resolve to an empty string",
-                String.raw`$x = ""; value = ref("^\"\${$x}\".a")`,
+                String.raw`$x = ""; value = ref("\"\${$x}\".a")`,
             ],
-            [
-                "eval.unknown-modifier",
-                "Unknown modifier `x`",
-                String.raw`value = ref("\"\${ref(\"\\\"\\\${^x()}\\\"\")}\"")`,
-            ],
-            [
-                "eval.undefined-variable",
-                "Undefined variable `$x`",
-                String.raw`$path = "\"\${$x}\""; value = ^ref($path)`,
-            ],
-        ])("locates a failed embedded value in the document: %s", async (code, reason, marked) => {
-            const error = await getRejection(
-                evalSource(marked.replace("^", ""), { filename: "/main.bconf" }),
-            );
+        ])("reports a failed embedded value at the call: %s", async (code, reason, source) => {
+            const error = await getRejection(evalSource(source, { filename: "/main.bconf" }));
             expect(error.code).toBe(code);
             expect(error.reason).toBe(reason);
             expect(error.filename).toBe("/main.bconf");
-            expect(error.loc?.offset).toBe(marked.indexOf("^"));
+            expect(error.loc?.offset).toBe(source.indexOf("ref"));
         });
 
-        // `^` marks where the error is reported and is not part of the source.
         test.each([
-            [
-                'x = 1\nvalue = ref("server.^.hosts")',
-                "Invalid key path `server..hosts`: Expected a key but found `.`",
-            ],
-            [
-                'value = defined("a[^x]")',
-                "Invalid key path `a[x]`: Expected an integer array index but found identifier `x`",
-            ],
-            [
-                'value = ref("^ a")',
-                "Invalid key path ` a`: Unexpected whitespace before the key path",
-            ],
-            [
-                'value = ref("a.b^ ")',
-                "Invalid key path `a.b `: Unexpected whitespace after the key path",
-            ],
-            ['value = ref("""a.^.b""")', "Invalid key path `a..b`: Expected a key but found `.`"],
-            [
-                String.raw`value = ref("\"my key\".^.port")`,
-                'Invalid key path `"my key"..port`: Expected a key but found `.`',
-            ],
-            [
-                String.raw`value = ref("a.^\u005d")`,
-                "Invalid key path `a.]`: Expected a key but found `]`",
-            ],
-            ['value = ref("a.^.${"b"}")', "Invalid key path `a..b`: Expected a key but found `.`"],
-            ['value = ^ref("${"b"}..a")', "Invalid key path `b..a`: Expected a key but found `.`"],
-            [
-                '$path = "a..b"\nvalue = ^ref($path)',
-                "Invalid key path `a..b`: Expected a key but found `.`",
-            ],
-        ])("locates an invalid key path in the document: %s", async (marked, reason) => {
-            const offset = marked.indexOf("^");
-            const error = await getRejection(evalSource(marked.replace("^", "")));
+            ["a..b", "Expected a key but found `.`"],
+            ["a[x]", "Expected an integer array index but found identifier `x`"],
+            [" a", "Expected nothing before or after the key path"],
+        ])("reports the invalid key path %j at the call", async (path, reason) => {
+            const error = await getRejection(evalSource(`x = 1\nvalue = defined("${path}")`));
             expect(error.code).toBe("eval.invalid-key");
-            expect(error.reason).toBe(reason);
-            expect(error.loc?.offset).toBe(offset);
+            expect(error.message).toBe(`Invalid key path \`${path}\`: ${reason} at 2:9`);
         });
 
         test("ref resolves quoted keys and root paths from nested blocks", async () => {

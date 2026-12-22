@@ -85,14 +85,8 @@ export type FunctionContext = {
             cause?: unknown;
         },
     ): never;
-    /**
-     * Reads a key path from the document root, or returns `undefined` when it does not exist. `at`
-     * is the argument the path came from; when it is a string literal, errors point inside it.
-     */
-    lookup(
-        path: string,
-        opts?: { at?: Expression | SpreadNode | WordNode },
-    ): Promise<Value | undefined>;
+    /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
+    lookup(path: string): Promise<Value | undefined>;
     /** Evaluates an expression, word, or document, which becomes a block. */
     resolve(node: Expression | WordNode | DocumentNode): Promise<Value>;
     /**

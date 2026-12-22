@@ -979,37 +979,6 @@ function readVariable(node, path, scope) {
 }
 
 /**
- * Finds where a character of a string's value was written in the document. Returns `undefined` when
- * an embedded value comes before it, since its length is only known after evaluation.
- *
- * @param {StringLiteralNode} node
- * @param {number} index
- * @returns {number | undefined}
- */
-function sourceOffset(node, index) {
-    let offset = node.start;
-    let remaining = index;
-
-    for (const chunk of node.chunks) {
-        if (chunk.type === "textChunk") {
-            offset = chunk.start + Math.min(remaining, chunk.text.length);
-            remaining -= chunk.text.length;
-        } else if (chunk.type === "escapeSequenceChunk") {
-            offset = chunk.start;
-            remaining -= chunk.value.length;
-        } else {
-            return undefined;
-        }
-
-        if (remaining < 0) {
-            return offset;
-        }
-    }
-
-    return offset;
-}
-
-/**
  * @param {KeyComponent} segment
  * @returns {segment is PathSegment}
  */
@@ -1159,35 +1128,24 @@ class FunctionContextImpl {
 
     /**
      * @param {string} path
-     * @param {{ at?: Expression | SpreadNode | WordNode }} [opts]
      * @returns {Promise<Value | undefined>}
      */
-    async lookup(path, { at } = {}) {
+    async lookup(path) {
         const { source } = this.#scope;
-        /**
-         * If the path was written as a string literal, errors point at the character in it.
-         *
-         * @param {number} offset Offset in the path
-         * @returns {SourceLocation}
-         */
-        const locate = (offset) =>
-            source.locate(
-                (at?.type === "string" ? sourceOffset(at, offset) : undefined) ?? this.node.start,
-            );
-
         let segments;
         try {
             ({ segments } = parseKeyPath(path));
         } catch (error) {
-            const known = error instanceof BconfError ? error : undefined;
+            const reason = error instanceof BconfError ? error.reason : messageOf(error);
             throw new BconfError(
                 "eval.invalid-key",
-                `Invalid key path ${quoteLiteral(path)}: ${known?.reason ?? messageOf(error)}`,
-                { loc: locate(known?.loc?.offset ?? 0), cause: error },
+                `Invalid key path ${quoteLiteral(path)}: ${reason}`,
+                { loc: this.loc, cause: error },
             );
         }
 
-        const scope = new Scope(source.root, null, { ...source, locate });
+        // Offsets in the path mean nothing in the document, so its errors point at the call.
+        const scope = new Scope(source.root, null, { ...source, locate: () => this.loc });
         const value = findValue(source.root, await resolvePath(segments, scope));
         // Frozen like every other read, so a function that returns it cannot share live state.
         return value === undefined ? undefined : freeze(value);

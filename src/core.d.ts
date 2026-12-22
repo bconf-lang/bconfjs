@@ -71,6 +71,8 @@ export declare const clamp: ModifierFn;
 export declare const bconfDirective: DirectiveFn;
 export declare const importDirective: DirectiveFn;
 export declare const exportDirective: DirectiveFn;
+export declare const typeDirective: DirectiveFn;
+export declare const schemaDirective: DirectiveFn;
 
 /** Has no modifiers or directives other than the ones in the options. */
 declare const bconf: Readonly<Bconf>;

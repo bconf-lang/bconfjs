@@ -59,19 +59,6 @@ Integers that a JavaScript number cannot hold exactly are returned as a `bigint`
 | `maxImportDepth` | How deep imports can nest. 20 by default.                                           |
 | `logger`         | An object such as `console` that receives warnings. Nothing is logged by default.   |
 
-### Types and schemas
-
-`@type` and `@schema` come from a separate import, so they only add to your bundle if you use them.
-Without it, they do nothing and send a warning to the `logger`.
-
-```js
-import { typeDirectives } from "bconfjs/types";
-
-const config = await bconf.load("./config.bconf", { loadFile, directives: typeDirectives });
-```
-
-With them registered, every `@schema` in the document and the files it imports is checked.
-
 ### Smaller bundles
 
 `bconfjs/core` is the same, but without the built-in modifiers and directives. You import and pass

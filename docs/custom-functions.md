@@ -109,8 +109,8 @@ const config = await bconf.parse('host = env("HOST", "localhost")', {
 ```
 
 Calling any other function is an error, so valid bconf documents can fail. Modifiers are exported
-with the name they have in bconf. The directives are `bconfDirective`, `exportDirective`
-and `importDirective`.
+with the name they have in bconf. The directives are `bconfDirective`, `exportDirective`,
+`importDirective`, `schemaDirective` and `typeDirective`.
 
 ## Context
 
@@ -123,7 +123,7 @@ Both kinds of function get the same context as their second argument. Call its m
 | `lookup(path)`           | Resolves to the runtime value at a key path from the root, or to `undefined`.                                                                                            |
 | `resolve(node)`          | Evaluates an expression or document, and resolves to a runtime value.                                                                                                    |
 | `load(specifier, opts?)` | Loads and evaluates a file relative to the calling document, and resolves to `{ block, exports }`. With `opts.optional`, it resolves to `undefined` if the loader fails. |
-| `warn(message, opts?)`   | Logs a warning at the call through `logger`. `opts.once` logs a message only once per evaluation, imports included.                                                      |
+| `warn(message)`          | Logs a warning at the call through `logger`.                                                                                                                             |
 | `export(name, value)`    | Adds a variable, including its `$`, to the document's exports.                                                                                                           |
 | `after(callback)`        | Calls `callback(block)` after evaluation, imports included, with the call's block in its final state.                                                                    |
 | `scoped()`               | A context for a new private block. `run(statements)` fills it; nothing reaches the document.                                                                             |

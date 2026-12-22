@@ -13,15 +13,12 @@ import { checkBlock } from "./check.js";
 import { blockDetail, blocksDetail, checkPosition, invalidType, kindOf, valuesOf } from "./data.js";
 import { describeArgument, readType } from "./read.js";
 
-/** The `@type` and `@schema` directives, for the `directives` option. */
-export const typeDirectives = { type: typeDirective, schema: schemaDirective };
-
 /**
  * @param {(WordNode | Expression)[]} args
  * @param {FunctionContext} ctx
  * @returns {Promise<BlockValue>}
  */
-async function typeDirective(args, ctx) {
+export async function typeDirective(args, ctx) {
     const { type, rest } = await readType(args, ctx);
     const [extra] = rest;
     if (extra !== undefined) {
@@ -38,7 +35,7 @@ async function typeDirective(args, ctx) {
  * @param {FunctionContext} ctx
  * @returns {Promise<undefined>}
  */
-async function schemaDirective(args, ctx) {
+export async function schemaDirective(args, ctx) {
     const { type, rest } = await readType(args, ctx);
     const strict = await readStrict(rest, ctx);
     const [at] = args;

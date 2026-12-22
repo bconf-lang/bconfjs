@@ -7,8 +7,6 @@ import type { BlockValue, FloatValue } from "./values.js";
 /** State shared by every file, import and custom document of one evaluation. */
 export type Session = {
     evaluator: Evaluator;
-    /** Warnings already logged with `once`. */
-    warned: Set<string>;
     /** Callbacks to run after evaluation finishes. */
     after: (() => MaybePromise<void>)[];
 };

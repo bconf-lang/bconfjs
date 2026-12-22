@@ -2,7 +2,6 @@
 
 import { describe, expect, test } from "vitest";
 import { Parser } from "../src/tooling.js";
-import { typeDirectives } from "../src/types/index.js";
 import { cases } from "./cases.js";
 import { typeCases } from "./types.cases.js";
 import { createEvaluator } from "../test/helpers.ts";
@@ -86,8 +85,8 @@ describe("scaling", () => {
         const small = parse(source(SMALL));
         const large = parse(source(SMALL * GROWTH));
         const ratio = await slowdown(
-            () => createEvaluator({ directives: typeDirectives }).evaluate(small),
-            () => createEvaluator({ directives: typeDirectives }).evaluate(large),
+            () => createEvaluator().evaluate(small),
+            () => createEvaluator().evaluate(large),
         );
 
         expect(ratio, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);

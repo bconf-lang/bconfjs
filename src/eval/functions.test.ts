@@ -1164,19 +1164,15 @@ describe("Custom function context", () => {
         expect(error.related).toStrictEqual([{ reason: "more" }]);
     });
 
-    test("warn logs at the call, and once only logs a message the first time", async () => {
+    test("warn logs at each call", async () => {
         const warn = vi.fn();
 
-        await evalSource("a = always()\nb = always()\nc = once()\nd = once()", {
+        await evalSource("a = always()\nb = always()", {
             filename: "main.bconf",
             logger: { warn },
             modifiers: {
                 always: (_args, ctx) => {
                     ctx.warn("always");
-                    return null;
-                },
-                once: (_args, ctx) => {
-                    ctx.warn("once", { once: true });
                     return null;
                 },
             },
@@ -1185,32 +1181,7 @@ describe("Custom function context", () => {
         expect(warn.mock.calls).toStrictEqual([
             ["always at main.bconf:1:5"],
             ["always at main.bconf:2:5"],
-            ["once at main.bconf:3:5"],
         ]);
-    });
-
-    test("once warns only once across imports", async () => {
-        const warn = vi.fn();
-        const evaluator = createEvaluator({
-            filename: "/main.bconf",
-            logger: { warn },
-            loadFile: makeLoader({
-                "/a.bconf": "value = once()",
-                "/b.bconf": "value = once()",
-            }),
-            modifiers: {
-                once: (_args, ctx): number => {
-                    ctx.warn("shared", { once: true });
-                    return 1;
-                },
-            },
-        });
-
-        await evaluator.evaluate(
-            parse('...@import "/a.bconf"\n...@import "/b.bconf"\nvalue = once()'),
-        );
-
-        expect(warn.mock.calls).toStrictEqual([["shared at /a.bconf:1:9"]]);
     });
 
     test("load evaluates a file relative to the calling file", async () => {

@@ -1,14 +1,5 @@
-import { describe, expect, test, vi } from "vitest";
-import { typeDirectives } from "bconfjs/types";
-import {
-    createEvaluator,
-    evalSource,
-    getRejection,
-    makeLoader,
-    parse,
-} from "../../test/helpers.ts";
-
-const withTypes = { directives: typeDirectives };
+import { describe, expect, test } from "vitest";
+import { evalSource, getRejection, makeLoader } from "../../test/helpers.ts";
 
 // The type data of every built-in type without a layout.
 const STRING = { kind: "string", min: null, max: null, values: null };
@@ -17,55 +8,24 @@ const ANY = { kind: "any", values: null };
 
 // Evaluates a document and returns the value of `$T` from it.
 async function typeOf(source: string): Promise<unknown> {
-    const result = (await evalSource(`${source}\nout = $T`, withTypes)) as { out: unknown };
+    const result = (await evalSource(`${source}\nout = $T`)) as { out: unknown };
     return result.out;
 }
 
 // Evaluates a document with schemas checked, and returns the message of the error.
 async function schemaError(source: string, code = "eval.schema-mismatch"): Promise<string> {
-    const error = await getRejection(evalSource(source, withTypes));
+    const error = await getRejection(evalSource(source));
     expect(error.code).toBe(code);
     return error.reason;
 }
 
 async function typeError(source: string): Promise<string> {
-    const error = await getRejection(evalSource(source, withTypes));
+    const error = await getRejection(evalSource(source));
     expect(error.code).toBe("eval.invalid-type");
     return error.reason;
 }
 
 describe("@type", () => {
-    test("does nothing and warns once when the types subpath is not registered", async () => {
-        const warn = vi.fn();
-        const result = await evalSource(
-            "$a = @type int\n$b = @type $Missing\nout = $a\nother = $b",
-            { filename: "main.bconf", logger: { warn } },
-        );
-
-        expect(result).toStrictEqual({ out: null, other: null });
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn).toHaveBeenCalledWith("Directive `@type` is not registered at main.bconf:1:6");
-    });
-
-    test("warns again on a second evaluation", async () => {
-        const warn = vi.fn();
-        const evaluator = createEvaluator({ filename: "main.bconf", logger: { warn } });
-        const document = parse("$a = @type int\nout = $a");
-
-        await evaluator.evaluate(document);
-        await evaluator.evaluate(document);
-
-        expect(warn).toHaveBeenCalledTimes(2);
-        expect(warn).toHaveBeenNthCalledWith(
-            1,
-            "Directive `@type` is not registered at main.bconf:1:6",
-        );
-        expect(warn).toHaveBeenNthCalledWith(
-            2,
-            "Directive `@type` is not registered at main.bconf:1:6",
-        );
-    });
-
     describe("Built-in types", () => {
         test.each([
             ["any", ANY],
@@ -119,7 +79,7 @@ describe("@type", () => {
         });
 
         test("rejects @type as a statement, since nothing uses the type", async () => {
-            const error = await getRejection(evalSource("@type int", withTypes));
+            const error = await getRejection(evalSource("@type int"));
             expect(error.code).toBe("eval.function-failed");
         });
     });
@@ -136,7 +96,6 @@ describe("@type", () => {
         test("does not change the type it starts from", async () => {
             const result = await evalSource(
                 "$Port = @type int : { min = 1 }\n$Low = @type $Port : { max = 2 }\nport = $Port",
-                withTypes,
             );
             expect(result).toStrictEqual({
                 port: { kind: "int", min: 1, max: null, values: null },
@@ -221,7 +180,7 @@ describe("@type", () => {
         });
 
         test("rejects a layout without a colon before it", async () => {
-            const error = await getRejection(evalSource("$T = @type int { min = 1 }", withTypes));
+            const error = await getRejection(evalSource("$T = @type int { min = 1 }"));
             expect(error.code).toBe("eval.invalid-argument");
         });
 
@@ -248,7 +207,7 @@ describe("@type", () => {
             ["out = @type modifier : { returns = @type void }", 35],
             ['$d = { min = "x" }\nout = @type int : { ...$d }', 39],
         ])("reports %s at the value", async (source, offset) => {
-            const error = await getRejection(evalSource(source, withTypes));
+            const error = await getRejection(evalSource(source));
             expect(error.code).toBe("eval.invalid-type");
             expect(error.loc).toMatchObject({ offset });
         });
@@ -440,7 +399,6 @@ describe("@type", () => {
                 replaced = @type $Server : { host = @type string; tls = { key = @type string } }
                 expanded = @type $Server : { tls = @type $Tls : { key = @type string } }
             `,
-                withTypes,
             )) as Record<string, { keys: Record<string, { keys: object }>; optional: string[] }>;
 
             expect(result.replaced?.optional).toStrictEqual([]);
@@ -806,36 +764,6 @@ describe("@type", () => {
 });
 
 describe("@schema", () => {
-    test("fails when @type is not registered while @schema is", async () => {
-        const warn = vi.fn();
-        const error = await getRejection(
-            evalSource("@schema block : { a = @type int }\na = 1", {
-                directives: { schema: typeDirectives.schema },
-                filename: "main.bconf",
-                logger: { warn },
-            }),
-        );
-        expect(error.code).toBe("eval.invalid-type");
-        expect(error.reason).toBe("Expected a type but found null");
-        expect(error.loc).toMatchObject({ row: 1, col: 23 });
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn).toHaveBeenCalledWith("Directive `@type` is not registered at main.bconf:1:23");
-    });
-
-    test("does nothing and warns once when the types subpath is not registered", async () => {
-        const warn = vi.fn();
-        const result = await evalSource(
-            "a = @schema $Missing : { a = @nothing }\n@schema $AlsoMissing : { b = @nothing }\nport = 1",
-            { filename: "main.bconf", logger: { warn } },
-        );
-
-        expect(result).toStrictEqual({ a: null, port: 1 });
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn).toHaveBeenCalledWith(
-            "Directive `@schema` is not registered at main.bconf:1:5",
-        );
-    });
-
     test("accepts a block that matches", async () => {
         expect(
             await evalSource(
@@ -844,7 +772,6 @@ describe("@schema", () => {
                     @schema block : { server = $Server; debug ?= @type boolean }
                     server = { host = "localhost"; port = 8080 }
                 `,
-                withTypes,
             ),
         ).toStrictEqual({ server: { host: "localhost", port: 8080 } });
     });
@@ -853,9 +780,10 @@ describe("@schema", () => {
         expect(await schemaError("x = @schema block : { b = @type int }\nb = true")).toBe(
             "Expected an integer at `b` but found boolean (true)",
         );
-        expect(
-            await evalSource("x = @schema block : { b = @type int }\nb = 1", withTypes),
-        ).toStrictEqual({ x: null, b: 1 });
+        expect(await evalSource("x = @schema block : { b = @type int }\nb = 1")).toStrictEqual({
+            x: null,
+            b: 1,
+        });
     });
 
     test("checks changes made after the @schema", async () => {
@@ -920,13 +848,11 @@ describe("@schema", () => {
     });
 
     test("compares numbers by value", async () => {
-        expect(await evalSource("@schema block : { a = (1 | 2) }\na = 2", withTypes)).toStrictEqual(
-            {
-                a: 2,
-            },
-        );
+        expect(await evalSource("@schema block : { a = (1 | 2) }\na = 2")).toStrictEqual({
+            a: 2,
+        });
         expect(
-            await evalSource("@schema block : { a = @type number : (1.0) }\na = 1", withTypes),
+            await evalSource("@schema block : { a = @type number : (1.0) }\na = 1"),
         ).toStrictEqual({ a: 1 });
     });
 
@@ -934,7 +860,6 @@ describe("@schema", () => {
         expect(
             await evalSource(
                 '@schema block : { size = { min = 1 } }\nsize = { min = 1; other = "x" }',
-                withTypes,
             ),
         ).toStrictEqual({ size: { min: 1, other: "x" } });
     });
@@ -951,21 +876,19 @@ describe("@schema", () => {
 
     test("only checks the variables a schema uses, not the ones in the block", async () => {
         expect(
-            await evalSource('@schema block : { a = @type int }\n$b = "x"\na = 1', withTypes),
+            await evalSource('@schema block : { a = @type int }\n$b = "x"\na = 1'),
         ).toStrictEqual({ a: 1 });
     });
 
     test("points at the @schema", async () => {
         const error = await getRejection(
-            evalSource("a = 1\n  @schema block : { a = @type string }", withTypes),
+            evalSource("a = 1\n  @schema block : { a = @type string }"),
         );
         expect(error.loc).toMatchObject({ row: 2, col: 3 });
     });
 
     test("the variables it uses must be declared before it", async () => {
-        const error = await getRejection(
-            evalSource("@schema $Later\n$Later = @type block", withTypes),
-        );
+        const error = await getRejection(evalSource("@schema $Later\n$Later = @type block"));
         expect(error.code).toBe("eval.undefined-variable");
     });
 
@@ -991,7 +914,6 @@ describe("@schema", () => {
                         server = { @schema $Server; host = "localhost" }
                         server = { host = 1 }
                     `,
-                    withTypes,
                 ),
             ).toStrictEqual({ server: { host: 1 } });
         });
@@ -1014,7 +936,6 @@ describe("@schema", () => {
                         copy.port = "x"
                         other = { ...$server; port = "y" }
                     `,
-                    withTypes,
                 ),
             ).toStrictEqual({ copy: { port: "x" }, other: { port: "y" } });
         });
@@ -1033,7 +954,6 @@ describe("@schema", () => {
             expect(
                 await evalSource(
                     "server = (false => { @schema block : { a = @type int } } | { b = 1 })",
-                    withTypes,
                 ),
             ).toStrictEqual({ server: { b: 1 } });
         });
@@ -1046,24 +966,20 @@ describe("@schema", () => {
         });
 
         test("are checked too", async () => {
-            const error = await getRejection(
-                evalSource('...@import "broken"', { ...withTypes, loadFile }),
-            );
+            const error = await getRejection(evalSource('...@import "broken"', { loadFile }));
             expect(error.code).toBe("eval.schema-mismatch");
             expect(error.filename).toBe("broken");
         });
 
         test("are checked when imported into a variable", async () => {
-            const error = await getRejection(
-                evalSource('$x = @import "broken"', { ...withTypes, loadFile }),
-            );
+            const error = await getRejection(evalSource('$x = @import "broken"', { loadFile }));
             expect(error.code).toBe("eval.schema-mismatch");
             expect(error.filename).toBe("broken");
         });
 
         test("do not pass their schema to the block they return", async () => {
             expect(
-                await evalSource('...@import "base"\nport = "8080"', { ...withTypes, loadFile }),
+                await evalSource('...@import "base"\nport = "8080"', { loadFile }),
             ).toStrictEqual({ port: "8080" });
         });
 
@@ -1072,7 +988,6 @@ describe("@schema", () => {
                 evalSource(
                     '$base = @import "base"\n@schema block : { port = @type int }\n...$base\nport = "8080"',
                     {
-                        ...withTypes,
                         loadFile,
                     },
                 ),
@@ -1093,7 +1008,7 @@ describe("@schema", () => {
 
         test("match keys by their parts", async () => {
             expect(
-                await evalSource(`${headers}\nx-trace = "abc"\neu-a1 = 1\nother = true`, withTypes),
+                await evalSource(`${headers}\nx-trace = "abc"\neu-a1 = 1\nother = true`),
             ).toStrictEqual({ "x-trace": "abc", "eu-a1": 1, other: true });
         });
 
@@ -1125,7 +1040,6 @@ describe("@schema", () => {
             expect(
                 await evalSource(
                     '@schema block : { "x-${@type string}" = @type int; x-name = @type string }\nx-name = "a"',
-                    withTypes,
                 ),
             ).toStrictEqual({ "x-name": "a" });
         });
@@ -1159,7 +1073,6 @@ describe("@schema", () => {
                         meta = { b = 2 }
                         any = { c = 3 }
                     `,
-                    withTypes,
                 ),
             ).toStrictEqual({ a: 1, meta: { b: 2 }, any: { c: 3 } });
         });
@@ -1185,7 +1098,6 @@ describe("@schema", () => {
             expect(
                 await evalSource(
                     `${server}\n@schema $Server { strict = false }\nhost = "h"\nextra = 1`,
-                    withTypes,
                 ),
             ).toStrictEqual({ host: "h", extra: 1 });
         });
@@ -1207,7 +1119,7 @@ describe("@schema", () => {
                 "@schema: expected a block of options after the type but found a variable",
             ],
         ])("reject %s", async (_, source, message) => {
-            const error = await getRejection(evalSource(`$options = {}\n${source}`, withTypes));
+            const error = await getRejection(evalSource(`$options = {}\n${source}`));
             expect(error.reason).toBe(message);
         });
     });
@@ -1251,7 +1163,7 @@ describe("@schema", () => {
         `;
 
         expect(
-            await evalSource(`${address}\naddress = { kind = "unix"; path = "/s" }`, withTypes),
+            await evalSource(`${address}\naddress = { kind = "unix"; path = "/s" }`),
         ).toStrictEqual({
             address: { kind: "unix", path: "/s" },
         });
@@ -1273,7 +1185,6 @@ describe("@schema", () => {
             evalSource(
                 '$types = @import "types"\n@schema $types.$Config\nservers = [{ host = "a"; port = "1" }]',
                 {
-                    ...withTypes,
                     loadFile,
                 },
             ),

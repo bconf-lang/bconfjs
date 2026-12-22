@@ -77,21 +77,6 @@ async function readOption(ctx, node, option, type) {
     return values.get(option);
 }
 
-/**
- * A directive that is only available from the types subpath. It does nothing and warns once per
- * evaluation.
- *
- * @type {DirectiveFn}
- */
-function unregistered(_args, ctx) {
-    ctx.warn(`Directive ${quoteLiteral(ctx.node.name)} is not registered`, { once: true });
-    return undefined;
-}
-
-export const type = unregistered;
-
-export const schema = unregistered;
-
 /** @type {DirectiveFn} */
 export const bconf = async (args, ctx) => {
     expectCount(ctx, args, 1);
@@ -184,3 +169,4 @@ const exportDirective = async (args, ctx) => {
 };
 
 export { exportDirective as export, importDirective as import };
+export { schemaDirective as schema, typeDirective as type } from "../types/directives.js";

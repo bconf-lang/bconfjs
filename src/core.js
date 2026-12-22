@@ -13,6 +13,8 @@ export {
     bconf as bconfDirective,
     export as exportDirective,
     import as importDirective,
+    schema as schemaDirective,
+    type as typeDirective,
 } from "./eval/directives.js";
 export * from "./eval/modifiers.js";
 export { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./eval/values.js";

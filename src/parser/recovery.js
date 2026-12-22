@@ -22,10 +22,11 @@
 import { Lexer } from "../lexer/lexer.js";
 import {
     AFTER_KEY_PATH,
+    BLOCK,
     DOCUMENT,
     END,
+    INDEX,
     KEY_START,
-    STATEMENT_STOP,
     TokenCursor,
     readDocument,
 } from "./parser.js";
@@ -43,6 +44,9 @@ const QUOTES = new Set(["DoubleQuote", "TripleQuote", "SingleQuote", "TripleSing
 
 /** @type {ReadonlySet<TokenType>} */
 const CLOSING = new Set(OPEN_TO_CLOSE.values());
+
+/** @type {ReadonlySet<TokenType>} Where recovery stops if statements are read */
+const STATEMENT_STOP = new Set(["Newline", "Semicolon", "RightCurlyBrace"]);
 
 /** Parses the source of one document, for tools. `parseDocument` is all that evaluation needs. */
 export class Parser {
@@ -120,20 +124,21 @@ class RecoveringCursor extends TokenCursor {
      * @param {ErrorCode} code
      * @param {string} reason
      * @param {RelatedInformation[]} [related]
+     * @returns {BadExpression}
      */
     raise(token, code, reason, related) {
         this.#lastErrorOffset = token.offset;
         this.diagnostics.push(this.error(token, code, reason, related).toDiagnostic());
+        return this.finish({ type: "badExpression", start: token.offset });
     }
 
     /**
      * @param {ErrorCode} code
      * @param {string} reason
      * @param {RelatedInformation[]} [related]
-     * @param {ReadonlySet<TokenType>} [stop]
      * @returns {BadExpression}
      */
-    fail(code, reason, related, stop) {
+    fail(code, reason, related) {
         const token = this.peek();
 
         // The lexer already reported an illegal token.
@@ -141,7 +146,7 @@ class RecoveringCursor extends TokenCursor {
             this.raise(token, code, reason, related);
         }
 
-        return this.skip({ type: "badExpression", start: token.offset }, stop);
+        return this.skip({ type: "badExpression", start: token.offset });
     }
 
     /** @returns {boolean} */
@@ -157,10 +162,29 @@ class RecoveringCursor extends TokenCursor {
      */
     isOutside() {
         const { type } = this.peek();
-        const { close, stop } = this.#current;
         return (
-            (type !== close && this.#closesOuter(type)) ||
-            (stop !== STATEMENT_STOP && this.#startsStatement())
+            (type !== this.#current.close && this.#closesOuter(type)) ||
+            (!this.#hasStatements() && this.#startsStatement())
+        );
+    }
+
+    /** @returns {boolean} Whether statements are read directly in the current container */
+    #hasStatements() {
+        return this.#current === DOCUMENT || this.#current === BLOCK;
+    }
+
+    /**
+     * @param {TokenType} type
+     * @returns {boolean} Whether the current container can continue at a token
+     */
+    #canContinueAt(type) {
+        const container = this.#current;
+        return (
+            type === container.close ||
+            type === container.separator ||
+            (this.#hasStatements() && STATEMENT_STOP.has(type)) ||
+            // Without its `]`, an index ends where the rest of the statement goes on.
+            (container === INDEX && (AFTER_KEY_PATH.has(type) || STATEMENT_STOP.has(type)))
         );
     }
 
@@ -248,10 +272,9 @@ class RecoveringCursor extends TokenCursor {
      *
      * @template {BadExpression | BadStatement} T
      * @param {T} bad Node for the skipped tokens
-     * @param {ReadonlySet<TokenType>} [stop]
      * @returns {T}
      */
-    skip(bad, stop = this.#current.stop) {
+    skip(bad) {
         /** @type {TokenType[]} */
         const expected = [];
         // How often each closer is in `expected`, so a mismatched one needs no search.
@@ -261,7 +284,7 @@ class RecoveringCursor extends TokenCursor {
         while (true) {
             const { type } = this.peek();
 
-            if (type === "EOF" || (expected.length === 0 && stop.has(type))) {
+            if (type === "EOF" || (expected.length === 0 && this.#canContinueAt(type))) {
                 break;
             }
 

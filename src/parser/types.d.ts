@@ -56,8 +56,7 @@ export type Container = {
     close: TokenType;
     /** The closing token in error messages. */
     expected: string;
-    /** Tokens that recovery inside the container stops at. */
-    stop: ReadonlySet<TokenType>;
+    separator?: TokenType;
 };
 
 /** A container with separated items. */

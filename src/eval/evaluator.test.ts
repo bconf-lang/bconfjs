@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { Evaluator } from "./evaluator.js";
 import { Parser } from "../tooling.js";
-import { evalSource, getRejection, makeLoader, parse } from "../../test/helpers.ts";
+import {
+    createEvaluator,
+    evalSource,
+    getRejection,
+    makeLoader,
+    parse,
+} from "../../test/helpers.ts";
 import { directive, string, text } from "../../test/nodes.ts";
 import type {
     DirectiveResult,
@@ -65,7 +70,7 @@ function makeBarrier(): () => Promise<number> {
 
 describe("Loading files", () => {
     test("reparses a file when the loader returns different source", async () => {
-        const evaluator = new Evaluator({ loadFile: makeSequenceLoader(["v = 1", "v = 2"]) });
+        const evaluator = createEvaluator({ loadFile: makeSequenceLoader(["v = 1", "v = 2"]) });
 
         expect((await evaluator.load("config")).result).toStrictEqual({ v: 1 });
         expect((await evaluator.load("config")).result).toStrictEqual({ v: 2 });
@@ -78,7 +83,7 @@ describe("Loading files", () => {
             doubleBom: new TextEncoder().encode("\uFEFF\uFEFFa = 1"),
             invalid: new Uint8Array([0x61, 0x3d, 0xff]),
         };
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             loadFile: (id): LoadedFile => ({ id, source: files[id] ?? "" }),
         });
 
@@ -100,7 +105,7 @@ describe("Loading files", () => {
         const document = parse('first = @import "/v"\nsecond = @import "/v"');
         const loadFile = makeSequenceLoader(["v = 1", "v = 2"]);
 
-        expect((await new Evaluator({ loadFile }).evaluate(document)).result).toStrictEqual({
+        expect((await createEvaluator({ loadFile }).evaluate(document)).result).toStrictEqual({
             first: { v: 1 },
             second: { v: 2 },
         });
@@ -114,7 +119,7 @@ describe("Loading files", () => {
             "/b": '...@import "/shared"',
             "/main": '...@import "/a"\n...@import "/b"\n...@import "/shared"',
         };
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             loadFile: makeLoader(files),
             modifiers: {
                 count: (): number => {
@@ -152,7 +157,7 @@ describe("Loading files", () => {
         const source = Array.from({ length: keys }, (_, index) => `key${index} = ${index}`).join(
             "\n",
         );
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             filename: "/main",
             loadFile: makeLoader({ "/many": source }),
         });
@@ -167,7 +172,7 @@ describe("Loading files", () => {
     });
 
     test("locates evaluation errors in an imported file", async () => {
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             filename: "/main",
             loadFile: makeLoader({ "/bad": "a = 1\nb = $missing" }),
         });
@@ -181,7 +186,7 @@ describe("Loading files", () => {
     });
 
     test("loads a file whose own filename was given", async () => {
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             filename: "/a",
             loadFile: makeLoader({ "/a": "a = 1" }),
         });
@@ -271,7 +276,7 @@ describe("Filenames", () => {
         const document = new Parser('...@import "./child.bconf"\nwho = name()', {
             filename: "/dir/main.bconf",
         }).parse().document;
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             loadFile: (specifier, from): LoadedFile => {
                 froms.push(from);
                 return { id: "/dir/child.bconf", source: "a = 1" };
@@ -294,7 +299,7 @@ describe("Filenames", () => {
             filename: "/dir/main.bconf",
         }).parse().document;
 
-        await new Evaluator({
+        await createEvaluator({
             filename: "/other/main.bconf",
             loadFile: (_specifier, from): LoadedFile => {
                 froms.push(from);
@@ -308,7 +313,7 @@ describe("Filenames", () => {
 
     test("uses each document's filename on every evaluate", async () => {
         const froms: (string | undefined)[] = [];
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             loadFile: (_specifier, from): LoadedFile => {
                 froms.push(from);
                 return { id: `${from}/child`, source: "" };
@@ -330,7 +335,7 @@ describe("Filenames", () => {
     test("accepts a URL filename and load specifier", async () => {
         const calls: [string, string | undefined][] = [];
         const filename = new URL("file:///dir/main.bconf");
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             filename,
             loadFile: (specifier, from): LoadedFile => {
                 calls.push([specifier, from]);
@@ -349,14 +354,14 @@ describe("Exports", () => {
     test("returns the variables exported with @export from evaluate", async () => {
         const document = parse('$host = "localhost"\n@export { $host }');
 
-        expect(await new Evaluator().evaluate(document)).toStrictEqual({
+        expect(await createEvaluator().evaluate(document)).toStrictEqual({
             result: {},
             exports: new Map([["$host", "localhost"]]),
         });
     });
 
     test("returns the variables exported with @export from load", async () => {
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             loadFile: (): LoadedFile => ({
                 id: "entry",
                 source: '$host = "localhost"\n@export { $host }',
@@ -370,7 +375,7 @@ describe("Exports", () => {
     });
 
     test("starts every evaluate without exports", async () => {
-        const evaluator = new Evaluator();
+        const evaluator = createEvaluator();
 
         const first = await evaluator.evaluate(parse('$host = "localhost"\n@export { $host }'));
         const second = await evaluator.evaluate(parse("a = 1"));
@@ -388,7 +393,7 @@ describe("Concurrent evaluation", () => {
             b: '...@import "shared"\nb = 1',
             shared: "@wait\nshared = true",
         };
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             loadFile: makeLoader(files),
             directives: {
                 wait: async (): Promise<undefined> => {
@@ -427,14 +432,16 @@ describe("Concurrent evaluation", () => {
             },
         };
 
-        expect((await new Evaluator(opts).evaluate(parse("value = @twice"))).result).toStrictEqual({
+        expect(
+            (await createEvaluator(opts).evaluate(parse("value = @twice"))).result,
+        ).toStrictEqual({
             value: 2,
         });
     });
 
     test("evaluates two documents at once without sharing variables or exports", async () => {
         const both = makeBarrier();
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             modifiers: { hold: both },
         });
 
@@ -461,7 +468,7 @@ describe("Circular files", () => {
             "/b": '...@import "/c"\n...@import "/a"',
             "/c": "c = 1",
         };
-        const evaluator = new Evaluator({ loadFile: makeLoader(files) });
+        const evaluator = createEvaluator({ loadFile: makeLoader(files) });
 
         const error = await getRejection(evaluator.load("/a"));
 
@@ -523,8 +530,8 @@ describe("Import depth", () => {
     });
 
     test("does not count the file that is loaded directly", async () => {
-        const two = new Evaluator({ maxImportDepth: 1, loadFile: makeImportChain(2) });
-        const three = new Evaluator({ maxImportDepth: 1, loadFile: makeImportChain(3) });
+        const two = createEvaluator({ maxImportDepth: 1, loadFile: makeImportChain(2) });
+        const three = createEvaluator({ maxImportDepth: 1, loadFile: makeImportChain(3) });
 
         expect((await two.load("/1")).result).toStrictEqual({ a: 1 });
         expect((await getRejection(three.load("/1"))).code).toBe("eval.too-deep");
@@ -545,9 +552,9 @@ describe("Engine errors", () => {
     test("reports values that nest past the engine stack", async () => {
         const source = `$x = 1\n${"$x = [$x]\n".repeat(5_000)}value = $x\n`;
         const cases: (() => Promise<unknown>)[] = [
-            (): Promise<unknown> => new Evaluator().evaluate(parse(source)),
+            (): Promise<unknown> => createEvaluator().evaluate(parse(source)),
             (): Promise<unknown> =>
-                new Evaluator({
+                createEvaluator({
                     filename: "deep.bconf",
                     loadFile: makeLoader({ "deep.bconf": source }),
                 }).load("deep.bconf"),

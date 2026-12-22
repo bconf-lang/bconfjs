@@ -1,11 +1,11 @@
 /** @import {DocumentNode} from "../src/parser/ast.d.ts" */
 
 import { describe, expect, test } from "vitest";
-import { Evaluator } from "../src/eval/evaluator.js";
 import { Parser } from "../src/tooling.js";
 import { typeDirectives } from "../src/types/index.js";
 import { cases } from "./cases.js";
 import { typeCases } from "./types.cases.js";
+import { createEvaluator } from "../test/helpers.ts";
 
 const SMALL = 1000;
 const GROWTH = 8;
@@ -26,7 +26,7 @@ const parse = (source) => new Parser(source).parse().document;
  * @param {DocumentNode} document
  * @returns {Promise<unknown>}
  */
-const evaluate = (document) => new Evaluator().evaluate(document);
+const evaluate = (document) => createEvaluator().evaluate(document);
 
 /**
  * Runs `run` until it takes less than `target` milliseconds. A busy machine only ever makes a run
@@ -86,8 +86,8 @@ describe("scaling", () => {
         const small = parse(source(SMALL));
         const large = parse(source(SMALL * GROWTH));
         const ratio = await slowdown(
-            () => new Evaluator({ directives: typeDirectives }).evaluate(small),
-            () => new Evaluator({ directives: typeDirectives }).evaluate(large),
+            () => createEvaluator({ directives: typeDirectives }).evaluate(small),
+            () => createEvaluator({ directives: typeDirectives }).evaluate(large),
         );
 
         expect(ratio, `evaluate slowdown for ${GROWTH}x the input`).toBeLessThan(LIMIT);

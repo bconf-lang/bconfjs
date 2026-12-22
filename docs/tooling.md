@@ -75,14 +75,17 @@ To read tokens one at a time, call `lexer.nextToken()` until its `type` is `"EOF
 
 ## Evaluating a document
 
-`Evaluator` takes the same options as `bconf.parse`. It also returns the variables that a document
-exports, and can evaluate the same document more than once:
+`Evaluator` takes the same options as `bconf.parse`, but only has the
+[functions you pass](custom-functions.md#built-in-functions). It also returns the variables that a
+document exports, and can evaluate the same document more than once:
 
 ```js
+import { exportDirective } from "bconfjs/core";
 import { Evaluator, Parser } from "bconfjs/tooling";
 
 const { document } = new Parser("port = 8080\n@export { $debug = true }").parse();
-const { result, exports } = await new Evaluator().evaluate(document);
+const evaluator = new Evaluator({ directives: { export: exportDirective } });
+const { result, exports } = await evaluator.evaluate(document);
 // result is { port: 8080 }, and exports.get("$debug") is true
 ```
 

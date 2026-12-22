@@ -46,7 +46,6 @@ import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { literalType } from "../lexer/literals.js";
 import { parseDocument, parseKeyPath } from "../parser/parser.js";
-import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import {
     FloatValue,
     BlockValue,
@@ -63,25 +62,13 @@ const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const DEFAULT_MAX_IMPORT_DEPTH = 20;
 
-/** @type {ReadonlyMap<string, ModifierFn>} */
-const MODIFIERS = new Map(Object.entries(builtinModifiers));
-/** @type {ReadonlyMap<string, DirectiveDefinition>} */
-const DIRECTIVES = new Map(Object.entries(builtinDirectives));
-
 /**
- * @template T
- * @param {ReadonlyMap<string, T>} builtins
- * @param {Record<string, T>} [custom]
- * @returns {ReadonlyMap<string, T>} The built-in functions, shared unless there are custom ones
+ * Evaluates documents with one set of options. The only functions are the ones in the options. It
+ * keeps the files it has parsed.
  */
-function withCustom(builtins, custom) {
-    return custom ? new Map([...builtins, ...Object.entries(custom)]) : builtins;
-}
-
-/** Evaluates documents with one set of options. It keeps the files it has parsed. */
 export class Evaluator {
-    /** @type {ReadonlyMap<string, ModifierFn>} */ modifiers;
-    /** @type {ReadonlyMap<string, DirectiveDefinition>} */ directives;
+    /** @type {Record<string, ModifierFn>} */ modifiers;
+    /** @type {Record<string, DirectiveDefinition>} */ directives;
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
     /** @type {Logger | undefined} */ logger;
@@ -92,8 +79,8 @@ export class Evaluator {
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
-        this.modifiers = withCustom(MODIFIERS, opts.modifiers);
-        this.directives = withCustom(DIRECTIVES, opts.directives);
+        this.modifiers = opts.modifiers ?? {};
+        this.directives = opts.directives ?? {};
         this.env = opts.env ?? {};
         this.state = opts.state ?? {};
         this.logger = opts.logger;
@@ -568,7 +555,8 @@ async function evaluateString(node, scope) {
  */
 async function evaluateModifier(node, scope) {
     const { name } = node;
-    const modifier = scope.evaluator.modifiers.get(name);
+    const { modifiers } = scope.evaluator;
+    const modifier = Object.hasOwn(modifiers, name) ? modifiers[name] : undefined;
     if (modifier === undefined) {
         throw scope.error("eval.unknown-modifier", `Unknown modifier ${quoteLiteral(name)}`, node);
     }
@@ -642,7 +630,9 @@ async function evaluateResolver(node, scope) {
  */
 async function evaluateDirective(node, scope, statement = false) {
     const { name } = node;
-    const directive = scope.evaluator.directives.get(name.replace(/^@/, ""));
+    const { directives } = scope.evaluator;
+    const key = name.slice(1);
+    const directive = Object.hasOwn(directives, key) ? directives[key] : undefined;
     if (directive === undefined) {
         throw scope.error(
             "eval.unknown-directive",

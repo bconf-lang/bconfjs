@@ -93,6 +93,25 @@ const config = await bconf.parse("@write\nvalue = 1", {
 // { value: 1 }
 ```
 
+## Built-in functions
+
+`bconfjs` has every built-in modifier and directive. `bconfjs/core` has none of them registered and
+exports each one, so that your bundle and your documents only have the ones you choose:
+
+```js
+import bconf, { env, importDirective, ref } from "bconfjs/core";
+
+const config = await bconf.parse('host = env("HOST", "localhost")', {
+    modifiers: { env, ref },
+    directives: { import: importDirective },
+});
+// { host: "localhost" }
+```
+
+Calling any other function is an error, so valid bconf documents can fail. Modifiers are exported
+with the name they have in bconf. The directives are `bconfDirective`, `exportDirective`
+and `importDirective`.
+
 ## Context
 
 Both kinds of function get the same context as their second argument. Call its methods on it, as in `ctx.fail(...)`; they don't work when taken out of it.

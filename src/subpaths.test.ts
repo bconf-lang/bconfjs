@@ -29,6 +29,7 @@ import {
     type TokenizeResult,
     type TokenType,
 } from "bconfjs/tooling";
+import core, { env, importDirective, ref } from "bconfjs/core";
 import { typeDirectives } from "bconfjs/types";
 
 const start = 0;
@@ -47,6 +48,14 @@ describe("subpath exports", () => {
             "typeOf",
         ]);
         expect(Object.keys(await import("bconfjs/browser"))).toStrictEqual(["loadUrl"]);
+        const names = Object.keys(await import("bconfjs/core"));
+        expect(names.filter((name) => name.endsWith("Directive"))).toStrictEqual([
+            "bconfDirective",
+            "exportDirective",
+            "importDirective",
+        ]);
+        // The rest is what the root has, and 26 modifiers.
+        expect(names).toHaveLength(3 + 7 + 26);
         expect(Object.keys(await import("bconfjs/tooling"))).toStrictEqual([
             "Evaluator",
             "Lexer",
@@ -55,6 +64,28 @@ describe("subpath exports", () => {
             "parseTokens",
         ]);
         expect(Object.keys(await import("bconfjs/types"))).toStrictEqual(["typeDirectives"]);
+    });
+
+    test("core only has the functions that are passed to it", async () => {
+        const opts = {
+            modifiers: { ref, env },
+            directives: { import: importDirective },
+            loadFile: (): { id: string; source: string } => ({ id: "/base", source: "b = 2" }),
+        };
+
+        expect(
+            await core.parse('a = env("A", "1")\nc = ref("a")\n...@import "/base"', opts),
+        ).toStrictEqual({ a: "1", b: 2, c: "1" });
+        await expect(core.parse('a = int("1")', opts)).rejects.toThrow("Unknown modifier `int`");
+        await expect(core.parse("@export {}", opts)).rejects.toThrow("Unknown directive `@export`");
+    });
+
+    test("the root has the built-in functions, and options can replace them", async () => {
+        const modifiers = { lower: (): string => "replaced" };
+        expect(await bconf.parse('a = lower("A")\nb = upper("b")', { modifiers })).toStrictEqual({
+            a: "replaced",
+            b: "B",
+        });
     });
 
     test("diagnostics exposes errors, codes, and diagnostic helpers", () => {

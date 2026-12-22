@@ -5,6 +5,7 @@
         "types": []
     },
     "files": [
+        "src/core.js",
         "src/index.js",
         "src/eval/values.js",
         "src/loaders/browser.js",

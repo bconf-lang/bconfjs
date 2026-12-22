@@ -1,71 +1,9 @@
-/**
- * @import {BlockLiteralNode} from "../parser/ast.d.ts"
- * @import {
- *   EvaluatedValue,
- *   Value
- * } from "./types.d.ts"
- */
+/** @import {Value} from "./types.d.ts" */
 
-import { describeNode } from "../diagnostics/utils.js";
 import { toInteger } from "../lexer/literals.js";
-import { BlockValue, FloatValue, unwrapFloat } from "./values.js";
+import { FloatValue, typeOf, unwrapFloat } from "./values.js";
 
 const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
-
-/**
- * Converts a value to an AST literal node. Every node starts at `start`, since evaluated values
- * carry no positions.
- *
- * @param {Value} value
- * @param {number} start
- * @returns {EvaluatedValue}
- */
-export function toNode(value, start) {
-    if (value instanceof FloatValue) {
-        return { type: "float", value: value.value, start };
-    }
-
-    if (Array.isArray(value)) {
-        return { type: "array", values: value.map((item) => toNode(item, start)), start };
-    }
-
-    if (value instanceof BlockValue) {
-        /** @type {BlockLiteralNode["body"]} */
-        const body = [];
-
-        for (const [name, entry] of value) {
-            body.push({
-                type: "keyValue",
-                path: { type: "keyPath", segments: [{ type: "identifier", name, start }], start },
-                op: "=",
-                value: toNode(entry, start),
-                start,
-            });
-        }
-
-        return { type: "block", body, start };
-    }
-
-    if (typeof value === "string") {
-        return {
-            type: "string",
-            chunks: [{ type: "textChunk", text: value, start }],
-            isMulti: false,
-            isRaw: false,
-            start,
-        };
-    }
-
-    if (typeof value === "boolean") {
-        return { type: "boolean", value, start };
-    }
-
-    if (typeof value === "number" || typeof value === "bigint") {
-        return { type: "int", value, start };
-    }
-
-    return { type: "null", start };
-}
 
 /**
  * The text of a primitive value when it is embedded in a string, or `undefined` when the value is
@@ -87,15 +25,19 @@ export function primitiveToString(value) {
  * @returns {string}
  */
 export function describeValue(value) {
-    if (Array.isArray(value)) {
-        return "an array";
+    const primitive = unwrapFloat(value);
+
+    if (primitive === null) {
+        return "null";
+    }
+    if (typeof primitive === "string") {
+        return "a string";
+    }
+    if (typeof primitive === "object") {
+        return Array.isArray(primitive) ? "an array" : "a block";
     }
 
-    if (value instanceof BlockValue) {
-        return "a block";
-    }
-
-    return describeNode(toNode(value, 0));
+    return `${typeOf(value)} (${String(primitive)})`;
 }
 
 /**

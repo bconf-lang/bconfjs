@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { evalSource, getRejection, rejectSource } from "../../test/helpers.ts";
 import type { EvaluatorOpts, FileLoader, LoadedFile } from "./types.d.ts";
-import type { Expression } from "../parser/ast.d.ts";
 
 // Resolves specifiers against the importing file, like the default loader.
 function makeResolvingLoader(files: Record<string, string>): FileLoader {
@@ -155,37 +154,6 @@ describe("Built-in directives", () => {
                     original: base,
                     later: base,
                 });
-            });
-
-            test("gives custom directives their own copy of imported values", async () => {
-                const files = { "/base.bconf": "nested = { list = [1] }" };
-
-                expect(
-                    await evalSource(
-                        `
-                                @clear { copy = @import "./base.bconf" }
-                                original = @import "./base.bconf"
-                            `,
-                        {
-                            filename: "/main.bconf",
-                            loadFile: makeResolvingLoader(files),
-                            directives: {
-                                clear: async (args, ctx): Promise<undefined> => {
-                                    const empty = (node: unknown): void => {
-                                        if (typeof node !== "object" || node === null) {
-                                            return;
-                                        }
-                                        Object.values(node).forEach(empty);
-                                        if (Array.isArray(node)) {
-                                            node.length = 0;
-                                        }
-                                    };
-                                    empty(await ctx.evaluate(args[0] as Expression));
-                                },
-                            },
-                        },
-                    ),
-                ).toStrictEqual({ original: { nested: { list: [1] } } });
             });
 
             test("copies an exported block before writing into it", async () => {

@@ -149,21 +149,6 @@ export function typeOf(value) {
 }
 
 /**
- * Whether a value is a runtime value rather than an AST node or a document.
- *
- * @param {unknown} value
- * @returns {boolean}
- */
-export function isValue(value) {
-    return (
-        value === null ||
-        (typeof value === "object"
-            ? value instanceof FloatValue || value instanceof BlockValue || Array.isArray(value)
-            : ["string", "number", "bigint", "boolean"].includes(typeof value))
-    );
-}
-
-/**
  * @param {Value[] | BlockValue} container
  * @returns {boolean}
  */

@@ -12,7 +12,6 @@ export type {
     DirectiveDefinition,
     DirectiveFn,
     DirectiveResult,
-    EvaluatedValue,
     FileLoader,
     FunctionContext,
     ImportedFile,

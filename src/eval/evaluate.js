@@ -21,7 +21,7 @@
  * } from "../parser/ast.d.ts"
  * @import {PathSegment} from "./internal.d.ts"
  * @import {
- *   EvaluatedValue,
+ *   FunctionContext,
  *   MaybePromise,
  *   Value
  * } from "./types.d.ts"
@@ -29,13 +29,13 @@
 
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
-import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
 import { literalKind, toInteger } from "../lexer/literals.js";
 import { parseKeyPath } from "../parser/parser.js";
-import { FunctionContextImpl, directiveResult, functionError, isThenable } from "./functions.js";
-import { Scope, Source } from "./scope.js";
+import { FunctionContextImpl } from "./functions.js";
+import { isStackOverflow, Scope, Source } from "./scope.js";
 import { describeValue, primitiveToString } from "./operations.js";
-import { BlockValue, FloatValue, freeze, isValue, own, toValue } from "./values.js";
+import { FloatValue, BlockValue, freeze, own, toValue } from "./values.js";
 
 /**
  * @param {Statement[]} statements
@@ -293,18 +293,80 @@ async function evaluateModifier(node, scope) {
         });
     }
 
-    const args = await evaluateList(node.args, scope);
-    let result;
-    try {
-        result = modifier(args, new FunctionContextImpl(node, scope));
-        if (isThenable(result)) {
-            result = await result;
-        }
-    } catch (error) {
-        throw functionError(node, scope, error);
+    let result = invoke(modifier, await evaluateList(node.args, scope), node, scope);
+    if (result instanceof Promise) {
+        result = await result;
     }
 
-    return toValue(result, (actual) => invalidResult(node, "a value", actual, scope));
+    return convertResult(result, node, scope);
+}
+
+/**
+ * Calls a modifier or directive. Anything it throws that is not a bconf error is reported at the
+ * call. The result is only a promise if the function returned one, because a promise for every call
+ * would slow evaluation down.
+ *
+ * @template T
+ * @param {(args: T, ctx: FunctionContext) => unknown} run
+ * @param {T} args
+ * @param {ModifierNode | DirectiveNode} node
+ * @param {Scope} scope
+ * @returns {unknown}
+ */
+function invoke(run, args, node, scope) {
+    /**
+     * @param {unknown} error
+     * @returns {never}
+     */
+    const fail = (error) => {
+        // A stack overflow is the evaluator's limit rather than the function's fault.
+        if (error instanceof BconfError || isStackOverflow(error)) {
+            throw error;
+        }
+
+        const message = error instanceof Error ? error.message : String(error);
+        throw new BconfError(
+            "eval.function-failed",
+            `${describeCall(node)} threw during evaluation: ${message}`,
+            { loc: scope.at(node), cause: error },
+        );
+    };
+
+    try {
+        const result = run(args, new FunctionContextImpl(node, scope));
+        const isThenable =
+            typeof (/** @type {{ then?: unknown } | null | undefined} */ (result)?.then) ===
+            "function";
+        return isThenable ? Promise.resolve(result).catch(fail) : result;
+    } catch (error) {
+        return fail(error);
+    }
+}
+
+/**
+ * @param {unknown} result
+ * @param {ModifierNode | DirectiveNode} node
+ * @param {Scope} scope
+ * @returns {Value}
+ */
+function convertResult(result, node, scope) {
+    return toValue(
+        result,
+        (found) =>
+            new BconfError(
+                "eval.function-failed",
+                `${describeCall(node)} must return a value but returned ${found}`,
+                { loc: scope.at(node) },
+            ),
+    );
+}
+
+/**
+ * @param {ModifierNode | DirectiveNode} node
+ * @returns {string}
+ */
+function describeCall({ type, name }) {
+    return `${type === "modifier" ? "Modifier" : "Directive"} ${quoteLiteral(name)}`;
 }
 
 /**
@@ -334,8 +396,8 @@ async function evaluateResolver(node, scope) {
 }
 
 /**
- * Calls a directive and evaluates its result. A directive used as a statement must produce no
- * result unless it is discardable, because nothing would use it.
+ * Calls a directive. One used as a statement must produce no result unless it is discardable,
+ * because nothing would use it.
  *
  * @param {DirectiveNode} node
  * @param {Scope} scope
@@ -351,50 +413,29 @@ async function evaluateDirective(node, scope, statement = false) {
         });
     }
 
-    let returned;
-    try {
-        returned = directive.run(node.args, new FunctionContextImpl(node, scope));
-        if (isThenable(returned)) {
-            returned = await returned;
-        }
-    } catch (error) {
-        throw functionError(node, scope, error);
+    let result = invoke(directive.run, node.args, node, scope);
+    if (result instanceof Promise) {
+        result = await result;
     }
 
-    const result = directiveResult(returned, node, scope);
-    if (result === undefined || (statement && directive.discardable)) {
+    if (result === undefined) {
         return null;
     }
 
-    if (statement) {
-        const produced = isNodeResult(result)
-            ? result.type === "doc"
-                ? "a document"
-                : describeNode(result)
-            : describeValue(result);
-
+    const value = convertResult(result, node, scope);
+    if (statement && !directive.discardable) {
         throw new BconfError(
             "eval.function-failed",
-            `Directive ${quoteLiteral(name)} must produce no result as a statement but produced ${produced}`,
+            `${describeCall(node)} must produce no result as a statement but produced ${describeValue(value)}`,
             { loc: scope.at(node) },
         );
     }
 
-    return isNodeResult(result) ? evaluateCustomNode(result, node, scope) : result;
+    return value;
 }
 
 /**
- * Whether a directive result is an AST node or document rather than a runtime value.
- *
- * @param {Value | EvaluatedValue | DocumentNode} result
- * @returns {result is EvaluatedValue | DocumentNode}
- */
-function isNodeResult(result) {
-    return !isValue(result);
-}
-
-/**
- * Evaluates a node that comes from a custom function. A document becomes a block.
+ * Evaluates a node for a custom function. A document becomes a block.
  *
  * @param {Expression | WordNode | DocumentNode} node
  * @param {ModifierNode | DirectiveNode} call
@@ -412,9 +453,9 @@ export async function evaluateCustomNode(node, call, scope) {
 }
 
 /**
- * Evaluates a document that comes from a custom function. One with a filename reports errors and
- * resolves imports as that file. The offsets of one without a filename mean nothing to the reader,
- * so its errors point at the call.
+ * Evaluates a document for a custom function. One with a filename reports errors and resolves
+ * imports as that file. The offsets of one without a filename mean nothing to the reader, so its
+ * errors point at the call.
  *
  * @param {DocumentNode} document
  * @param {ModifierNode | DirectiveNode} call
@@ -886,21 +927,5 @@ export function undefinedVariable(segment, scope) {
         "eval.undefined-variable",
         `Undefined variable ${quoteLiteral(segment.name)}`,
         { loc: scope.at(segment) },
-    );
-}
-
-/**
- * @param {ModifierNode | DirectiveNode} node
- * @param {string} expected
- * @param {string} actual
- * @param {Scope} scope
- * @returns {BconfError}
- */
-export function invalidResult(node, expected, actual, scope) {
-    const kind = node.type === "modifier" ? "Modifier" : "Directive";
-    return new BconfError(
-        "eval.function-failed",
-        `${kind} ${quoteLiteral(node.name)} must return ${expected} but returned ${actual}`,
-        { loc: scope.at(node) },
     );
 }

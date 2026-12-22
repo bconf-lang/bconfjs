@@ -16,8 +16,6 @@
  * @import {
  *   DirectiveDefinition,
  *   DirectiveFn,
- *   DirectiveResult,
- *   EvaluatedValue,
  *   EvaluationState,
  *   FunctionContext,
  *   ImportedFile,
@@ -31,11 +29,10 @@
 
 import { attachFilename, BconfError } from "../diagnostics/errors.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { evaluateCustomNode, evaluateStatements, invalidResult, lookup } from "./evaluate.js";
+import { evaluateCustomNode, evaluateStatements, lookup } from "./evaluate.js";
 import { warn as logWarn } from "./log.js";
-import { toNode } from "./operations.js";
-import { isStackOverflow, Scope } from "./scope.js";
-import { BlockValue, freeze, isValue, toValue } from "./values.js";
+import { Scope } from "./scope.js";
+import { BlockValue, freeze, toValue } from "./values.js";
 
 /**
  * Normalizes a directive definition to the registered shape.
@@ -47,84 +44,6 @@ export function normalizeDirective(definition) {
     return typeof definition === "function"
         ? { run: definition, discardable: false }
         : { run: definition.run, discardable: definition.discardable ?? false };
-}
-
-/**
- * Whether a function returned something to wait for. Checked before awaiting, because an `await`
- * for every synchronous result would slow evaluation down.
- *
- * @param {unknown} value
- * @returns {value is PromiseLike<unknown>}
- */
-export function isThenable(value) {
-    return (
-        (typeof value === "object" || typeof value === "function") &&
-        value !== null &&
-        typeof (/** @type {{ then?: unknown }} */ (value).then) === "function"
-    );
-}
-
-/**
- * Checks what a directive returned.
- *
- * @param {unknown} returned
- * @param {DirectiveNode} node
- * @param {Scope} scope
- * @returns {DirectiveResult}
- */
-export function directiveResult(returned, node, scope) {
-    if (returned === undefined) {
-        return undefined;
-    }
-
-    if (isValue(returned)) {
-        return toValue(returned, (actual) =>
-            invalidResult(node, "a primitive, block, array, document, or nothing", actual, scope),
-        );
-    }
-
-    const resultNode = /** @type {Statement | Expression | DocumentNode} */ (returned);
-    switch (resultNode.type) {
-        case "string":
-        case "int":
-        case "float":
-        case "boolean":
-        case "null":
-        case "array":
-        case "block":
-        case "doc":
-            return resultNode;
-        default:
-            throw invalidResult(
-                node,
-                "a primitive, block, array, document, or nothing",
-                resultNode.type ?? `a value of type \`${typeof returned}\``,
-                scope,
-            );
-    }
-}
-
-/**
- * Reports anything a function throws that is not a bconf error at the call.
- *
- * @param {ModifierNode | DirectiveNode} node
- * @param {Scope} scope
- * @param {unknown} error
- * @returns {unknown}
- */
-export function functionError(node, scope, error) {
-    // A stack overflow is the evaluator's limit rather than the function's fault.
-    if (error instanceof BconfError || isStackOverflow(error)) {
-        return error;
-    }
-
-    const kind = node.type === "modifier" ? "Modifier" : "Directive";
-    const message = error instanceof Error ? error.message : String(error);
-    return new BconfError(
-        "eval.function-failed",
-        `${kind} ${quoteLiteral(node.name)} threw during evaluation: ${message}`,
-        { loc: scope.at(node), cause: error },
-    );
 }
 
 /**
@@ -205,29 +124,10 @@ export class FunctionContextImpl {
 
     /**
      * @param {Expression | WordNode | DocumentNode} node
-     * @returns {Promise<EvaluatedValue>}
-     */
-    async evaluate(node) {
-        return toNode(await evaluateCustomNode(node, this.node, this.#scope), this.node.start);
-    }
-
-    /**
-     * @param {Expression | WordNode | DocumentNode} node
      * @returns {Promise<Value>}
      */
     resolve(node) {
         return evaluateCustomNode(node, this.node, this.#scope);
-    }
-
-    /**
-     * @param {ValueInput} value
-     * @returns {EvaluatedValue}
-     */
-    toNode(value) {
-        return toNode(
-            toValue(value, (actual) => invalidResult(this.node, "a value", actual, this.#scope)),
-            this.node.start,
-        );
     }
 
     /**

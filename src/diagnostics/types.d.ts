@@ -9,7 +9,6 @@ export type ErrorCode =
     | "syntax.empty-key"
     | "syntax.too-deep"
     | "eval.invalid-syntax"
-    | "eval.invalid-node"
     /**
      * A key path that is malformed, a quoted key that is empty once evaluated, or an index too far
      * outside its array.

@@ -17,19 +17,19 @@ import { literalKind } from "./literals.js";
 // The grammar of everything longer than a punctuation mark. Each one matches at `lastIndex`.
 const SPACE = /[ \t]+/y;
 const IDENTIFIER =
-    /(?:[!%&*+\-0-9A-Z^_a-z~]|(?![\p{White_Space}\p{Default_Ignorable_Code_Point}])[\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}])+/uy;
+    /[^\p{Cc}\p{Cs}\p{White_Space}\p{Default_Ignorable_Code_Point}"#$'(),./:;<=>?@[\\\]`{|}]+/uy;
 const WORD =
-    /(?!@|=|\?=|\.\.\.|\/\/)(?:[!#%&*+\-./0-9:<>?@A-Z^_a-z~]|=(?!>)|(?![\p{White_Space}\p{Default_Ignorable_Code_Point}])[\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}])+/uy;
+    /(?!@|=|\?=|\.\.\.|\/\/)(?:[^\p{Cc}\p{Cs}\p{White_Space}\p{Default_Ignorable_Code_Point}"$'(),;=[\\\]`{|}]+|=(?!>))+/uy;
 const WORD_END = /$|[ \t\n,;)\]}|]|\r\n|=>/y;
-const COMMENT = /[\t -~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]+/uy;
+const COMMENT = /(?:[^\p{Cc}\p{Cs}]+|\t)+/uy;
 const ESCAPE = /\\(?:u[\da-fA-F]{0,4}|U[\da-fA-F]{0,8}|\r\n|[^])?/uy;
 
 /** The text between the escapes and embedded values of each kind of string. */
 const TEXT = {
-    DoubleQuote: /(?:[ !#%-[\]-~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]|\$(?!\{))+/uy,
-    TripleQuote: /(?:[\t\n !#%-[\]-~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]|\r\n|\$(?!\{))+/uy,
-    SingleQuote: /[ -&(-~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]+/uy,
-    TripleSingleQuote: /(?:[\t\n -&(-~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]|\r\n|'(?!''))+/uy,
+    DoubleQuote: /(?:[^\p{Cc}\p{Cs}"$\\]+|\$(?!\{))+/uy,
+    TripleQuote: /(?:[^\p{Cc}\p{Cs}"$\\]+|[\t\n]|\r\n|\$(?!\{))+/uy,
+    SingleQuote: /[^\p{Cc}\p{Cs}']+/uy,
+    TripleSingleQuote: /(?:[^\p{Cc}\p{Cs}']+|[\t\n]|\r\n|'(?!''))+/uy,
 };
 
 const QUOTES = {

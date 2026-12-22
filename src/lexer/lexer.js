@@ -12,7 +12,7 @@
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { literalKind } from "./literals.js";
+import { literalType } from "./literals.js";
 
 // The grammar of everything longer than a punctuation mark. Each one matches at `lastIndex`.
 const SPACE = /[ \t]+/y;
@@ -38,9 +38,6 @@ const QUOTES = {
     SingleQuote: "'",
     TripleSingleQuote: "'''",
 };
-
-/** @type {Record<string, TokenType>} */
-const LITERALS = { boolean: "Boolean", null: "Null", int: "Integer", float: "Float" };
 
 export class Lexer {
     /** @type {string} */ #input;
@@ -168,11 +165,46 @@ export class Lexer {
         this.#context = this.#outer.pop() ?? null;
     }
 
-    /** Leaves every arguments context on top of the stack. */
-    #leaveArguments() {
+    /**
+     * Reads a token that ends the arguments of every directive before it.
+     *
+     * @param {TokenType} type
+     * @param {number} offset
+     * @param {number} [length]
+     * @returns {Token}
+     */
+    #delimiter(type, offset, length = 1) {
         while (this.#context === "Arguments") {
             this.#leave();
         }
+        this.#offset = offset + length;
+        return this.#token(type, offset);
+    }
+
+    /**
+     * Reads an opening bracket. It has a context of its own, so that the bracket that closes it
+     * also returns to the string that an embedded value is in, and not one inside the value.
+     *
+     * @param {TokenType} type
+     * @param {number} offset
+     * @param {number} [length]
+     * @returns {Token}
+     */
+    #open(type, offset, length = 1) {
+        this.#enter(null);
+        this.#offset = offset + length;
+        return this.#token(type, offset);
+    }
+
+    /**
+     * @param {TokenType} type
+     * @param {number} offset
+     * @returns {Token}
+     */
+    #close(type, offset) {
+        const token = this.#delimiter(type, offset);
+        this.#leave();
+        return token;
     }
 
     /**
@@ -196,9 +228,7 @@ export class Lexer {
                 return this.#token("EscapeSequence", offset);
             }
             if (input.startsWith("${", offset)) {
-                this.#enter(null);
-                this.#offset += 2;
-                return this.#token("DollarLeftCurlyBrace", offset);
+                return this.#open("DollarLeftCurlyBrace", offset, 2);
             }
         }
 
@@ -233,68 +263,44 @@ export class Lexer {
         this.#offset = offset + 1;
         switch (input[offset]) {
             case undefined:
-                this.#offset = offset;
-                this.#leaveArguments();
-                return this.#token("EOF", offset);
+                return this.#delimiter("EOF", offset, 0);
 
             case "=":
-                this.#leaveArguments();
-                if (input[offset + 1] === ">") {
-                    this.#offset += 1;
-                    return this.#token("Arrow", offset);
-                }
-                return this.#token("AssignOp", offset);
+                return input[offset + 1] === ">"
+                    ? this.#delimiter("Arrow", offset, 2)
+                    : this.#delimiter("AssignOp", offset);
             case "?":
                 if (input[offset + 1] === "=") {
-                    this.#offset += 1;
-                    this.#leaveArguments();
-                    return this.#token("ConditionalAssignmentOp", offset);
+                    return this.#delimiter("ConditionalAssignmentOp", offset, 2);
                 }
                 break;
 
             case "\r":
-                if (input[offset + 1] !== "\n") {
-                    break;
+                if (input[offset + 1] === "\n") {
+                    return this.#delimiter("Newline", offset, 2);
                 }
-                this.#offset += 1;
-                this.#leaveArguments();
-                return this.#token("Newline", offset);
+                break;
             case "\n":
-                this.#leaveArguments();
-                return this.#token("Newline", offset);
+                return this.#delimiter("Newline", offset);
             case ";":
-                this.#leaveArguments();
-                return this.#token("Semicolon", offset);
+                return this.#delimiter("Semicolon", offset);
             case ",":
-                this.#leaveArguments();
-                return this.#token("Comma", offset);
+                return this.#delimiter("Comma", offset);
             case "|":
-                this.#leaveArguments();
-                return this.#token("Pipe", offset);
+                return this.#delimiter("Pipe", offset);
 
-            // A bracket opens a context of its own, so that the one that closes it also returns to
-            // the string that an embedded value is in, and not one inside the value.
             case "{":
-                this.#enter(null);
-                return this.#token("LeftCurlyBrace", offset);
+                return this.#open("LeftCurlyBrace", offset);
             case "[":
-                this.#enter(null);
-                return this.#token("LeftSquareBracket", offset);
+                return this.#open("LeftSquareBracket", offset);
             case "(":
-                this.#enter(null);
-                return this.#token("LeftParen", offset);
+                return this.#open("LeftParen", offset);
             case "}":
-                this.#leaveArguments();
-                this.#leave();
-                return this.#token("RightCurlyBrace", offset);
+                return this.#close("RightCurlyBrace", offset);
             case "]":
-                this.#leaveArguments();
-                this.#leave();
-                return this.#token("RightSquareBracket", offset);
+                return this.#close("RightSquareBracket", offset);
             case ")":
-                this.#leaveArguments();
-                this.#leave();
-                return this.#token("RightParen", offset);
+                return this.#close("RightParen", offset);
 
             case "/":
                 if (input[offset + 1] === "/") {
@@ -319,20 +325,15 @@ export class Lexer {
                 return this.#token("Directive", offset);
 
             case ".":
-                if (input.startsWith("...", offset)) {
-                    this.#offset += 2;
-                    this.#leaveArguments();
-                    return this.#token("Spread", offset);
-                }
-                return this.#token("Dot", offset);
+                return input.startsWith("...", offset)
+                    ? this.#delimiter("Spread", offset, 3)
+                    : this.#token("Dot", offset);
         }
 
         this.#offset = offset;
         if (this.#skip(IDENTIFIER)) {
             const literal = input.slice(offset, this.#offset);
-            const kind = literalKind(literal);
-            const type = kind === undefined ? "Identifier" : LITERALS[kind];
-            return { type: /** @type {TokenType} */ (type), literal, offset };
+            return { type: literalType(literal) ?? "Identifier", literal, offset };
         }
 
         return this.#unexpected(offset);
@@ -374,7 +375,7 @@ export class Lexer {
 
         const word = this.#token("Word", offset);
         const end = this.#offset;
-        if (this.#input[end] === "(" && literalKind(word.literal) === undefined) {
+        if (this.#input[end] === "(" && literalType(word.literal) === undefined) {
             IDENTIFIER.lastIndex = offset;
             if (IDENTIFIER.test(this.#input) && IDENTIFIER.lastIndex === end) {
                 word.type = "Identifier";

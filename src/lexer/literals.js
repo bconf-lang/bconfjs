@@ -1,19 +1,20 @@
 const NUMBER = /^[+-]?(?:0|[1-9]\d*(?:_\d+)*)(?:\.\d+(?:_\d+)*)?(?:[eE][+-]?\d+(?:_\d+)*)?$/;
 
 /**
- * What kind of literal text is written as, without reading its value. A number that is out of range
- * still counts as `"int"` or `"float"`.
+ * The token type of a literal, without reading its value. A number that is out of range still
+ * counts as one.
  *
  * @param {string} text
- * @returns {"boolean" | "null" | "int" | "float" | undefined} `undefined` if it is not a literal
+ * @returns {"Boolean" | "Null" | "Integer" | "Float" | undefined} `undefined` if it is not a
+ *   literal
  */
-export function literalKind(text) {
+export function literalType(text) {
     if (text === "true" || text === "false") {
-        return "boolean";
+        return "Boolean";
     }
 
     if (text === "null") {
-        return "null";
+        return "Null";
     }
 
     // Numbers start with a sign or digit, so most text skips the slower patterns.
@@ -21,11 +22,11 @@ export function literalKind(text) {
         return undefined;
     }
 
-    return /[.eE]/.test(text) ? "float" : "int";
+    return /[.eE]/.test(text) ? "Float" : "Integer";
 }
 
 /**
- * Reads text that `literalKind` says is a number. Adding 0 removes the sign of zero.
+ * Reads text that `literalType` says is a number. Adding 0 removes the sign of zero.
  *
  * @param {string} text
  * @returns {number | undefined} `undefined` if it is too large
@@ -36,7 +37,7 @@ export function readFloat(text) {
 }
 
 /**
- * Reads text that `literalKind` says is an integer.
+ * Reads text that `literalType` says is an integer.
  *
  * @param {string} text
  * @returns {number | bigint | undefined} `undefined` if it does not fit in 64 bits

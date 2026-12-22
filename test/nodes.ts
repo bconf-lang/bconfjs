@@ -1,5 +1,5 @@
 /** Builders that keep the expected nodes in tests short. */
-import { literalKind, readFloat, readInteger } from "../src/lexer/literals.js";
+import { literalType, readFloat, readInteger } from "../src/lexer/literals.js";
 import type {
     ArrayLiteralNode,
     BadExpression,
@@ -135,18 +135,18 @@ export function word(source: string, start: number): WordNode {
 }
 
 function wordValue(source: string, start: number): WordNode["value"] {
-    switch (literalKind(source)) {
-        case "int": {
+    switch (literalType(source)) {
+        case "Integer": {
             const value = readInteger(source);
             return value === undefined ? null : int(value, start);
         }
-        case "float": {
+        case "Float": {
             const value = readFloat(source);
             return value === undefined ? null : float(value, start);
         }
-        case "boolean":
+        case "Boolean":
             return bool(source === "true", start);
-        case "null":
+        case "Null":
             return nullLiteral(start);
         default:
             return null;

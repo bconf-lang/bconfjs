@@ -39,7 +39,7 @@ import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { describeToken, quoteLiteral } from "../diagnostics/utils.js";
 import { Lexer } from "../lexer/lexer.js";
-import { literalKind, readFloat, readInteger } from "../lexer/literals.js";
+import { literalType, readFloat, readInteger } from "../lexer/literals.js";
 
 /**
  * How many segments a key path can have, and how deep values can nest. Parsing and evaluation
@@ -753,17 +753,9 @@ function readValueOfType(cursor, token) {
             return readString(cursor);
         case "Integer":
         case "Float":
-            return readNumber(cursor);
         case "Boolean":
-            cursor.advance();
-            return cursor.finish({
-                type: "boolean",
-                value: token.literal === "true",
-                start: token.offset,
-            });
         case "Null":
-            cursor.advance();
-            return cursor.finish({ type: "null", start: token.offset });
+            return readLiteral(cursor);
         case "Variable": {
             const segments = readSegments(cursor);
             reportPathGap(cursor, segments);
@@ -790,31 +782,25 @@ function readValueOfType(cursor, token) {
  * @param {TokenCursor} cursor
  * @returns {Expression}
  */
-function readNumber(cursor) {
-    const { type, literal, offset } = cursor.advance();
-    let source = literal;
-    // The lexer already told ints from floats, so only a number split at its dot is checked again.
-    /** @type {ReturnType<typeof literalKind>} */
-    let kind = type === "Float" ? "float" : "int";
+function readLiteral(cursor) {
+    const token = cursor.advance();
+    const { offset } = token;
+    let { type, literal } = token;
+    const dot = cursor.peek();
 
-    if (type === "Integer" && cursor.peek().type === "Dot") {
-        const dot = cursor.peek();
+    if (type === "Integer" && dot.type === "Dot" && dot.offset === offset + literal.length) {
         const fraction = cursor.peek(1);
         const joined = `${literal}.${fraction.literal}`;
 
-        if (
-            dot.offset === offset + literal.length &&
-            fraction.offset === dot.offset + 1 &&
-            literalKind(joined) === "float"
-        ) {
-            source = joined;
-            kind = "float";
+        if (fraction.offset === dot.offset + 1 && literalType(joined) === "Float") {
+            type = "Float";
+            literal = joined;
             cursor.advance();
             cursor.advance();
         }
     }
 
-    const node = readLiteral(cursor, source, kind, offset);
+    const node = createLiteral(cursor, literal, type, offset);
     if (node !== null) {
         return node;
     }
@@ -822,7 +808,7 @@ function readNumber(cursor) {
     cursor.raise(
         { offset },
         "syntax.number-out-of-range",
-        `Numeric literal ${quoteLiteral(source)} is out of range`,
+        `Numeric literal ${quoteLiteral(literal)} is out of range`,
     );
     return cursor.finish({ type: "badExpression", start: offset });
 }
@@ -830,23 +816,23 @@ function readNumber(cursor) {
 /**
  * @param {TokenCursor} cursor After the tokens of the literal
  * @param {string} text
- * @param {ReturnType<typeof literalKind>} kind What `text` is written as
+ * @param {TokenType | undefined} type
  * @param {number} start
  * @returns {WordNode["value"]} `null` if it is not a literal or is out of range
  */
-function readLiteral(cursor, text, kind, start) {
-    switch (kind) {
-        case "int": {
+function createLiteral(cursor, text, type, start) {
+    switch (type) {
+        case "Integer": {
             const value = readInteger(text);
             return value === undefined ? null : cursor.finish({ type: "int", value, start });
         }
-        case "float": {
+        case "Float": {
             const value = readFloat(text);
             return value === undefined ? null : cursor.finish({ type: "float", value, start });
         }
-        case "boolean":
+        case "Boolean":
             return cursor.finish({ type: "boolean", value: text === "true", start });
-        case "null":
+        case "Null":
             return cursor.finish({ type: "null", start });
         default:
             return null;
@@ -974,7 +960,7 @@ function readDirective(cursor) {
 
         if (type === "Word") {
             cursor.advance();
-            const value = readLiteral(cursor, literal, literalKind(literal), offset);
+            const value = createLiteral(cursor, literal, literalType(literal), offset);
             args.push(cursor.finish({ type: "word", text: literal, value, start: offset }));
         } else if (type === "Variable") {
             args.push(

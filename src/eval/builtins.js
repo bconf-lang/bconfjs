@@ -23,7 +23,7 @@
  */
 
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import { literalKind, readFloat, readInteger, toInteger } from "../lexer/literals.js";
+import { literalType, readFloat, readInteger, toInteger } from "../lexer/literals.js";
 import { isRemote } from "../loaders/remote.js";
 import {
     BlockValue,
@@ -192,7 +192,7 @@ function conversion(target, convert) {
  */
 function toNumber(value) {
     if (typeof value === "string") {
-        return literalKind(value) === "int" ? readInteger(value) : parseFloatText(value);
+        return literalType(value) === "Integer" ? readInteger(value) : parseFloatText(value);
     }
 
     if (typeof value === "boolean") {
@@ -207,8 +207,8 @@ function toNumber(value) {
  * @returns {FloatValue | undefined} `undefined` if it is not a number or is out of range
  */
 function parseFloatText(text) {
-    const kind = literalKind(text);
-    const value = kind === "int" || kind === "float" ? readFloat(text) : undefined;
+    const type = literalType(text);
+    const value = type === "Integer" || type === "Float" ? readFloat(text) : undefined;
     return value === undefined ? undefined : new FloatValue(value);
 }
 

@@ -10,8 +10,6 @@
  *   DirectiveNode,
  *   DocumentNode,
  *   Expression,
- *   FloatLiteralNode,
- *   IntLiteralNode,
  *   KeyComponent,
  *   ModifierNode,
  *   ResolverNode,
@@ -47,7 +45,7 @@ import { defaultFileLoader } from "#default-loader";
 import { attachFilename, BconfError, formatReason } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { literalKind, toInteger } from "../lexer/literals.js";
+import { literalKind } from "../lexer/literals.js";
 import { parseDocument, parseKeyPath } from "../parser/parser.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import {
@@ -423,7 +421,7 @@ async function evaluateStatements(statements, scope) {
                 await evaluateDirective(statement, scope, true);
                 break;
             case "badStatement":
-                throw invalidSyntax(statement, scope);
+                throw invalidNode(statement, scope);
         }
     }
 }
@@ -445,9 +443,9 @@ function evaluate(node, scope) {
             return node.chunks.length === 1 && node.chunks[0]?.type === "textChunk"
                 ? node.chunks[0].text
                 : evaluateString(node, scope);
-        case "int":
         case "float":
-            return evaluateNumber(node, scope);
+            return new FloatValue(node.value);
+        case "int":
         case "boolean":
             return node.value;
         case "null":
@@ -464,10 +462,8 @@ function evaluate(node, scope) {
             return evaluateResolver(node, scope);
         case "directive":
             return evaluateDirective(node, scope);
-        case "badExpression":
-            throw invalidSyntax(node, scope);
         default:
-            throw unsupportedType("unsupported type", node, scope);
+            throw invalidNode(node, scope);
     }
 }
 
@@ -498,30 +494,6 @@ function evaluateWord(node, scope) {
     throw scope.error(
         "eval.type-mismatch",
         `Expected a value but found word ${quoteLiteral(node.text)}`,
-        node,
-    );
-}
-
-/**
- * The parser only creates valid numbers, but nodes can also come from a custom directive.
- *
- * @param {IntLiteralNode | FloatLiteralNode} node
- * @param {Scope} scope
- * @returns {Value}
- */
-function evaluateNumber(node, scope) {
-    if (node.type === "float" && Number.isFinite(node.value)) {
-        return new FloatValue(node.value);
-    }
-
-    const integer = node.type === "int" ? toInteger(node.value) : undefined;
-    if (integer !== undefined) {
-        return integer;
-    }
-
-    throw scope.error(
-        "eval.invalid-node",
-        `Invalid node: \`${node.value}\` is not a valid ${node.type}`,
         node,
     );
 }
@@ -604,7 +576,7 @@ async function evaluateString(node, scope) {
                 break;
             }
             case "badExpression":
-                throw invalidSyntax(chunk, scope);
+                throw invalidNode(chunk, scope);
         }
     }
 
@@ -772,9 +744,7 @@ async function evaluateDirective(node, scope, statement = false) {
  * @returns {MaybePromise<PathSegment[]>}
  */
 function resolvePath(segments, scope) {
-    return segments.length > 0 && segments.every(isPathSegment)
-        ? segments
-        : resolveQuotedKeys(segments, scope);
+    return segments.every(isPathSegment) ? segments : resolveQuotedKeys(segments, scope);
 }
 
 /**
@@ -783,10 +753,6 @@ function resolvePath(segments, scope) {
  * @returns {Promise<PathSegment[]>}
  */
 async function resolveQuotedKeys(segments, scope) {
-    if (segments.length === 0) {
-        throw new BconfError("eval.invalid-node", "Invalid node: empty key path");
-    }
-
     /** @type {PathSegment[]} */
     const path = [];
 
@@ -796,12 +762,8 @@ async function resolveQuotedKeys(segments, scope) {
             continue;
         }
 
-        if (segment.type === "badExpression") {
-            throw invalidSyntax(segment, scope);
-        }
-
         if (segment.type !== "string") {
-            throw unsupportedType("invalid key component of type", segment, scope);
+            throw invalidNode(segment, scope);
         }
 
         const name = await evaluateString(segment, scope);
@@ -882,20 +844,11 @@ function writeSegment(container, segment, value, scope) {
         return;
     }
 
-    switch (segment.type) {
-        case "indexKey":
-            throw scope.error(
-                "eval.invalid-node",
-                "Invalid node: a key path cannot start with an index",
-                segment,
-            );
-        case "variableKey":
-            container.variables ??= new Map();
-            container.variables.set(segment.name, value);
-            break;
-        case "identifier":
-            container.set(segment.name, value);
-            break;
+    if (segment.type === "variableKey") {
+        container.variables ??= new Map();
+        container.variables.set(segment.name, value);
+    } else if (segment.type === "identifier") {
+        container.set(segment.name, value);
     }
 }
 
@@ -959,7 +912,7 @@ function evaluateVariable(node, scope) {
 function readVariable(node, path, scope) {
     const first = path[0];
     if (first?.type !== "variableKey") {
-        throw scope.error("eval.invalid-node", "Invalid node: invalid variable path", node);
+        throw invalidNode(node, scope);
     }
 
     let value = scope.get(first.name);
@@ -1072,30 +1025,16 @@ function typeMismatch(node, subject, expected, actual, scope) {
 }
 
 /**
+ * Only reachable with a document that was parsed with `recover`, or nodes built by hand.
+ *
  * @param {{ start: number }} node
  * @param {Scope} scope
  * @returns {BconfError}
  */
-function invalidSyntax(node, scope) {
+function invalidNode(node, scope) {
     return scope.error(
         "eval.invalid-syntax",
         "Cannot evaluate a document containing invalid syntax",
-        node,
-    );
-}
-
-/**
- * Only reachable with nodes built by hand, such as the result of a custom directive.
- *
- * @param {string} problem
- * @param {{ type?: string; start: number }} node
- * @param {Scope} scope
- * @returns {BconfError}
- */
-function unsupportedType(problem, node, scope) {
-    return scope.error(
-        "eval.invalid-node",
-        `Invalid node: ${problem} ${quoteLiteral(node.type)}`,
         node,
     );
 }

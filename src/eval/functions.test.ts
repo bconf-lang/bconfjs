@@ -787,19 +787,6 @@ describe("Custom directives", () => {
     });
 
     describe("Invalid results", () => {
-        const start = 0;
-        const unknownNode = { type: "unknown", start } as unknown as Expression;
-
-        test("rejects an unknown node passed to resolve", async () => {
-            const error = await getRejection(
-                evalSource("value = @custom", {
-                    directives: { custom: (_args, ctx) => ctx.resolve(unknownNode) },
-                }),
-            );
-            expect(error.code).toBe("eval.invalid-node");
-            expect(error.loc).toStrictEqual({ offset: 0, row: 1, col: 1 });
-        });
-
         test.each(["@probe", "value = @probe"])(
             "rejects a result that is not a value: %s",
             async (source) => {
@@ -1039,29 +1026,6 @@ describe("Word arguments", () => {
 });
 
 describe("Custom function context", () => {
-    const invalid: [string, "int" | "float", unknown][] = [
-        ["a fractional int", "int", 1.5],
-        ["a NaN int", "int", Number.NaN],
-        ["an out-of-range int", "int", 2n ** 63n],
-        ["a string int", "int", "1"],
-        ["an infinite float", "float", Number.POSITIVE_INFINITY],
-        ["a NaN float", "float", Number.NaN],
-        ["a bigint float", "float", 1n],
-    ];
-
-    test.each(invalid)("rejects %s", async (_label, type, number) => {
-        const error = await getRejection(
-            evalSource("value = @number", {
-                directives: {
-                    number: (_args, ctx) =>
-                        ctx.resolve({ type, value: number, start: 0 } as Expression),
-                },
-            }),
-        );
-        expect(error.code).toBe("eval.invalid-node");
-        expect(error.reason).toBe(`Invalid node: \`${String(number)}\` is not a valid ${type}`);
-    });
-
     test("shares decorated state with nested evaluation", async () => {
         const state: Record<string, unknown> = {};
 

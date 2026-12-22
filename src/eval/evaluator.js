@@ -63,10 +63,25 @@ const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const DEFAULT_MAX_IMPORT_DEPTH = 20;
 
+/** @type {ReadonlyMap<string, ModifierFn>} */
+const MODIFIERS = new Map(Object.entries(builtinModifiers));
+/** @type {ReadonlyMap<string, DirectiveDefinition>} */
+const DIRECTIVES = new Map(Object.entries(builtinDirectives));
+
+/**
+ * @template T
+ * @param {ReadonlyMap<string, T>} builtins
+ * @param {Record<string, T>} [custom]
+ * @returns {ReadonlyMap<string, T>} The built-in functions, shared unless there are custom ones
+ */
+function withCustom(builtins, custom) {
+    return custom ? new Map([...builtins, ...Object.entries(custom)]) : builtins;
+}
+
 /** Evaluates documents with one set of options. It keeps the files it has parsed. */
 export class Evaluator {
-    /** @type {Map<string, ModifierFn>} */ modifiers;
-    /** @type {Map<string, DirectiveDefinition>} */ directives;
+    /** @type {ReadonlyMap<string, ModifierFn>} */ modifiers;
+    /** @type {ReadonlyMap<string, DirectiveDefinition>} */ directives;
     /** @type {Record<string, string | undefined>} */ env;
     /** @type {Record<string, unknown>} */ state;
     /** @type {Logger | undefined} */ logger;
@@ -77,8 +92,8 @@ export class Evaluator {
 
     /** @param {EvaluatorOpts} [opts] */
     constructor(opts = {}) {
-        this.modifiers = new Map(Object.entries({ ...builtinModifiers, ...opts.modifiers }));
-        this.directives = new Map(Object.entries({ ...builtinDirectives, ...opts.directives }));
+        this.modifiers = withCustom(MODIFIERS, opts.modifiers);
+        this.directives = withCustom(DIRECTIVES, opts.directives);
         this.env = opts.env ?? {};
         this.state = opts.state ?? {};
         this.logger = opts.logger;
@@ -851,11 +866,7 @@ function readVariable(node, path, scope) {
  * @returns {segment is PathSegment}
  */
 function isPathSegment(segment) {
-    return (
-        segment.type === "identifier" ||
-        segment.type === "variableKey" ||
-        segment.type === "indexKey"
-    );
+    return segment.type !== "string" && segment.type !== "badExpression";
 }
 
 /**

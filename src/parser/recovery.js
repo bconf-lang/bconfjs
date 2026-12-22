@@ -101,9 +101,6 @@ class RecoveringCursor extends TokenCursor {
     /** @type {number | null} */ #lastErrorOffset = null;
     /** @type {Diagnostic[]} */ diagnostics = [];
 
-    /** The lexer already reported it. */
-    illegal() {}
-
     /** @returns {Container} */
     get #current() {
         return /** @type {Container} */ (this.#containers[this.#containers.length - 1]);
@@ -193,15 +190,15 @@ class RecoveringCursor extends TokenCursor {
 
         let index = 0;
 
-        while (index !== -1 && KEY_START.has(this.peek(index).type)) {
+        while (index !== -1 && KEY_START.has(this.peekAt(index).type)) {
             index = this.#skipBalanced(index);
 
-            while (index !== -1 && this.peek(index).type === "LeftSquareBracket") {
+            while (index !== -1 && this.peekAt(index).type === "LeftSquareBracket") {
                 index = this.#skipBalanced(index);
             }
 
-            if (index === -1 || this.peek(index).type !== "Dot") {
-                return index !== -1 && AFTER_KEY_PATH.has(this.peek(index).type);
+            if (index === -1 || this.peekAt(index).type !== "Dot") {
+                return index !== -1 && AFTER_KEY_PATH.has(this.peekAt(index).type);
             }
 
             index++;
@@ -223,7 +220,7 @@ class RecoveringCursor extends TokenCursor {
         const expected = [];
 
         for (let i = index; ; i++) {
-            const type = this.peek(i).type;
+            const type = this.peekAt(i).type;
 
             if (type === "Newline" || type === "EOF") {
                 return -1;

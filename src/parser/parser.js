@@ -252,38 +252,28 @@ export class TokenCursor {
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
     }
 
-    /** @returns {Token} */
-    #next() {
-        const token = this.#read();
-        if (token.type === "Illegal") {
-            this.illegal(token);
-        }
-        return token;
-    }
-
-    /** @param {Token} token An illegal token from `parseTokens`; a lexer throws instead */
-    illegal(token) {
-        this.raise(token, "syntax.unexpected", `Unexpected ${describeToken(token)}`);
+    /**
+     * Reads as late as possible, so that an error in a token never hides one before it.
+     *
+     * @returns {Token} The current token
+     */
+    peek() {
+        return (this.#token ??= this.#read());
     }
 
     /**
-     * @param {number} [offset]
+     * @param {number} offset How many tokens after the current one
      * @returns {Token}
      */
-    peek(offset = 0) {
-        // Read as late as possible, so that an error in a token never hides one before it.
-        const token = (this.#token ??= this.#next());
-        if (offset === 0) {
-            return token;
-        }
-        while (this.#ahead.length < offset) {
-            const last = this.#ahead.at(-1) ?? token;
-            if (last.type === "EOF") {
+    peekAt(offset) {
+        let token = this.peek();
+        for (let index = 0; index < offset; index++) {
+            if (token.type === "EOF") {
                 return END;
             }
-            this.#ahead.push(this.#next());
+            token = this.#ahead[index] ??= this.#read();
         }
-        return /** @type {Token} */ (this.#ahead[offset - 1]);
+        return token;
     }
 
     /** @returns {Token} */
@@ -291,7 +281,7 @@ export class TokenCursor {
         const token = this.peek();
         if (token.type !== "EOF") {
             this.#previous = token;
-            this.#token = this.#ahead.shift();
+            this.#token = this.#ahead.length > 0 ? this.#ahead.shift() : undefined;
 
             if (this.#endPositions && token.type !== "Newline" && token.type !== "Comment") {
                 this.#end = token.offset + token.literal.length;
@@ -789,7 +779,7 @@ function readLiteral(cursor) {
     const dot = cursor.peek();
 
     if (type === "Integer" && dot.type === "Dot" && dot.offset === offset + literal.length) {
-        const fraction = cursor.peek(1);
+        const fraction = cursor.peekAt(1);
         const joined = `${literal}.${fraction.literal}`;
 
         if (fraction.offset === dot.offset + 1 && literalType(joined) === "Float") {
@@ -855,7 +845,7 @@ function readArray(cursor) {
  */
 function readModifier(cursor) {
     // A name on its own is not a value. It could be text without quotes or a modifier without `(`.
-    if (cursor.peek(1).type !== "LeftParen") {
+    if (cursor.peekAt(1).type !== "LeftParen") {
         return cursor.expected("a value");
     }
 

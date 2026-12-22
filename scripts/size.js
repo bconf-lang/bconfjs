@@ -42,6 +42,8 @@ async function measure(root, paths) {
     const bundle = await rolldown({
         input: entry,
         platform: "browser",
+        // Only `bconfjs/node` imports these.
+        external: /^node:/,
         plugins: [
             {
                 name: "entry",

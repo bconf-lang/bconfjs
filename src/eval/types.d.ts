@@ -166,10 +166,10 @@ export type EvaluatorOpts = {
     env?: Record<string, string | undefined>;
     state?: EvaluationState;
     /**
-     * Loads bconf files for `@import` and `bconf.load`. Omit to use the default loader for the
-     * current environment, or pass `null` to disallow file access entirely.
+     * Loads files for `@import` and `bconf.load`, which fail without it. `bconfjs/node` and
+     * `bconfjs/browser` have loaders.
      */
-    loadFile?: FileLoader | null;
+    loadFile?: FileLoader;
     /**
      * How deep imports can nest: 1 allows imports, but not in the imported files. It does not limit
      * how many files one document imports.

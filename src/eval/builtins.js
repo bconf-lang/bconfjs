@@ -24,7 +24,7 @@
 
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
 import { literalKind, readFloat, readInteger, toInteger } from "../lexer/literals.js";
-import { isRemote } from "./loaders/remote.js";
+import { isRemote } from "../loaders/remote.js";
 import {
     BlockValue,
     FloatValue,

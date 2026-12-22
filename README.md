@@ -26,8 +26,9 @@ server = {
 
 ```js
 import bconf from "bconfjs";
+import { loadFile } from "bconfjs/node";
 
-const config = await bconf.load("./config.bconf", { env: process.env });
+const config = await bconf.load("./config.bconf", { loadFile, env: process.env });
 // { server: { host: "api.example.com", port: 8080, tls: true } }
 ```
 
@@ -37,6 +38,9 @@ Use `parse` if you already have the text:
 const config = await bconf.parse("port = 8080");
 // { port: 8080 }
 ```
+
+Files are only read through the `loadFile` you pass, so text can't read files or make requests on its
+own. In browsers, use `loadUrl` from `bconfjs/browser`. See [file loading](docs/file-loading.md).
 
 Integers that a JavaScript number cannot hold exactly are returned as a `bigint`.
 
@@ -51,7 +55,7 @@ Integers that a JavaScript number cannot hold exactly are returned as a `bigint`
 | `modifiers`      | [Custom modifiers](docs/custom-functions.md#modifiers), by name.                    |
 | `directives`     | [Custom directives](docs/custom-functions.md#directives), by name.                  |
 | `state`          | An object that custom modifiers and directives can share.                           |
-| `loadFile`       | A [custom file loader](docs/file-loading.md), or `null` to turn off file access.    |
+| `loadFile`       | Loads the files for `load` and `@import`. Both fail without it.                     |
 | `maxImportDepth` | How deep imports can nest. 20 by default.                                           |
 | `logger`         | An object such as `console` that receives warnings. Nothing is logged by default.   |
 
@@ -63,7 +67,7 @@ Without it, they do nothing and send a warning to the `logger`.
 ```js
 import { typeDirectives } from "bconfjs/types";
 
-const config = await bconf.load("./config.bconf", { directives: typeDirectives });
+const config = await bconf.load("./config.bconf", { loadFile, directives: typeDirectives });
 ```
 
 With them registered, every `@schema` in the document and the files it imports is checked.
@@ -89,7 +93,8 @@ try {
 
 ## More
 
-- [File loading](docs/file-loading.md): where relative imports start, and how to load files yourself.
+- [File loading](docs/file-loading.md): the loaders for Node.js and browsers, remote files, and
+  loading files yourself.
 - [Custom functions](docs/custom-functions.md): add your own modifiers and directives.
 - [Tooling](docs/tooling.md): use the lexer, parser and evaluator for formatters, linters and
   editors.

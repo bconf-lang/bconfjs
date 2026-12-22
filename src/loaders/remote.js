@@ -1,4 +1,4 @@
-/** @import {LoadedFile} from "../types.d.ts" */
+/** @import {LoadedFile} from "../eval/types.d.ts" */
 
 /**
  * @param {string | undefined} location

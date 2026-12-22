@@ -208,14 +208,14 @@ describe("Loading files", () => {
     test.each([
         [
             "with no loader and no filename",
-            { loadFile: null },
+            {},
             "eval.no-file-loader",
             "No file loader is configured for `./a`",
             undefined,
         ],
         [
             "with no loader and a filename",
-            { filename: "/m", loadFile: null },
+            { filename: "/m" },
             "eval.no-file-loader",
             "No file loader is configured for `./a`",
             "/m",

@@ -6,7 +6,7 @@ Formatters, linters and editors can use each stage on its own:
 | --------------------- | ------------------------------------------------------------------------ |
 | `bconfjs/lexer`       | `Lexer` and the token types                                              |
 | `bconfjs/parser`      | `Parser`, `parseTokens` and the syntax tree types                        |
-| `bconfjs/eval`        | `Evaluator`, `defaultFileLoader` and the types for custom functions      |
+| `bconfjs/eval`        | `Evaluator`, runtime values and the types for custom functions           |
 | `bconfjs/diagnostics` | `BconfError`, `LineIndex`, and the types for diagnostics and error codes |
 
 ## Collecting errors

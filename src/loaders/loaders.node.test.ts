@@ -5,11 +5,11 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import bconf from "bconfjs";
-import { stubFetch } from "../../../test/helpers.ts";
-import type { LoadedFile } from "../types.d.ts";
-import { defaultFileLoader } from "./default.node.js";
+import { loadUrl } from "bconfjs/browser";
+import { loadFile, loadFileOrUrl } from "bconfjs/node";
+import { stubFetch } from "../../test/helpers.ts";
 
-describe("node loader", () => {
+describe("loadFile", () => {
     let root = "";
 
     beforeAll(async () => {
@@ -26,21 +26,21 @@ describe("node loader", () => {
     });
 
     test("resolves relative specifiers against the importing file's directory", async () => {
-        const file = await defaultFileLoader("./sibling.bconf", join(root, "a", "main.bconf"));
+        const file = await loadFile("./sibling.bconf", join(root, "a", "main.bconf"));
 
         expect(file.id).toBe(join(root, "a", "sibling.bconf"));
         expect(file.source).toStrictEqual(Buffer.from("y = 2\n"));
     });
 
     test("resolves parent directory specifiers", async () => {
-        const file = await defaultFileLoader("../top.bconf", join(root, "a", "main.bconf"));
+        const file = await loadFile("../top.bconf", join(root, "a", "main.bconf"));
 
         expect(file.id).toBe(join(root, "top.bconf"));
         expect(file.source).toStrictEqual(Buffer.from("z = 3\n"));
     });
 
     test("resolves against the working directory without an importing file", async () => {
-        const file = await defaultFileLoader("./package.json");
+        const file = await loadFile("./package.json");
 
         expect(file.id).toBe(resolve(process.cwd(), "package.json"));
         expect(String(file.source)).toMatch(/"name": "bconfjs"/);
@@ -50,28 +50,45 @@ describe("node loader", () => {
         const from = pathToFileURL(join(root, "a", "main.bconf")).href;
         const specifier = pathToFileURL(join(root, "a", "with space.bconf")).href;
 
-        const file = await defaultFileLoader(specifier, from);
+        const file = await loadFile(specifier, from);
 
         expect(file.id).toBe(join(root, "a", "with space.bconf"));
         expect(file.source).toStrictEqual(Buffer.from("s = 1\n"));
     });
 
     test("resolves relative importing paths against the working directory", async () => {
-        const file = await defaultFileLoader("../package.json", "conf/main.bconf");
+        const file = await loadFile("../package.json", "conf/main.bconf");
 
         expect(file.id).toBe(resolve(process.cwd(), "package.json"));
     });
 
     test("rejects missing files", async () => {
-        await expect(
-            defaultFileLoader("./missing.bconf", join(root, "top.bconf")),
-        ).rejects.toMatchObject({
+        await expect(loadFile("./missing.bconf", join(root, "top.bconf"))).rejects.toMatchObject({
             code: "ENOENT",
         });
     });
+
+    test("never fetches, even for an optional import", async () => {
+        const requested = stubFetch(() => new Response("a = 1"));
+        const url = "https://example.com/a.bconf";
+        const denied = {
+            code: "eval.invalid-import",
+            reason: `Cannot load \`${url}\`: remote files are not allowed`,
+        };
+
+        await expect(bconf.load(url, { loadFile })).rejects.toMatchObject(denied);
+        await expect(
+            bconf.parse(`\n...@import "${url}" { optional }`, { loadFile }),
+        ).rejects.toMatchObject({ ...denied, loc: { row: 2, col: 4 } });
+        await expect(loadFile("./a.bconf", "https://example.com/main.bconf")).rejects.toMatchObject(
+            { code: "eval.invalid-import" },
+        );
+        expect(requested).toStrictEqual([]);
+        vi.unstubAllGlobals();
+    });
 });
 
-describe("remote files", () => {
+describe("loadFileOrUrl", () => {
     const files: Record<string, string> = {
         "/config/main.bconf": '...@import "./shared/base.bconf"\n...@import "/root.bconf"',
         "/config/shared/base.bconf": '...@import "../colors.bconf"\nbase = true',
@@ -113,7 +130,7 @@ describe("remote files", () => {
     test("a local document imports a remote file, which imports others", async () => {
         const source = `...@import "${origin}/config/main.bconf"`;
 
-        await expect(bconf.parse(source)).resolves.toStrictEqual({
+        await expect(bconf.parse(source, { loadFile: loadFileOrUrl })).resolves.toStrictEqual({
             color: "red",
             base: true,
             root: true,
@@ -123,15 +140,19 @@ describe("remote files", () => {
     test("loads a URL directly", async () => {
         const url = new URL("/root.bconf", origin);
 
-        await expect(bconf.load(url)).resolves.toStrictEqual({ root: true });
-        await expect(defaultFileLoader("./root.bconf", `${origin}/main.bconf`)).resolves.toEqual({
+        await expect(bconf.load(url, { loadFile: loadFileOrUrl })).resolves.toStrictEqual({
+            root: true,
+        });
+        await expect(loadFileOrUrl("./root.bconf", `${origin}/main.bconf`)).resolves.toEqual({
             id: url.href,
             source: new TextEncoder().encode("root = true"),
         });
     });
 
     test("imports resolve from the URL a redirect led to", async () => {
-        await expect(bconf.load(`${origin}/old/main.bconf`)).resolves.toStrictEqual({
+        await expect(
+            bconf.load(`${origin}/old/main.bconf`, { loadFile: loadFileOrUrl }),
+        ).resolves.toStrictEqual({
             color: "red",
             base: true,
             root: true,
@@ -139,46 +160,41 @@ describe("remote files", () => {
     });
 
     test("detects a file that imports itself through a redirect", async () => {
-        await expect(bconf.load(`${origin}/loop.bconf`)).rejects.toMatchObject({
+        await expect(
+            bconf.load(`${origin}/loop.bconf`, { loadFile: loadFileOrUrl }),
+        ).rejects.toMatchObject({
             code: "eval.circular-file",
         });
     });
 
     test("rejects error responses", async () => {
-        await expect(bconf.load(`${origin}/missing.bconf`)).rejects.toThrow(/status 404/);
+        await expect(
+            bconf.load(`${origin}/missing.bconf`, { loadFile: loadFileOrUrl }),
+        ).rejects.toThrow(/status 404/);
     });
 
     test("an optional import ignores a 404 response", async () => {
         const source = `...@import "${origin}/missing.bconf" { optional }\nkept = true`;
 
-        await expect(bconf.parse(source)).resolves.toStrictEqual({ kept: true });
+        await expect(bconf.parse(source, { loadFile: loadFileOrUrl })).resolves.toStrictEqual({
+            kept: true,
+        });
     });
 
     test("a remote file cannot read from disk", async () => {
-        await expect(bconf.load(`${origin}/local.bconf`)).rejects.toMatchObject({
+        await expect(
+            bconf.load(`${origin}/local.bconf`, { loadFile: loadFileOrUrl }),
+        ).rejects.toMatchObject({
             code: "eval.invalid-import",
         });
-        await expect(defaultFileLoader(import.meta.url, `${origin}/main.bconf`)).rejects.toThrow(
+        await expect(loadFileOrUrl(import.meta.url, `${origin}/main.bconf`)).rejects.toThrow(
             /fetch failed/,
         );
     });
 });
 
-// The browser loader reads globals that only exist in a browser. Its location handling runs in
-// Node because `location` cannot be replaced in a browser window.
-describe("browser loader location handling", () => {
-    let loader: {
-        defaultFileLoader: (specifier: string, from?: string) => Promise<LoadedFile>;
-    };
-
-    beforeAll(async () => {
-        loader = (await import(
-            /* @vite-ignore */ new URL("./default.browser.js", import.meta.url).href
-        )) as {
-            defaultFileLoader: (specifier: string, from?: string) => Promise<LoadedFile>;
-        };
-    });
-
+// These run in Node because `location` cannot be replaced in a browser window.
+describe("loadUrl", () => {
     afterEach(() => {
         Reflect.deleteProperty(globalThis, "location");
         vi.unstubAllGlobals();
@@ -191,7 +207,7 @@ describe("browser loader location handling", () => {
         });
         const requested = stubFetch(() => new Response(""));
 
-        await loader.defaultFileLoader("./b.bconf");
+        await loadUrl("./b.bconf");
 
         expect(requested).toStrictEqual(["https://worker.example/jobs/b.bconf"]);
     });
@@ -199,10 +215,10 @@ describe("browser loader location handling", () => {
     test("resolves absolute URLs without a location", async () => {
         const requested = stubFetch(() => new Response(""));
 
-        const file = await loader.defaultFileLoader("https://example.com/app.bconf");
+        const file = await loadUrl("https://example.com/app.bconf");
 
         expect(requested).toStrictEqual(["https://example.com/app.bconf"]);
         expect(file.id).toBe("https://example.com/app.bconf");
-        await expect(loader.defaultFileLoader("./b.bconf")).rejects.toThrow(/Invalid URL/);
+        await expect(loadUrl("./b.bconf")).rejects.toThrow(/Invalid URL/);
     });
 });

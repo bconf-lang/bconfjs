@@ -41,7 +41,6 @@
  * } from "./types.d.ts"
  */
 
-import { defaultFileLoader } from "#default-loader";
 import { BconfError, formatReason } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
@@ -72,7 +71,7 @@ export class Evaluator {
     /** @type {Record<string, unknown>} */ state;
     /** @type {Logger | undefined} */ logger;
     /** @type {string | undefined} */ #filename;
-    /** @type {FileLoader | null} */ #loadFile;
+    /** @type {FileLoader | undefined} */ #loadFile;
     /** @type {number} */ #maxImportDepth;
     /** @type {Map<string, DocumentNode>} */ #documents = new Map();
 
@@ -84,7 +83,7 @@ export class Evaluator {
         this.state = opts.state ?? {};
         this.logger = opts.logger;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
-        this.#loadFile = opts.loadFile === undefined ? defaultFileLoader : opts.loadFile;
+        this.#loadFile = opts.loadFile ?? undefined;
         this.#maxImportDepth = opts.maxImportDepth ?? DEFAULT_MAX_IMPORT_DEPTH;
     }
 
@@ -139,7 +138,7 @@ export class Evaluator {
         const failure = (code, reason, cause) =>
             new BconfError(code, reason, { loc: node && locate(node.start), filename, cause });
 
-        if (this.#loadFile === null) {
+        if (this.#loadFile === undefined) {
             throw failure(
                 "eval.no-file-loader",
                 `No file loader is configured${specifier ? ` for ${quoteLiteral(specifier)}` : ""}`,
@@ -158,7 +157,10 @@ export class Evaluator {
             file = await this.#loadFile(specifier, filename);
         } catch (error) {
             if (error instanceof BconfError) {
-                throw error;
+                // Without a place of its own, it is about this file, so it is reported at the import.
+                throw error.loc || error.filename
+                    ? error
+                    : failure(error.code, error.reason, error);
             }
 
             if (optional) {

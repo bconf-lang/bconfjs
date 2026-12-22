@@ -3,7 +3,7 @@ import { BconfError } from "../diagnostics/index.js";
 import { evalSource, getRejection, rejectSource } from "../../test/helpers.ts";
 import type { EvaluatorOpts, FileLoader, LoadedFile } from "./types.d.ts";
 
-// Resolves specifiers against the importing file, like the default loader.
+// Resolves specifiers against the importing file, like the loaders in this package.
 function makeResolvingLoader(files: Record<string, string>): FileLoader {
     return (specifier, from) => {
         const id = from === undefined ? specifier : new URL(specifier, `file://${from}`).pathname;
@@ -373,7 +373,7 @@ describe("Built-in directives", () => {
                 expect(error.code).toBe("eval.undefined-variable");
             });
 
-            test("rethrows a BconfError from the loader even when optional", async () => {
+            test("reports a BconfError from the loader at the import, even when optional", async () => {
                 const denied = new BconfError("eval.custom", "Files are not allowed");
                 const error = await getRejection(
                     evalSource('...@import "./blocked.bconf" { optional }', {
@@ -384,9 +384,9 @@ describe("Built-in directives", () => {
                     }),
                 );
 
-                expect(error).toBe(denied);
                 expect(error.code).toBe("eval.custom");
-                expect(error.reason).toBe("Files are not allowed");
+                expect(error.message).toBe("Files are not allowed at /main.bconf:1:4");
+                expect(error.cause).toBe(denied);
             });
 
             test.each([
@@ -399,7 +399,7 @@ describe("Built-in directives", () => {
                 [
                     "no file loader",
                     '...@import "./a.bconf" { optional }',
-                    { loadFile: null },
+                    {},
                     "eval.no-file-loader",
                 ],
                 [
@@ -459,14 +459,6 @@ describe("Built-in directives", () => {
         });
 
         describe("Paths and loading", () => {
-            test("uses the default loader when no loader is provided", async () => {
-                await expect(
-                    evalSource('@import "./base.bconf"', {
-                        filename: "/does-not-exist/main.bconf",
-                    }),
-                ).rejects.toThrow(/Failed to load/);
-            });
-
             test("detects a file that imports the root document", async () => {
                 const files = {
                     "/main.bconf": `...@import "./other.bconf"`,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { Evaluator } from "./evaluator.js";
-import { Parser } from "../parser/parser.js";
+import { Parser } from "../parser/index.js";
 import { evalSource, getRejection, makeLoader, parse } from "../../test/helpers.ts";
 import { directive, int, string, text } from "../../test/nodes.ts";
 import type {

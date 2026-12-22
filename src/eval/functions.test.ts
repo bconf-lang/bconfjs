@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import { BconfError } from "../diagnostics/index.js";
 import { Evaluator } from "./evaluator.js";
 import { ArrayValue, BlockValue, FloatValue, toPlain, typeOf } from "./index.js";
-import { Parser } from "../parser/parser.js";
+import { Parser } from "../parser/index.js";
 import { evalSource, getRejection, makeLoader, parse, rejectSource } from "../../test/helpers.ts";
 import {
     array,

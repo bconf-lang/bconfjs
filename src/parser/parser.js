@@ -1,8 +1,5 @@
 /**
- * @import {
- *   Diagnostic,
- *   RelatedInformation
- * } from "../diagnostics/index.d.ts"
+ * @import {RelatedInformation} from "../diagnostics/index.d.ts"
  * @import {ErrorCode} from "../diagnostics/types.d.ts"
  * @import {
  *   Token,
@@ -12,7 +9,6 @@
  *   ArrayLiteralNode,
  *   AssignmentOperator,
  *   BadExpression,
- *   BadStatement,
  *   BlockLiteralNode,
  *   DirectiveNode,
  *   DocumentNode,
@@ -33,7 +29,6 @@
  *   Container,
  *   List,
  *   NodeType,
- *   ParseResult,
  *   ParserOpts
  * } from "./types.d.ts"
  */
@@ -49,22 +44,9 @@ import { literalKind, readFloat, readInteger } from "../lexer/literals.js";
  * recurse once per level, so without a limit deep input would overflow the stack.
  */
 const DEFAULT_MAX_DEPTH = 256;
-/** How many tokens that were already read are kept before they are freed. */
-const MAX_READ_TOKENS = 1024;
 
 /** @type {Token} */
-const END = { type: "EOF", literal: "", offset: 0 };
-
-/** @type {ReadonlyMap<TokenType, TokenType>} */
-const OPEN_TO_CLOSE = new Map([
-    ["LeftParen", "RightParen"],
-    ["LeftSquareBracket", "RightSquareBracket"],
-    ["LeftCurlyBrace", "RightCurlyBrace"],
-    ["DollarLeftCurlyBrace", "RightCurlyBrace"],
-]);
-
-/** @type {ReadonlySet<TokenType>} */
-const CLOSING = new Set(OPEN_TO_CLOSE.values());
+export const END = { type: "EOF", literal: "", offset: 0 };
 
 /** @type {ReadonlyMap<TokenType, AssignmentOperator>} */
 const OPERATORS = new Map([
@@ -73,10 +55,10 @@ const OPERATORS = new Map([
 ]);
 
 /** @type {ReadonlySet<TokenType>} What can follow the key path of a statement with a value */
-const AFTER_KEY_PATH = new Set(OPERATORS.keys());
+export const AFTER_KEY_PATH = new Set(OPERATORS.keys());
 
 /** @type {ReadonlySet<TokenType>} */
-const KEY_START = new Set([
+export const KEY_START = new Set([
     "Identifier",
     "Integer",
     "Float",
@@ -100,9 +82,6 @@ const NESTING = new Set([
     "TripleSingleQuote",
 ]);
 
-/** @type {ReadonlySet<TokenType>} Tokens that open and close a string. */
-const QUOTES = new Set(["DoubleQuote", "TripleQuote", "SingleQuote", "TripleSingleQuote"]);
-
 /** @type {ReadonlySet<TokenType>} */
 const SPREADABLE = new Set([
     "LeftParen",
@@ -117,13 +96,13 @@ const SPREADABLE = new Set([
 const ARGUMENT_START = new Set([...KEY_START, ...NESTING, "Word"]);
 
 /** @type {ReadonlySet<TokenType>} Recovery stops at these where statements are read */
-const STATEMENT_STOP = new Set(["Newline", "Semicolon", "RightCurlyBrace", "EOF"]);
+export const STATEMENT_STOP = new Set(["Newline", "Semicolon", "RightCurlyBrace", "EOF"]);
 
 /** @type {ReadonlySet<TokenType>} Where a statement can go on if an index has no `]` */
 const AFTER_INDEX = new Set(["RightSquareBracket", ...AFTER_KEY_PATH, ...STATEMENT_STOP]);
 
 /** @type {Container} */
-const DOCUMENT = { name: "document", close: "EOF", expected: "", stop: STATEMENT_STOP };
+export const DOCUMENT = { name: "document", close: "EOF", expected: "", stop: STATEMENT_STOP };
 
 /** @type {Container} */
 const BLOCK = {
@@ -188,55 +167,25 @@ const ESCAPES = new Map([
     ["t", "\t"],
 ]);
 
-/** Parses the source of one document. */
-export class Parser {
-    /** @type {string} */ #source;
-    /** @type {ParserOpts} */ #opts;
-
-    /**
-     * @param {string} source
-     * @param {ParserOpts} [opts]
-     */
-    constructor(source, opts = {}) {
-        this.#source = source;
-        this.#opts = opts;
-    }
-
-    /** @returns {ParseResult} */
-    parse() {
-        const lexer = new Lexer(this.#source, this.#opts);
-        const { document, diagnostics } = readDocument(
-            () => lexer.nextToken(),
-            this.#source,
-            this.#opts,
-        );
-
-        return { document, diagnostics: [...lexer.diagnostics, ...diagnostics] };
-    }
-}
-
 /**
- * Parses tokens that are already read, for tools that need them too.
+ * Parses a document. Throws a `BconfError` on the first error.
  *
- * @param {readonly Token[]} tokens Every token of `source`, in order
  * @param {string} source
  * @param {ParserOpts} [opts]
- * @returns {ParseResult}
+ * @returns {DocumentNode}
  */
-export function parseTokens(tokens, source, opts = {}) {
-    let index = 0;
-    return readDocument(() => tokens[index++] ?? END, source, opts);
+export function parseDocument(source, opts = {}) {
+    const lexer = new Lexer(source, opts);
+    return readDocument(new TokenCursor(() => lexer.nextToken(), source, opts), source, opts);
 }
 
 /**
- * @param {() => Token} nextToken
+ * @param {TokenCursor} cursor
  * @param {string} source
  * @param {ParserOpts} opts
- * @returns {ParseResult}
+ * @returns {DocumentNode}
  */
-function readDocument(nextToken, source, opts) {
-    const { filename, endPositions } = opts;
-    const cursor = new TokenCursor(nextToken, source, opts);
+export function readDocument(cursor, source, { filename, endPositions }) {
     const body = readStatements(cursor, DOCUMENT);
     /** @type {DocumentNode} */
     const document = { type: "doc", body, source, start: 0 };
@@ -249,7 +198,7 @@ function readDocument(nextToken, source, opts) {
         document.filename = String(filename);
     }
 
-    return { document, diagnostics: cursor.diagnostics };
+    return document;
 }
 
 /**
@@ -294,36 +243,46 @@ export function parseKeyPath(source) {
 }
 
 /**
- * A position in the tokens, and what the grammar rules share while they read: the open containers,
- * the depth, and how errors are handled. It knows nothing about the rules themselves.
+ * A position in the tokens, and what the grammar rules share while they read. It throws on the
+ * first error; `RecoveringCursor` continues instead.
  */
-class TokenCursor {
-    /** @type {() => Token} */ #nextToken;
-    /** @type {Token[]} The tokens around the current one */ #tokens = [];
-    /** @type {LineIndex} */ #lines;
+export class TokenCursor {
+    /** @type {() => Token} */ #read;
+    /** @type {Token[]} Tokens after the current one that were already read */ #ahead = [];
+    /** @type {Token | undefined} The token before the current one */ #previous;
+    /** @type {Token | undefined} The current token, once it is read */ #token;
     /** @type {string | undefined} */ #filename;
     /** @type {boolean} */ #endPositions;
-    /** @type {boolean} */ #recover;
-    /** @type {number} */ #pos = 0;
     /** @type {number} */ #end = 0;
-    /** @type {Container[]} Open containers, the current one last */ #containers = [DOCUMENT];
-    /** @type {number | null} */ #lastErrorOffset = null;
+    /** @type {LineIndex} */ #lines;
     /** @type {number} */ maxDepth;
     /** @type {number} How many values the current one is nested in */ depth = 0;
-    /** @type {Diagnostic[]} */ diagnostics = [];
 
     /**
-     * @param {() => Token} nextToken
+     * @param {() => Token} read
      * @param {string} source Source of the tokens
      * @param {ParserOpts} [opts]
      */
-    constructor(nextToken, source, opts = {}) {
-        this.#nextToken = nextToken;
+    constructor(read, source, opts = {}) {
+        this.#read = read;
         this.#lines = new LineIndex(source);
-        this.#recover = opts.recover ?? false;
         this.#endPositions = opts.endPositions ?? false;
         this.maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH;
         this.#filename = opts.filename === undefined ? undefined : String(opts.filename);
+    }
+
+    /** @returns {Token} */
+    #next() {
+        const token = this.#read();
+        if (token.type === "Illegal") {
+            this.illegal(token);
+        }
+        return token;
+    }
+
+    /** @param {Token} token An illegal token from `parseTokens`; a lexer throws instead */
+    illegal(token) {
+        this.raise(token, "syntax.unexpected", `Unexpected ${describeToken(token)}`);
     }
 
     /**
@@ -331,48 +290,32 @@ class TokenCursor {
      * @returns {Token}
      */
     peek(offset = 0) {
-        return this.#at(this.#pos + offset);
-    }
-
-    /**
-     * @param {number} index
-     * @returns {Token}
-     */
-    #at(index) {
-        while (index >= this.#tokens.length) {
-            if (this.#tokens.at(-1)?.type === "EOF") {
+        // Read as late as possible, so that an error in a token never hides one before it.
+        const token = (this.#token ??= this.#next());
+        if (offset === 0) {
+            return token;
+        }
+        while (this.#ahead.length < offset) {
+            const last = this.#ahead.at(-1) ?? token;
+            if (last.type === "EOF") {
                 return END;
             }
-
-            const token = this.#nextToken();
-            this.#tokens.push(token);
-
-            // A lexer that does not recover throws instead, so these come from `parseTokens`.
-            if (token.type === "Illegal" && !this.#recover) {
-                this.raise(token, "syntax.unexpected", `Unexpected ${describeToken(token)}`);
-            }
+            this.#ahead.push(this.#next());
         }
-
-        return /** @type {Token} */ (this.#tokens[index]);
+        return /** @type {Token} */ (this.#ahead[offset - 1]);
     }
 
     /** @returns {Token} */
     advance() {
         const token = this.peek();
         if (token.type !== "EOF") {
-            this.#pos++;
-
-            // Nothing looks back further than one token, so the ones before that can be freed.
-            if (this.#pos > MAX_READ_TOKENS) {
-                this.#tokens = this.#tokens.slice(this.#pos - 1);
-                this.#pos = 1;
-            }
+            this.#previous = token;
+            this.#token = this.#ahead.shift();
 
             if (this.#endPositions && token.type !== "Newline" && token.type !== "Comment") {
                 this.#end = token.offset + token.literal.length;
             }
         }
-
         return token;
     }
 
@@ -383,23 +326,20 @@ class TokenCursor {
      */
     skipLines() {
         let newline = false;
-
         while (true) {
             const { type } = this.peek();
-
             if (type === "Newline") {
                 newline = true;
             } else if (type !== "Comment") {
                 return newline;
             }
-
             this.advance();
         }
     }
 
     /** @returns {boolean} Whether whitespace comes before the current token. */
     isAfterGap() {
-        const previous = this.#tokens[this.#pos - 1];
+        const previous = this.#previous;
         return (
             previous !== undefined && this.peek().offset > previous.offset + previous.literal.length
         );
@@ -407,7 +347,7 @@ class TokenCursor {
 
     /** @returns {boolean} Whether the current token is the first one on its line. */
     isFirstOnLine() {
-        return this.#tokens[this.#pos - 1]?.type === "Newline";
+        return this.#previous?.type === "Newline";
     }
 
     /**
@@ -424,26 +364,35 @@ class TokenCursor {
             this.#end = Math.max(node.start, this.#end);
             node.end = this.#end;
         }
-
         return node;
     }
 
-    /** @returns {Container} */
-    get #current() {
-        return /** @type {Container} */ (this.#containers[this.#containers.length - 1]);
-    }
+    /**
+     * Opens a container. Only recovery needs to know which ones are open.
+     *
+     * @param {Container} _container
+     */
+    enter(_container) {}
 
-    /** @param {Container} container */
-    enter(container) {
-        this.#containers.push(container);
-    }
+    leave() {}
 
-    leave() {
-        this.#containers.pop();
+    /**
+     * @param {{ offset: number }} token
+     * @param {ErrorCode} code
+     * @param {string} reason Location-free description of the problem
+     * @param {RelatedInformation[]} [related]
+     * @returns {BconfError}
+     */
+    error(token, code, reason, related) {
+        return new BconfError(code, reason, {
+            loc: this.#lines.locationAt(token.offset),
+            filename: this.#filename,
+            related,
+        });
     }
 
     /**
-     * Reports an error. Throws it unless the parser recovers.
+     * Reports an error.
      *
      * @param {{ offset: number }} token
      * @param {ErrorCode} code
@@ -451,38 +400,20 @@ class TokenCursor {
      * @param {RelatedInformation[]} [related]
      */
     raise(token, code, reason, related) {
-        const error = new BconfError(code, reason, {
-            loc: this.#lines.locationAt(token.offset),
-            filename: this.#filename,
-            related,
-        });
-
-        if (!this.#recover) {
-            throw error;
-        }
-
-        this.#lastErrorOffset = token.offset;
-        this.diagnostics.push(error.toDiagnostic());
+        throw this.error(token, code, reason, related);
     }
 
     /**
-     * Reports an error at the current token, then skips to where the container can continue.
+     * Reports an error at the current token. Recovery skips to where the container can continue.
      *
      * @param {ErrorCode} code
      * @param {string} reason Location-free description of the problem
      * @param {RelatedInformation[]} [related]
-     * @param {ReadonlySet<TokenType>} [stop]
+     * @param {ReadonlySet<TokenType>} [_stop]
      * @returns {BadExpression}
      */
-    fail(code, reason, related, stop) {
-        const token = this.peek();
-
-        // The lexer already reported an illegal token.
-        if (token.type !== "Illegal") {
-            this.raise(token, code, reason, related);
-        }
-
-        return this.skip({ type: "badExpression", start: token.offset }, stop);
+    fail(code, reason, related, _stop) {
+        throw this.error(this.peek(), code, reason, related);
     }
 
     /**
@@ -533,159 +464,12 @@ class TokenCursor {
 
     /** @returns {boolean} Whether the last error is at the current token. */
     isReported() {
-        return this.#lastErrorOffset === this.peek().offset;
-    }
-
-    /**
-     * Whether the current token cannot belong to the current container: it closes one around it, or
-     * starts a statement on its own line. Only recovery gets this far, other errors are thrown.
-     *
-     * @returns {boolean}
-     */
-    isOutside() {
-        const { type } = this.peek();
-        const { close, stop } = this.#current;
-        return (
-            this.#recover &&
-            ((type !== close && this.#closesOuter(type)) ||
-                (stop !== STATEMENT_STOP && this.#startsStatement()))
-        );
-    }
-
-    /**
-     * @param {TokenType} type
-     * @returns {boolean} Whether a container around the current one is waiting for `type`
-     */
-    #closesOuter(type) {
-        return (
-            CLOSING.has(type) &&
-            this.#containers.some(
-                ({ close }, index) => close === type && index < this.#containers.length - 1,
-            )
-        );
-    }
-
-    /**
-     * Whether the current token is the first on its line and starts a key-value statement: a key,
-     * any `.key` or `[...]` parts, then an operator or a block.
-     *
-     * @returns {boolean}
-     */
-    #startsStatement() {
-        if (!this.isFirstOnLine()) {
-            return false;
-        }
-
-        let index = this.#pos;
-
-        while (index !== -1 && KEY_START.has(this.#typeAt(index))) {
-            index = this.#skipBalanced(index);
-
-            while (index !== -1 && this.#typeAt(index) === "LeftSquareBracket") {
-                index = this.#skipBalanced(index);
-            }
-
-            if (index === -1 || this.#typeAt(index) !== "Dot") {
-                return index !== -1 && AFTER_KEY_PATH.has(this.#typeAt(index));
-            }
-
-            index++;
-        }
-
         return false;
     }
 
-    /**
-     * @param {number} index
-     * @returns {TokenType}
-     */
-    #typeAt(index) {
-        return this.#at(index).type;
-    }
-
-    /**
-     * Returns the index after the token at `index` and everything up to its closing token, or `-1`
-     * if that is not on the same line. Looking no further keeps recovery linear when many
-     * containers are left open.
-     *
-     * @param {number} index
-     * @returns {number}
-     */
-    #skipBalanced(index) {
-        /** @type {TokenType[]} */
-        const expected = [];
-
-        for (let i = index; ; i++) {
-            const type = this.#typeAt(i);
-
-            if (type === "Newline" || type === "EOF") {
-                return -1;
-            }
-
-            if (type === expected.at(-1)) {
-                expected.pop();
-            } else if (QUOTES.has(type)) {
-                expected.push(type);
-            } else {
-                const close = OPEN_TO_CLOSE.get(type);
-                if (close !== undefined) {
-                    expected.push(close);
-                }
-            }
-
-            if (expected.length === 0) {
-                return i + 1;
-            }
-        }
-    }
-
-    /**
-     * Skips to the next token the current container can continue from.
-     *
-     * @template {BadExpression | BadStatement} T
-     * @param {T} bad Node for the skipped tokens
-     * @param {ReadonlySet<TokenType>} [stop]
-     * @returns {T}
-     */
-    skip(bad, stop = this.#current.stop) {
-        /** @type {TokenType[]} */
-        const expected = [];
-        // How often each closer is in `expected`, so a mismatched one needs no search.
-        /** @type {Map<TokenType | undefined, number>} */
-        const counts = new Map();
-
-        while (true) {
-            const { type } = this.peek();
-
-            if (type === "EOF" || (expected.length === 0 && stop.has(type))) {
-                break;
-            }
-
-            const close = OPEN_TO_CLOSE.get(type);
-            if (close !== undefined) {
-                if (expected.length === 0 && this.#startsStatement()) {
-                    break;
-                }
-                expected.push(close);
-                counts.set(close, (counts.get(close) ?? 0) + 1);
-            } else if ((counts.get(type) ?? 0) > 0) {
-                // A matching closer also closes everything left open inside it.
-                let closed;
-                do {
-                    closed = expected.pop();
-                    counts.set(closed, (counts.get(closed) ?? 0) - 1);
-                } while (closed !== type);
-            } else if (
-                this.#closesOuter(type) ||
-                (expected.at(-1) !== "RightCurlyBrace" && this.#startsStatement())
-            ) {
-                break;
-            }
-
-            this.advance();
-        }
-
-        return this.finish(bad);
+    /** @returns {boolean} Whether recovery decided that the current token is in an outer container. */
+    isOutside() {
+        return false;
     }
 }
 

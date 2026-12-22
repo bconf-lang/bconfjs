@@ -1,1 +1,1 @@
-export { Parser, parseTokens } from "./parser.js";
+export { Parser, parseTokens } from "./recovery.js";

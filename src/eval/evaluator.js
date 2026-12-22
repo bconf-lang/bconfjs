@@ -17,7 +17,7 @@ import { defaultFileLoader } from "#default-loader";
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { Parser } from "../parser/parser.js";
+import { parseDocument } from "../parser/parser.js";
 import { builtinDirectives, builtinModifiers } from "./builtins.js";
 import { evaluateStatements } from "./evaluate.js";
 import { normalizeDirective } from "./functions.js";
@@ -193,7 +193,7 @@ export class Evaluator {
 
         let document = this.#documents.get(file.id);
         if (document?.source !== text) {
-            ({ document } = new Parser(text, { filename: file.id }).parse());
+            document = parseDocument(text, { filename: file.id });
             this.#documents.set(file.id, document);
         }
 

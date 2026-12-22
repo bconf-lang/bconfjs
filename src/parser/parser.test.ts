@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { Lexer } from "../lexer/lexer.js";
-import { Parser, parseTokens } from "./parser.js";
+import { Parser, parseTokens } from "./index.js";
 import { getThrown, parse, parseRecovering } from "../../test/helpers.ts";
 import {
     array,
@@ -86,6 +86,13 @@ describe("Documents", () => {
 });
 
 describe("Parser API", () => {
+    test.each([
+        ["y = [1e999 ~]", "syntax.number-out-of-range"],
+        ["''\u0001", "syntax.empty-key"],
+    ])("reports the first of two errors in %j", (source, code) => {
+        expect(getThrown(() => new Parser(source).parse()).code).toBe(code);
+    });
+
     test("throws by default and collects diagnostics with recover", () => {
         expect(() => new Parser("value = ").parse()).toThrow(/Expected a value/);
 

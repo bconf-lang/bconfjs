@@ -1,5 +1,8 @@
 /** @import {Token} from "../lexer/index.d.ts" */
 
+/** @type {Record<string, string>} */
+const ESCAPES = { "\\": "\\\\", "`": "\\`", "\n": "\\n", "\r": "\\r", "\t": "\\t" };
+
 /**
  * Escapes a literal so it can be embedded in a single-line error message without introducing
  * newlines, control characters, or backticks.
@@ -8,38 +11,27 @@
  * @returns {string}
  */
 export function quoteLiteral(value) {
-    let escaped = "";
-
-    for (const char of String(value)) {
-        switch (char) {
-            case "\\":
-                escaped += "\\\\";
-                break;
-            case "`":
-                escaped += "\\`";
-                break;
-            case "\n":
-                escaped += "\\n";
-                break;
-            case "\r":
-                escaped += "\\r";
-                break;
-            case "\t":
-                escaped += "\\t";
-                break;
-            default: {
-                const codePoint = char.codePointAt(0) ?? 0;
-                if (codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f)) {
-                    escaped += `\\u${codePoint.toString(16).padStart(4, "0")}`;
-                } else {
-                    escaped += char;
-                }
-            }
-        }
-    }
-
+    const escaped = String(value).replaceAll(
+        // oxlint-disable-next-line no-control-regex -- these are what it escapes
+        /[\\`\u0000-\u001f\u007f-\u009f]/g,
+        (char) => ESCAPES[char] ?? `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
     return `\`${escaped}\``;
 }
+
+/** @type {Partial<Record<Token["type"], string>>} What comes before the text of a token */
+const TOKEN_LABELS = {
+    Illegal: "illegal character ",
+    Text: "text ",
+    EscapeSequence: "escape sequence ",
+    Identifier: "identifier ",
+    Word: "word ",
+    Variable: "variable ",
+    Directive: "directive ",
+    Boolean: "boolean ",
+    Integer: "number ",
+    Float: "number ",
+};
 
 /**
  * Turns a token into a human-readable fragment for error messages.
@@ -47,42 +39,23 @@ export function quoteLiteral(value) {
  * @param {Token} token
  * @returns {string}
  */
-export function describeToken(token) {
-    switch (token.type) {
+export function describeToken({ type, literal }) {
+    switch (type) {
         case "EOF":
             return "end of input";
-        case "Illegal":
-            return `illegal character ${quoteLiteral(token.literal)}`;
         case "Newline":
             return "a newline";
-        case "Text":
-            return `text ${quoteLiteral(token.literal)}`;
         case "Comment":
             return "a comment";
+        case "Null":
+            return "null";
         case "DoubleQuote":
         case "TripleQuote":
         case "SingleQuote":
         case "TripleSingleQuote":
             return "a string";
-        case "EscapeSequence":
-            return `escape sequence ${quoteLiteral(token.literal)}`;
-        case "Identifier":
-            return `identifier ${quoteLiteral(token.literal)}`;
-        case "Word":
-            return `word ${quoteLiteral(token.literal)}`;
-        case "Variable":
-            return `variable ${quoteLiteral(token.literal)}`;
-        case "Directive":
-            return `directive ${quoteLiteral(token.literal)}`;
-        case "Boolean":
-            return `boolean ${quoteLiteral(token.literal)}`;
-        case "Null":
-            return "null";
-        case "Integer":
-        case "Float":
-            return `number ${quoteLiteral(token.literal)}`;
         default:
-            return quoteLiteral(token.literal);
+            return `${TOKEN_LABELS[type] ?? ""}${quoteLiteral(literal)}`;
     }
 }
 

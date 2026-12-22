@@ -4,55 +4,43 @@
  *   LexerOpts,
  *   Quote,
  *   Token,
- *   TokenizeResult
+ *   TokenizeResult,
+ *   TokenType
  * } from "./types.d.ts"
  */
 
 import { BconfError } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { endsWord, isIdentifierChar, isWordStart, literalKind, wordEnd } from "./utils.js";
+import { literalKind } from "./literals.js";
 
-const EOF = -1;
+// The grammar of everything longer than a punctuation mark. Each one matches at `lastIndex`.
+const SPACE = /[ \t]+/y;
+const IDENTIFIER =
+    /(?:[!%&*+\-0-9A-Z^_a-z~]|(?![\p{White_Space}\p{Default_Ignorable_Code_Point}])[\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}])+/uy;
+const WORD =
+    /(?!@|=|\?=|\.\.\.|\/\/)(?:[!#%&*+\-./0-9:<>?@A-Z^_a-z~]|=(?!>)|(?![\p{White_Space}\p{Default_Ignorable_Code_Point}])[\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}])+/uy;
+const WORD_END = /$|[ \t\n,;)\]}|]|\r\n|=>/y;
+const COMMENT = /[\t -~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]+/uy;
+const ESCAPE = /\\(?:u[\da-fA-F]{0,4}|U[\da-fA-F]{0,8}|\r\n|[^])?/uy;
 
-/**
- * @param {string} s
- * @returns {number}
- */
-const cp = (s) => /** @type {number} */ (s.codePointAt(0));
-const Char = Object.freeze({
-    Tab: cp("\t"),
-    LF: cp("\n"),
-    CR: cp("\r"),
-    Space: cp(" "),
-    Equals: cp("="),
-    Question: cp("?"),
-    GreaterThan: cp(">"),
-    Dot: cp("."),
-    Comma: cp(","),
-    Pipe: cp("|"),
-    Semicolon: cp(";"),
-    LCurlyBrace: cp("{"),
-    RCurlyBrace: cp("}"),
-    LSquareBracket: cp("["),
-    RSquareBracket: cp("]"),
-    LParen: cp("("),
-    RParen: cp(")"),
-    DQuote: cp('"'),
-    SingleQuote: cp("'"),
-    Dollar: cp("$"),
-    At: cp("@"),
-    ForwardSlash: cp("/"),
-    Backslash: cp("\\"),
+/** The text between the escapes and embedded values of each kind of string. */
+const TEXT = {
+    DoubleQuote: /(?:[ !#%-[\]-~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]|\$(?!\{))+/uy,
+    TripleQuote: /(?:[\t\n !#%-[\]-~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]|\r\n|\$(?!\{))+/uy,
+    SingleQuote: /[ -&(-~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]+/uy,
+    TripleSingleQuote: /(?:[\t\n -&(-~\u{A0}-\u{D7FF}\u{E000}-\u{10FFFF}]|\r\n|'(?!''))+/uy,
+};
 
-    LowercaseB: cp("b"),
-    LowercaseF: cp("f"),
-    LowercaseN: cp("n"),
-    LowercaseR: cp("r"),
-    LowercaseT: cp("t"),
-    LowercaseU: cp("u"),
-    UppercaseU: cp("U"),
-});
+const QUOTES = {
+    DoubleQuote: '"',
+    TripleQuote: '"""',
+    SingleQuote: "'",
+    TripleSingleQuote: "'''",
+};
+
+/** @type {Record<string, TokenType>} */
+const LITERALS = { boolean: "Boolean", null: "Null", int: "Integer", float: "Float" };
 
 export class Lexer {
     /** @type {string} */ #input;
@@ -86,31 +74,49 @@ export class Lexer {
         return [...this.#diagnostics];
     }
 
-    /**
-     * @param {number} offset
-     * @returns {number}
-     */
-    #peek(offset = 0) {
-        return this.#input.codePointAt(this.#offset + offset) ?? EOF;
+    /** @returns {TokenizeResult} */
+    tokenize() {
+        /** @type {Token[]} */
+        const tokens = [];
+        do {
+            tokens.push(this.nextToken());
+        } while (tokens.at(-1)?.type !== "EOF");
+        return { tokens, diagnostics: this.diagnostics };
     }
 
-    /** @returns {number} */
-    #advance() {
-        let codepoint = this.#input.codePointAt(this.#offset);
-        if (codepoint === undefined) {
-            return EOF;
+    /** @returns {Token} */
+    nextToken() {
+        const context = this.#context;
+        if (context === null) {
+            return this.#readToken();
         }
+        return context === "Arguments" ? this.#readArgument() : this.#readString(context);
+    }
 
-        const units = codepoint > 0xffff ? 2 : 1;
-        this.#offset += units;
-
-        // Normalizing CRLF newlines to just LF
-        if (codepoint === Char.CR && this.#peek() === Char.LF) {
-            this.#offset++;
-            codepoint = Char.LF;
+    /**
+     * Reads what a pattern matches at the current offset.
+     *
+     * @param {RegExp} pattern
+     * @returns {boolean}
+     */
+    #skip(pattern) {
+        pattern.lastIndex = this.#offset;
+        if (!pattern.test(this.#input)) {
+            return false;
         }
+        this.#offset = pattern.lastIndex;
+        return true;
+    }
 
-        return codepoint;
+    /**
+     * Creates the token between `offset` and the current offset.
+     *
+     * @param {TokenType} type
+     * @param {number} offset
+     * @returns {Token}
+     */
+    #token(type, offset) {
+        return { type, literal: this.#input.slice(offset, this.#offset), offset };
     }
 
     /**
@@ -120,9 +126,8 @@ export class Lexer {
      * @returns {Token}
      */
     #illegal(literal, offset, reason) {
-        const loc = this.#lines.locationAt(offset);
         const error = new BconfError("syntax.unexpected", reason, {
-            loc,
+            loc: this.#lines.locationAt(offset),
             filename: this.#filename,
         });
 
@@ -135,14 +140,17 @@ export class Lexer {
     }
 
     /**
-     * @param {string} character
+     * Reads a character that is not allowed here.
+     *
      * @param {number} offset
-     * @param {"string" | "comment"} [context]
+     * @param {string} [place]
      * @returns {Token}
      */
-    #unexpected(character, offset, context) {
-        const place = context === undefined ? "" : ` in a ${context}`;
-
+    #unexpected(offset, place = "") {
+        const character = this.#input.startsWith("\r\n", offset)
+            ? "\r\n"
+            : String.fromCodePoint(this.#input.codePointAt(offset) ?? 0);
+        this.#offset = offset + character.length;
         return this.#illegal(
             character,
             offset,
@@ -168,137 +176,33 @@ export class Lexer {
     }
 
     /**
-     * @param {number} codepoint
-     * @param {Quote} delim
-     * @returns {boolean}
-     */
-    #atStringDelimiter(codepoint, delim) {
-        const quote =
-            delim === "DoubleQuote" || delim === "TripleQuote" ? Char.DQuote : Char.SingleQuote;
-
-        if (codepoint !== quote) {
-            return false;
-        }
-
-        return (
-            delim === "DoubleQuote" ||
-            delim === "SingleQuote" ||
-            (this.#peek(1) === quote && this.#peek(2) === quote)
-        );
-    }
-
-    /** @param {number} max */
-    #readHexDigits(max) {
-        for (let i = 0; i < max; i++) {
-            if (!isHexDigit(this.#peek())) {
-                break;
-            }
-            this.#advance();
-        }
-    }
-
-    /** @returns {Token} */
-    #readEscapeSequence() {
-        const offset = this.#offset;
-        this.#advance(); // Consume \
-
-        switch (this.#peek()) {
-            case Char.LowercaseU:
-                this.#advance();
-                this.#readHexDigits(4);
-                break;
-            case Char.UppercaseU:
-                this.#advance();
-                this.#readHexDigits(8);
-                break;
-            case EOF:
-                // Nothing left to consume so leave the token as just `\`.
-                break;
-            default:
-                this.#advance();
-                break;
-        }
-
-        const lit = this.#input.slice(offset, this.#offset);
-        return { type: "EscapeSequence", literal: lit, offset };
-    }
-
-    /**
-     * @param {Quote} delim
+     * @param {Quote} quote
      * @returns {Token}
      */
-    #readString(delim) {
+    #readString(quote) {
+        const input = this.#input;
         const offset = this.#offset;
-        const isMulti = delim === "TripleQuote" || delim === "TripleSingleQuote";
-        const isRaw = delim === "SingleQuote" || delim === "TripleSingleQuote";
 
-        while (true) {
-            const char = this.#peek();
-            if (this.#atStringDelimiter(char, delim) || char === EOF) {
-                // There is no text left before the end, so there is no empty text token either.
-                if (this.#offset === offset) {
-                    return this.#readToken();
-                }
+        if (this.#skip(TEXT[quote])) {
+            return this.#token("Text", offset);
+        }
 
-                break;
+        if (offset === input.length || input.startsWith(QUOTES[quote], offset)) {
+            return this.#readToken();
+        }
+
+        if (quote === "DoubleQuote" || quote === "TripleQuote") {
+            if (this.#skip(ESCAPE)) {
+                return this.#token("EscapeSequence", offset);
             }
-
-            if (!isRaw && char === Char.Backslash) {
-                if (this.#offset > offset) {
-                    break;
-                }
-
-                return this.#readEscapeSequence();
-            }
-
-            // Need to allow for bare $ (or at least ones that arent for embedded values)
-            if (!isRaw && char === Char.Dollar && this.#peek(1) === Char.LCurlyBrace) {
-                if (this.#offset > offset) {
-                    break;
-                }
-
+            if (input.startsWith("${", offset)) {
                 this.#enter(null);
-                this.#advance();
-                this.#advance();
-                return { type: "DollarLeftCurlyBrace", literal: "${", offset };
+                this.#offset += 2;
+                return this.#token("DollarLeftCurlyBrace", offset);
             }
-
-            if (isMulti && char === Char.CR && this.#peek(1) === Char.LF) {
-                this.#advance();
-                continue;
-            }
-
-            if (!isAllowedStringChar(char, delim)) {
-                if (this.#offset > offset) {
-                    break;
-                }
-
-                this.#advance();
-                const lit = this.#input.slice(offset, this.#offset);
-                return this.#unexpected(lit, offset, "string");
-            }
-
-            this.#advance();
         }
 
-        const lit = this.#input.slice(offset, this.#offset);
-        return { type: "Text", literal: lit, offset };
-    }
-
-    /**
-     * @param {number} codepoint
-     * @returns {boolean}
-     */
-    #isNewline(codepoint) {
-        if (codepoint === Char.LF) {
-            return true;
-        }
-
-        if (codepoint === Char.CR && this.#peek(1) === Char.LF) {
-            return true;
-        }
-
-        return false;
+        return this.#unexpected(offset, " in a string");
     }
 
     /**
@@ -306,213 +210,153 @@ export class Lexer {
      * @returns {Token}
      */
     #readComment(offset) {
-        let char = this.#peek();
+        const input = this.#input;
 
-        while (char !== EOF && !this.#isNewline(char)) {
-            const start = this.#offset;
-            this.#advance();
-
-            if (!isAllowedCommentChar(char)) {
-                const literal = this.#input.slice(start, this.#offset);
-                this.#unexpected(literal, start, "comment");
-            }
-
-            char = this.#peek();
-        }
-
-        return { type: "Comment", literal: this.#input.slice(offset, this.#offset), offset };
-    }
-
-    /** @returns {string} */
-    #readIdentifier() {
-        const start = this.#offset;
-        let char = this.#peek();
-        while (isIdentifierChar(char)) {
-            this.#offset += char > 0xffff ? 2 : 1;
-            char = this.#peek();
-        }
-
-        return this.#input.slice(start, this.#offset);
-    }
-
-    #skipWhitespace() {
         while (true) {
-            const char = this.#peek();
-            if (char !== Char.Space && char !== Char.Tab) {
-                break;
+            this.#skip(COMMENT);
+            const at = this.#offset;
+            if (at === input.length || input[at] === "\n" || input.startsWith("\r\n", at)) {
+                return this.#token("Comment", offset);
             }
-
-            this.#advance();
+            this.#unexpected(at, " in a comment");
         }
     }
 
     /** @returns {Token} */
     #readToken() {
-        this.#skipWhitespace();
-        const offset = this.#offset;
-
-        if (isIdentifierChar(this.#peek())) {
-            const ident = this.#readIdentifier();
-            switch (literalKind(ident)) {
-                case "boolean":
-                    return { type: "Boolean", literal: ident, offset };
-                case "null":
-                    return { type: "Null", literal: ident, offset };
-                case "int":
-                    return { type: "Integer", literal: ident, offset };
-                case "float":
-                    return { type: "Float", literal: ident, offset };
-                case undefined:
-                    break;
-            }
-
-            return { type: "Identifier", literal: ident, offset };
+        const input = this.#input;
+        let offset = this.#offset;
+        while (input[offset] === " " || input[offset] === "\t") {
+            offset += 1;
         }
 
-        const char = this.#advance();
-
-        switch (char) {
-            case EOF:
+        this.#offset = offset + 1;
+        switch (input[offset]) {
+            case undefined:
+                this.#offset = offset;
                 this.#leaveArguments();
-                return { type: "EOF", literal: "", offset };
+                return this.#token("EOF", offset);
 
-            // Operators
-            case Char.Equals:
+            case "=":
                 this.#leaveArguments();
-                if (this.#peek() === Char.GreaterThan) {
-                    this.#advance();
-                    return { type: "Arrow", literal: "=>", offset };
+                if (input[offset + 1] === ">") {
+                    this.#offset += 1;
+                    return this.#token("Arrow", offset);
                 }
-                return { type: "AssignOp", literal: "=", offset };
-            case Char.Question:
-                if (this.#peek() === Char.Equals) {
-                    this.#advance();
+                return this.#token("AssignOp", offset);
+            case "?":
+                if (input[offset + 1] === "=") {
+                    this.#offset += 1;
                     this.#leaveArguments();
-                    return { type: "ConditionalAssignmentOp", literal: "?=", offset };
+                    return this.#token("ConditionalAssignmentOp", offset);
                 }
-                return this.#unexpected("?", offset);
+                break;
 
-            // Delimiters
-            case Char.LF:
+            case "\r":
+                if (input[offset + 1] !== "\n") {
+                    break;
+                }
+                this.#offset += 1;
                 this.#leaveArguments();
-                return {
-                    type: "Newline",
-                    literal: this.#input.slice(offset, this.#offset),
-                    offset,
-                };
-            case Char.Semicolon:
+                return this.#token("Newline", offset);
+            case "\n":
                 this.#leaveArguments();
-                return { type: "Semicolon", literal: ";", offset };
-            case Char.Comma:
+                return this.#token("Newline", offset);
+            case ";":
                 this.#leaveArguments();
-                return { type: "Comma", literal: ",", offset };
-            case Char.Pipe:
+                return this.#token("Semicolon", offset);
+            case ",":
                 this.#leaveArguments();
-                return { type: "Pipe", literal: "|", offset };
+                return this.#token("Comma", offset);
+            case "|":
+                this.#leaveArguments();
+                return this.#token("Pipe", offset);
 
-            case Char.LCurlyBrace:
-                // Always pushing a default context when encountering blocks to account for deeply
-                // nested blocks inside embedded values. Since a default context is pushed on top of
-                // the string context when tokenizing embedded values, without this additional context,
-                // encountering the first `}` will treat the remaining characters as string content and
-                // not the correct tokens.
-                //
-                // eg. `"${mod({ foo = bar })} string` this has a modifier which has a block as the argument. Without
-                // this additional context, the closing brace for the block is treated as the closing brace
-                // as the embedded value, so `)} string` becomes the remaining string content and not ` string`
+            // A bracket opens a context of its own, so that the one that closes it also returns to
+            // the string that an embedded value is in, and not one inside the value.
+            case "{":
                 this.#enter(null);
-                return { type: "LeftCurlyBrace", literal: "{", offset };
-            case Char.RCurlyBrace:
-                // Always popping here to account for the end of embedded values in strings and blocks
+                return this.#token("LeftCurlyBrace", offset);
+            case "[":
+                this.#enter(null);
+                return this.#token("LeftSquareBracket", offset);
+            case "(":
+                this.#enter(null);
+                return this.#token("LeftParen", offset);
+            case "}":
                 this.#leaveArguments();
                 this.#leave();
-                return { type: "RightCurlyBrace", literal: "}", offset };
-            case Char.LSquareBracket:
-                this.#enter(null);
-                return { type: "LeftSquareBracket", literal: "[", offset };
-            case Char.RSquareBracket:
+                return this.#token("RightCurlyBrace", offset);
+            case "]":
                 this.#leaveArguments();
                 this.#leave();
-                return { type: "RightSquareBracket", literal: "]", offset };
-            case Char.LParen:
-                this.#enter(null);
-                return { type: "LeftParen", literal: "(", offset };
-            case Char.RParen:
+                return this.#token("RightSquareBracket", offset);
+            case ")":
                 this.#leaveArguments();
                 this.#leave();
-                return { type: "RightParen", literal: ")", offset };
-            case Char.ForwardSlash:
-                if (this.#peek() === Char.ForwardSlash) {
+                return this.#token("RightParen", offset);
+
+            case "/":
+                if (input[offset + 1] === "/") {
                     return this.#readComment(offset);
                 }
-                return this.#unexpected("/", offset);
+                break;
 
-            case Char.DQuote: {
-                const isTriple = this.#peek() === Char.DQuote && this.#peek(1) === Char.DQuote;
-                const type = isTriple ? "TripleQuote" : "DoubleQuote";
-                if (isTriple) {
-                    this.#offset += 2;
-                }
+            case '"':
+                return this.#readQuote(offset, "DoubleQuote", "TripleQuote");
+            case "'":
+                return this.#readQuote(offset, "SingleQuote", "TripleSingleQuote");
 
-                if (this.#context === type) {
-                    this.#leave();
-                } else {
-                    this.#enter(type);
-                }
-
-                return { type, literal: isTriple ? `"""` : `"`, offset };
-            }
-            case Char.SingleQuote: {
-                const isTriple =
-                    this.#peek() === Char.SingleQuote && this.#peek(1) === Char.SingleQuote;
-                const type = isTriple ? "TripleSingleQuote" : "SingleQuote";
-                if (isTriple) {
-                    this.#offset += 2;
-                }
-
-                if (this.#context === type) {
-                    this.#leave();
-                } else {
-                    this.#enter(type);
-                }
-
-                return { type, literal: isTriple ? `'''` : `'`, offset };
-            }
-
-            case Char.Dollar:
-                return isIdentifierChar(this.#peek())
-                    ? { type: "Variable", literal: `$${this.#readIdentifier()}`, offset }
+            case "$":
+                return this.#skip(IDENTIFIER)
+                    ? this.#token("Variable", offset)
                     : this.#illegal("$", offset, "Expected a name after `$`");
-
-            case Char.At:
-                if (isIdentifierChar(this.#peek())) {
-                    const ident = this.#readIdentifier();
-                    this.#enter("Arguments");
-                    return { type: "Directive", literal: `@${ident}`, offset };
+            case "@":
+                if (!this.#skip(IDENTIFIER)) {
+                    return this.#illegal("@", offset, "Expected a name after `@`");
                 }
+                this.#enter("Arguments");
+                return this.#token("Directive", offset);
 
-                return this.#illegal("@", offset, "Expected a name after `@`");
-
-            case Char.Dot:
-                if (this.#peek() === Char.Dot && this.#peek(1) === Char.Dot) {
-                    this.#advance();
-                    this.#advance();
+            case ".":
+                if (input.startsWith("...", offset)) {
+                    this.#offset += 2;
                     this.#leaveArguments();
-                    return { type: "Spread", literal: "...", offset };
+                    return this.#token("Spread", offset);
                 }
-                return { type: "Dot", literal: ".", offset };
+                return this.#token("Dot", offset);
         }
 
-        return this.#unexpected(String.fromCodePoint(char), offset);
+        this.#offset = offset;
+        if (this.#skip(IDENTIFIER)) {
+            const literal = input.slice(offset, this.#offset);
+            const kind = literalKind(literal);
+            const type = kind === undefined ? "Identifier" : LITERALS[kind];
+            return { type: /** @type {TokenType} */ (type), literal, offset };
+        }
+
+        return this.#unexpected(offset);
     }
 
-    /** @returns {Token} */
-    nextToken() {
-        const context = this.#context;
-        if (context === "Arguments") {
-            return this.#readArgumentToken();
+    /**
+     * Opens or closes a string.
+     *
+     * @param {number} offset
+     * @param {Quote} single
+     * @param {Quote} triple
+     * @returns {Token}
+     */
+    #readQuote(offset, single, triple) {
+        const type = this.#input.startsWith(QUOTES[triple], offset) ? triple : single;
+        this.#offset = offset + QUOTES[type].length;
+
+        if (this.#context === type) {
+            this.#leave();
+        } else {
+            this.#enter(type);
         }
-        return context === null ? this.#readToken() : this.#readString(context);
+
+        return this.#token(type, offset);
     }
 
     /**
@@ -521,137 +365,43 @@ export class Lexer {
      *
      * @returns {Token}
      */
-    #readArgumentToken() {
-        const before = this.#offset;
-        this.#skipWhitespace();
+    #readArgument() {
+        const spaced = this.#skip(SPACE);
         const offset = this.#offset;
-        return this.#offset > before && isWordStart(this.#input, offset)
-            ? this.#readWord(offset)
-            : this.#readToken();
-    }
-
-    /**
-     * @param {number} offset
-     * @returns {Token}
-     */
-    #readWord(offset) {
-        const end = wordEnd(this.#input, offset);
-        const text = this.#input.slice(offset, end);
-        this.#offset = end;
-
-        const next = this.#peek();
-        if (next === Char.LParen && isModifierName(text)) {
-            return { type: "Identifier", literal: text, offset };
+        if (!spaced || !this.#skip(WORD)) {
+            return this.#readToken();
         }
 
-        if (!endsWord(this.#input, this.#offset)) {
-            const follower = String.fromCodePoint(next);
+        const word = this.#token("Word", offset);
+        const end = this.#offset;
+        if (this.#input[end] === "(" && literalKind(word.literal) === undefined) {
+            IDENTIFIER.lastIndex = offset;
+            if (IDENTIFIER.test(this.#input) && IDENTIFIER.lastIndex === end) {
+                word.type = "Identifier";
+                return word;
+            }
+        }
+
+        if (!this.#endsWord()) {
+            const follower = String.fromCodePoint(this.#input.codePointAt(end) ?? 0);
             this.#illegal(
                 follower,
-                this.#offset,
+                end,
                 `Expected whitespace or a delimiter after the word but found ${quoteLiteral(follower)}`,
             );
 
             // In recovery, skip the malformed text up to the next boundary.
-            while (!endsWord(this.#input, this.#offset)) {
-                this.#advance();
-            }
+            do {
+                this.#offset += 1;
+            } while (!this.#endsWord());
         }
 
-        return { type: "Word", literal: text, offset };
+        return word;
     }
 
-    /** @returns {TokenizeResult} */
-    tokenize() {
-        /** @type {Token[]} */
-        const tokens = [];
-
-        while (true) {
-            const tok = this.nextToken();
-            tokens.push(tok);
-            if (tok.type === "EOF") {
-                break;
-            }
-        }
-
-        return { tokens, diagnostics: this.diagnostics };
+    /** @returns {boolean} Whether a word can end at the current offset */
+    #endsWord() {
+        WORD_END.lastIndex = this.#offset;
+        return WORD_END.test(this.#input);
     }
-}
-
-/**
- * @param {number} codepoint
- * @returns {boolean}
- */
-function isHexDigit(codepoint) {
-    return (
-        (codepoint >= 0x30 /** 0 */ && codepoint <= 0x39) /** 9 */ ||
-        (codepoint >= 0x41 /** A */ && codepoint <= 0x46) /** F */ ||
-        (codepoint >= 0x61 /** A */ && codepoint <= 0x66) /** F */
-    );
-}
-
-/**
- * Whether a word is also a valid modifier name: an identifier other than `true`, `false`, `null`,
- * and one the lexer would not read as a number.
- *
- * @param {string} text
- * @returns {boolean}
- */
-function isModifierName(text) {
-    if (literalKind(text) !== undefined) {
-        return false;
-    }
-
-    let index = 0;
-    while (index < text.length) {
-        const char = text.codePointAt(index);
-        if (char === undefined || !isIdentifierChar(char)) {
-            return false;
-        }
-        index += char > 0xffff ? 2 : 1;
-    }
-
-    return true;
-}
-
-/**
- * @param {number} codepoint
- * @param {Quote} type
- * @returns {boolean}
- */
-function isAllowedStringChar(codepoint, type) {
-    const isMulti = type === "TripleQuote" || type === "TripleSingleQuote";
-    const isRaw = type === "SingleQuote" || type === "TripleSingleQuote";
-
-    if (isRaw) {
-        return (
-            (isMulti && (codepoint === Char.Tab || codepoint === Char.LF)) ||
-            (codepoint >= 0x20 && codepoint <= 0x7e) ||
-            (codepoint >= 0xa0 && codepoint <= 0xd7ff) ||
-            (codepoint >= 0xe000 && codepoint <= 0x10ffff)
-        );
-    }
-
-    return (
-        (isMulti && (codepoint === Char.Tab || codepoint === Char.LF)) ||
-        codepoint === 0x20 ||
-        codepoint === 0x21 ||
-        (codepoint >= 0x23 && codepoint <= 0x5b) ||
-        (codepoint >= 0x5d && codepoint <= 0x7e) ||
-        (codepoint >= 0xa0 && codepoint <= 0xd7ff) ||
-        (codepoint >= 0xe000 && codepoint <= 0x10ffff)
-    );
-}
-
-/**
- * @param {number} codepoint
- * @returns {boolean}
- */
-function isAllowedCommentChar(codepoint) {
-    return (
-        codepoint === Char.Tab ||
-        (codepoint >= 0x20 && codepoint <= 0x7e) ||
-        (codepoint >= 0xa0 && codepoint <= 0xd7ff) ||
-        (codepoint >= 0xe000 && codepoint <= 0x10ffff)
-    );
 }

@@ -7,7 +7,7 @@
  */
 
 import { describeNode } from "../diagnostics/utils.js";
-import { toInteger } from "../lexer/utils.js";
+import { toInteger } from "../lexer/literals.js";
 import { ArrayValue, BlockValue, FloatValue } from "./values.js";
 
 const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;

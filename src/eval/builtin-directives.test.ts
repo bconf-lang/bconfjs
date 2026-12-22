@@ -550,7 +550,7 @@ describe("Built-in directives", () => {
                 ["@import foo", "@import argument 1 must be a string path but found word `foo`"],
                 [
                     '$s = { $host }\n@import "./config.bconf" $s',
-                    "@import argument 2 must be a block but found a value of type `variable`",
+                    "@import argument 2 must be a block but found a variable",
                 ],
             ])("reports the exact type mismatch for %j", async (source, reason) => {
                 const error = await getRejection(evalSource(source, withConfig));
@@ -731,27 +731,19 @@ describe("Built-in directives", () => {
             });
         });
 
-        test.each(["0.6.1", "0.7"])("rejects the unsupported version %s", async (version) => {
-            const error = await getRejection(
-                evalSource(`@bconf { version = ${JSON.stringify(version)} }`),
-            );
+        test.each(["0.6.1", "0.7", "0.06", "0.6.0.0"])(
+            "rejects the unsupported version %s",
+            async (version) => {
+                const error = await getRejection(
+                    evalSource(`@bconf { version = ${JSON.stringify(version)} }`),
+                );
 
-            expect(error.code).toBe("eval.unsupported-version");
-            expect(error.reason).toBe(
-                `Unsupported bconf version \`${version}\`: supported versions are \`0.6.0\``,
-            );
-        });
-
-        test.each(["0.06", "0.6.0.0"])("rejects the malformed version %j", async (version) => {
-            const error = await getRejection(
-                evalSource(`@bconf { version = ${JSON.stringify(version)} }`),
-            );
-
-            expect(error.code).toBe("eval.invalid-argument");
-            expect(error.reason).toBe(
-                `@bconf: option \`version\` must be in the form \`major.minor\` or \`major.minor.patch\` but found \`${version}\``,
-            );
-        });
+                expect(error.code).toBe("eval.unsupported-version");
+                expect(error.reason).toBe(
+                    `Unsupported bconf version \`${version}\`: supported versions are \`0.6\`, \`0.6.0\``,
+                );
+            },
+        );
 
         test.each([
             ["6", "int (6)"],
@@ -782,9 +774,7 @@ describe("Built-in directives", () => {
                 evalSource('$options = { version = "0.6" }\n@bconf $options'),
             );
             expect(error.code).toBe("eval.type-mismatch");
-            expect(error.reason).toBe(
-                "@bconf argument 1 must be a block but found a value of type `variable`",
-            );
+            expect(error.reason).toBe("@bconf argument 1 must be a block but found a variable");
         });
 
         test("checks the imported file's own @bconf", async () => {
@@ -941,9 +931,7 @@ describe("Built-in directives", () => {
             const error = await getRejection(evalSource("$v = { $a = 1 }\n@export $v"));
 
             expect(error.code).toBe("eval.type-mismatch");
-            expect(error.reason).toBe(
-                "@export argument 1 must be a block but found a value of type `variable`",
-            );
+            expect(error.reason).toBe("@export argument 1 must be a block but found a variable");
         });
     });
 });

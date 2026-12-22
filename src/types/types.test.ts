@@ -199,7 +199,7 @@ describe("@type", () => {
             [
                 "a layout is a variable",
                 "$limits = { min = 1 }\n$T = @type int : $limits",
-                "Expected a block, resolver or array as the layout but found a value of type `variable`",
+                "Expected a block, resolver or array as the layout but found a variable",
             ],
         ])("rejects a layout where %s", async (_, source, message) => {
             expect(await typeError(source.includes("$T") ? source : `$T = ${source}`)).toBe(
@@ -1199,7 +1199,7 @@ describe("@schema", () => {
             [
                 "options that are not a block",
                 "@schema block $options",
-                "@schema: expected a block of options after the type but found a value of type `variable`",
+                "@schema: expected a block of options after the type but found a variable",
             ],
         ])("reject %s", async (_, source, message) => {
             const error = await getRejection(evalSource(`$options = {}\n${source}`, withTypes));

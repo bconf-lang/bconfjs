@@ -37,9 +37,8 @@ import {
     unwrapFloat,
 } from "./values.js";
 
-/** The bconf versions this implementation supports. */
-const SUPPORTED_VERSIONS = ["0.6.0"];
-const VERSION = /^((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(\.(?:0|[1-9]\d*))?$/;
+/** Every way to write a bconf version that this implementation supports. */
+const SUPPORTED_VERSIONS = ["0.6", "0.6.0"];
 // `trim()` in JavaScript keeps U+0085 and removes U+FEFF, which is not what `White_Space` says.
 const LEADING_SPACE = /^\p{White_Space}+/u;
 // The lookbehind only lets a match start where the spaces do. Without it, a long run of spaces
@@ -469,20 +468,7 @@ export const builtinDirectives = {
         expectCount(ctx, args, 1);
         const options = expectBlock(ctx, 0, args[0]);
         const version = await readOption(ctx, options, "version", "string");
-        if (typeof version !== "string") {
-            return undefined;
-        }
-
-        const [, short, patch = ".0"] = VERSION.exec(version) ?? [];
-        if (short === undefined) {
-            return invalidArgument(
-                ctx,
-                `option \`version\` must be in the form \`major.minor\` or \`major.minor.patch\` but found ${quoteLiteral(version)}`,
-                options,
-            );
-        }
-
-        return SUPPORTED_VERSIONS.includes(short + patch)
+        return typeof version !== "string" || SUPPORTED_VERSIONS.includes(version)
             ? undefined
             : ctx.fail(
                   `Unsupported bconf version ${quoteLiteral(version)}: supported versions are ${SUPPORTED_VERSIONS.map(quoteLiteral).join(", ")}`,
@@ -505,10 +491,11 @@ export const builtinDirectives = {
         const { filename } = ctx;
         const fromRemote = isRemote(filename);
         const url = URL.parse(path, fromRemote ? filename : "file:///");
-        // Loaders get the full URL of a remote file, so they never have to resolve one to check it.
-        const specifier = url !== null && isRemote(url.href) ? url.href : path;
-
-        if (url === null || !isRemote(url.href)) {
+        let specifier = path;
+        if (url !== null && isRemote(url.href)) {
+            // Loaders get the full URL of a remote file, so they never have to resolve one.
+            specifier = url.href;
+        } else {
             // A two-character protocol is a Windows drive letter, such as `c:`.
             const isLocal =
                 url?.host === "" && (url.protocol === "file:" || url.protocol.length === 2);
@@ -547,8 +534,11 @@ export const builtinDirectives = {
                 return invalidArgument(ctx, "only variables can be exported", statement);
             }
 
-            const isStandalone = statement.value === null;
-            if (isStandalone && segments.length > 1) {
+            let source = ctx;
+            if (statement.value !== null) {
+                await scoped.run([statement]);
+                source = scoped;
+            } else if (segments.length > 1) {
                 return invalidArgument(
                     ctx,
                     "a standalone export must be a single variable",
@@ -556,10 +546,7 @@ export const builtinDirectives = {
                 );
             }
 
-            if (!isStandalone) {
-                await scoped.run([statement]);
-            }
-            const value = await (isStandalone ? ctx : scoped).resolve({
+            const value = await source.resolve({
                 type: "variable",
                 segments: [first],
                 start: statement.start,

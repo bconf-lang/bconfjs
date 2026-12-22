@@ -96,12 +96,8 @@ export function describeNode({ type, value, text }) {
     switch (type) {
         case "null":
             return "null";
-        case "string":
-            return "a string";
         case "array":
             return "an array";
-        case "block":
-            return "a block";
         case "int":
         case "float":
         case "boolean":
@@ -109,6 +105,6 @@ export function describeNode({ type, value, text }) {
         case "word":
             return `word ${quoteLiteral(text)}`;
         default:
-            return `a value of type ${quoteLiteral(type)}`;
+            return `a ${type}`;
     }
 }

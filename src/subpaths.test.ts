@@ -16,14 +16,11 @@ import {
     BlockValue,
     Evaluator,
     FloatValue,
-    defaultFileLoader,
     fromPlain,
     toPlain,
     typeOf,
     type EvaluatorOpts,
-    type FileLoader,
     type FunctionContext,
-    type LoadedFile,
     type Value,
 } from "bconfjs/eval";
 import {
@@ -43,6 +40,7 @@ const skip: DirectiveFn = (_args, _ctx: FunctionContext) => undefined;
 describe("subpath exports", () => {
     test("entrypoints expose exactly their public runtime exports", async () => {
         expect(Object.keys(await import("bconfjs"))).toStrictEqual(["BconfError", "default"]);
+        expect(Object.keys(await import("bconfjs/browser"))).toStrictEqual(["loadUrl"]);
         expect(Object.keys(await import("bconfjs/diagnostics"))).toStrictEqual([
             "BconfError",
             "LineIndex",
@@ -51,7 +49,6 @@ describe("subpath exports", () => {
             "BlockValue",
             "Evaluator",
             "FloatValue",
-            "defaultFileLoader",
             "fromPlain",
             "toPlain",
             "typeOf",
@@ -121,7 +118,7 @@ describe("subpath exports", () => {
         expect(result.diagnostics[0]?.filename).toBe("test.bconf");
     });
 
-    test("eval exposes the evaluator and the default loader", async () => {
+    test("eval exposes the evaluator and runtime values", async () => {
         const statement: KeyValueNode = {
             type: "keyValue",
             path: { type: "keyPath", segments: [{ type: "identifier", name: "a", start }], start },
@@ -136,12 +133,6 @@ describe("subpath exports", () => {
 
         expect(result).toStrictEqual({ a: 1 });
         expect(exports.size).toBe(0);
-
-        const loader: FileLoader = defaultFileLoader;
-        const loaded: LoadedFile = { id: "test.bconf", source: "" };
-
-        expect(typeof loader).toBe("function");
-        expect(loaded.id).toBe("test.bconf");
 
         const value: Value = fromPlain({ float: 1.5, list: [1] });
         expect(typeOf(value)).toBe("block");

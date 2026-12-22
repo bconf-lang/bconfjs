@@ -26,16 +26,18 @@
     "sideEffects": false,
     "main": "./src/index.js",
     "types": "./src/index.d.ts",
-    "imports": {
-        "#default-loader": {
-            "browser": "./src/eval/loaders/default.browser.js",
-            "default": "./src/eval/loaders/default.node.js"
-        }
-    },
     "exports": {
         ".": {
             "types": "./src/index.d.ts",
             "default": "./src/index.js"
+        },
+        "./browser": {
+            "types": "./src/loaders/browser.d.ts",
+            "default": "./src/loaders/browser.js"
+        },
+        "./node": {
+            "types": "./src/loaders/node.d.ts",
+            "default": "./src/loaders/node.js"
         },
         "./diagnostics": {
             "types": "./src/diagnostics/index.d.ts",

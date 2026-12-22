@@ -7,7 +7,7 @@
  * @import {
  *   Token,
  *   TokenType
- * } from "../lexer/index.d.ts"
+ * } from "../lexer/types.d.ts"
  * @import {
  *   BadExpression,
  *   BadStatement

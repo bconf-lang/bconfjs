@@ -2,13 +2,14 @@
  * @import {
  *   EvaluatorOpts,
  *   ResolvedObject
- * } from "./eval/index.d.ts"
+ * } from "./eval/types.d.ts"
  */
 
 import { Evaluator } from "./eval/evaluator.js";
 import { parseDocument } from "./parser/parser.js";
 
 export { BconfError } from "./diagnostics/errors.js";
+export { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./eval/values.js";
 
 /**
  * @template {object} [T=ResolvedObject]

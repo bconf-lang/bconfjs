@@ -39,21 +39,9 @@
             "types": "./src/loaders/node.d.ts",
             "default": "./src/loaders/node.js"
         },
-        "./diagnostics": {
-            "types": "./src/diagnostics/index.d.ts",
-            "default": "./src/diagnostics/index.js"
-        },
-        "./lexer": {
-            "types": "./src/lexer/index.d.ts",
-            "default": "./src/lexer/index.js"
-        },
-        "./eval": {
-            "types": "./src/eval/index.d.ts",
-            "default": "./src/eval/index.js"
-        },
-        "./parser": {
-            "types": "./src/parser/index.d.ts",
-            "default": "./src/parser/index.js"
+        "./tooling": {
+            "types": "./src/tooling.d.ts",
+            "default": "./src/tooling.js"
         },
         "./types": {
             "types": "./src/types/index.d.ts",

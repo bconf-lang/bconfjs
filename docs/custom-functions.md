@@ -47,7 +47,7 @@ To work with plain JavaScript instead, call `toPlain()` on a `BlockValue` or `Fl
 `toPlain(value)` for any value. It leaves out variables. A modifier can also return a plain value,
 including an array or object, which is converted in the same way as `fromPlain`.
 
-`FloatValue`, `BlockValue`, `fromPlain`, `toPlain`, and `typeOf` are exported from `bconfjs/eval`.
+`FloatValue`, `BlockValue`, `fromPlain`, `toPlain`, and `typeOf` are exported from `bconfjs`.
 
 ## Directives
 
@@ -66,7 +66,7 @@ const config = await bconf.parse("retry = @retry 3", {
 `ctx.resolve` also evaluates a document that you parsed yourself, which becomes a block:
 
 ```js
-import { Parser } from "bconfjs/parser";
+import { Parser } from "bconfjs/tooling";
 
 const config = await bconf.parse("...@defaults", {
     directives: {

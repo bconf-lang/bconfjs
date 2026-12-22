@@ -1,9 +1,9 @@
 /**
+ * @import {NumberValue} from "../eval/internal.d.ts"
  * @import {
  *   FunctionContext,
  *   Value
- * } from "../eval/index.d.ts"
- * @import {NumberValue} from "../eval/internal.d.ts"
+ * } from "../eval/types.d.ts"
  * @import {Mismatch} from "./internal.d.ts"
  */
 

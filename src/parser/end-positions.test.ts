@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { Parser } from "./index.js";
+import { Parser } from "../tooling.js";
 import { parse } from "../../test/helpers.ts";
 import type { DocumentNode } from "./ast.d.ts";
 

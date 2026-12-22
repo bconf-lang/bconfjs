@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { describeNode, describeToken, quoteLiteral } from "./utils.js";
-import type { Token, TokenType } from "../lexer/index.d.ts";
+import type { Token, TokenType } from "../lexer/types.d.ts";
 
 function token(type: TokenType, literal: string, offset: number): Token {
     return { type, literal, offset };

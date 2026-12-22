@@ -1,4 +1,4 @@
-import type { BlockValue } from "../eval/index.d.ts";
+import type { BlockValue } from "../eval/values.js";
 
 /** The kind of a type, which is the value of its `kind` detail. */
 export type TypeKind =

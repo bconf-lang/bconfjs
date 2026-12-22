@@ -4,7 +4,13 @@
         "lib": ["ES2022", "DOM", "DOM.Iterable"],
         "types": []
     },
-    "files": ["src/index.js", "src/eval/values.js", "src/loaders/browser.js", "src/types/index.js"],
+    "files": [
+        "src/index.js",
+        "src/eval/values.js",
+        "src/loaders/browser.js",
+        "src/tooling.js",
+        "src/types/index.js"
+    ],
     "include": ["src/**/*.js", "src/**/*.ts"],
     "exclude": ["src/**/*.test.ts"]
 }

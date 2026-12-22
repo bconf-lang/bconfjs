@@ -19,6 +19,12 @@
         "skipLibCheck": false
     },
     // "include" skips a .js file that has a .d.ts file next to it, so these are listed by name.
-    "files": ["src/index.js", "src/eval/values.js", "src/loaders/node.js", "src/types/index.js"],
+    "files": [
+        "src/index.js",
+        "src/eval/values.js",
+        "src/loaders/node.js",
+        "src/tooling.js",
+        "src/types/index.js"
+    ],
     "include": ["src/**/*.js", "src/**/*.ts", "bench/**/*.js", "scripts/**/*.js", "test/**/*.ts"]
 }

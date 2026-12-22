@@ -3,7 +3,7 @@
  * @import {
  *   FunctionContext,
  *   Value
- * } from "../eval/index.d.ts"
+ * } from "../eval/types.d.ts"
  * @import {
  *   ArrayLiteralNode,
  *   BlockLiteralNode,

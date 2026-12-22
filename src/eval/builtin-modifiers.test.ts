@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { BconfError } from "../diagnostics/index.js";
+import { BconfError } from "../index.js";
 import { evalSource, getRejection, rejectSource } from "../../test/helpers.ts";
 
 describe("Built-in modifiers", () => {

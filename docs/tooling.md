@@ -1,13 +1,14 @@
 # Tooling
 
-Formatters, linters and editors can use each stage on its own:
+Formatters, linters and editors can use each stage on its own. `bconfjs/tooling` exports:
 
-| Import                | Contains                                                                 |
-| --------------------- | ------------------------------------------------------------------------ |
-| `bconfjs/lexer`       | `Lexer` and the token types                                              |
-| `bconfjs/parser`      | `Parser`, `parseTokens` and the syntax tree types                        |
-| `bconfjs/eval`        | `Evaluator`, runtime values and the types for custom functions           |
-| `bconfjs/diagnostics` | `BconfError`, `LineIndex`, and the types for diagnostics and error codes |
+- `Lexer`, which splits text into tokens
+- `Parser` and `parseTokens`, which build the syntax tree
+- `Evaluator`, which `bconf.parse` and `bconf.load` use
+- `LineIndex`, which turns offsets into lines and columns
+- types for tokens, syntax nodes, diagnostics and error codes
+
+A bundle only includes the ones you import.
 
 ## Collecting errors
 
@@ -15,7 +16,7 @@ The lexer and parser throw on the first error. With `recover`, they continue and
 instead:
 
 ```js
-import { Parser } from "bconfjs/parser";
+import { Parser } from "bconfjs/tooling";
 
 const { document, diagnostics } = new Parser("a = ]\nb = 1", { recover: true }).parse();
 diagnostics[0].reason; // Expected a value but found `]`
@@ -27,7 +28,7 @@ Your own tools can use the `Diagnostic` type too, with their own codes and the s
 `"info"` and `"hint"`:
 
 ```ts
-import type { Diagnostic } from "bconfjs/diagnostics";
+import type { Diagnostic } from "bconfjs/tooling";
 
 const unused: Diagnostic<"lint.unused-variable"> = {
     severity: "warning",
@@ -44,7 +45,7 @@ Every node has a `start` offset in the source. Pass `endPositions: true` to the 
 Use `LineIndex` to turn an offset into a line and column:
 
 ```js
-import { LineIndex } from "bconfjs/diagnostics";
+import { LineIndex } from "bconfjs/tooling";
 
 const lines = new LineIndex("a = 1\nb = 2");
 lines.locationAt(6); // { offset: 6, row: 2, col: 1 }
@@ -56,8 +57,7 @@ The syntax tree has no comments. If you need them, read the tokens with the lexe
 the source is only read once:
 
 ```js
-import { Lexer } from "bconfjs/lexer";
-import { parseTokens } from "bconfjs/parser";
+import { Lexer, parseTokens } from "bconfjs/tooling";
 
 const source = "port = 8080 // default";
 const lexed = new Lexer(source, { recover: true }).tokenize();
@@ -79,8 +79,7 @@ To read tokens one at a time, call `lexer.nextToken()` until its `type` is `"EOF
 exports, and can evaluate the same document more than once:
 
 ```js
-import { Evaluator } from "bconfjs/eval";
-import { Parser } from "bconfjs/parser";
+import { Evaluator, Parser } from "bconfjs/tooling";
 
 const { document } = new Parser("port = 8080\n@export { $debug = true }").parse();
 const { result, exports } = await new Evaluator().evaluate(document);

@@ -1,4 +1,4 @@
-import type { DirectiveDefinition } from "../eval/index.d.ts";
+import type { DirectiveDefinition } from "../eval/types.d.ts";
 
 /** Built-in directives for `@type` and `@schema`, for the `directives` option. */
 export declare const typeDirectives: {

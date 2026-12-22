@@ -1,8 +1,6 @@
 /**
- * @import {
- *   BlockValue,
- *   FunctionContext
- * } from "../eval/index.d.ts"
+ * @import {FunctionContext} from "../eval/types.d.ts"
+ * @import {BlockValue} from "../eval/values.js"
  * @import {
  *   Expression,
  *   WordNode

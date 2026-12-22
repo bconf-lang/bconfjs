@@ -1,8 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
-import { BconfError } from "../diagnostics/index.js";
 import { Evaluator } from "./evaluator.js";
-import { BlockValue, FloatValue, toPlain, typeOf } from "./index.js";
-import { Parser } from "../parser/index.js";
+import { BconfError, BlockValue, FloatValue, toPlain, typeOf } from "../index.js";
+import { Parser } from "../tooling.js";
 import { evalSource, getRejection, makeLoader, parse, rejectSource } from "../../test/helpers.ts";
 import {
     array,
@@ -23,7 +22,7 @@ import {
     varKey,
     variable,
 } from "../../test/nodes.ts";
-import type { SourceLocation } from "../diagnostics/index.d.ts";
+import type { SourceLocation } from "../diagnostics/types.d.ts";
 import type {
     DirectiveResult,
     EvaluatorOpts,

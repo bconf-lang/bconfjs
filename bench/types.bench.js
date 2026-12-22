@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import { Evaluator } from "../src/eval/evaluator.js";
-import { Parser } from "../src/parser/index.js";
+import { Parser } from "../src/tooling.js";
 import { typeDirectives } from "../src/types/index.js";
 import { typeCases } from "./types.cases.js";
 

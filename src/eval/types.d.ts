@@ -7,8 +7,7 @@ import type {
     Statement,
     WordNode,
 } from "../parser/ast.d.ts";
-import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
-import type { ErrorCode } from "../diagnostics/types.d.ts";
+import type { ErrorCode, RelatedInformation, SourceLocation } from "../diagnostics/types.d.ts";
 import type { BlockValue, FloatValue } from "./values.js";
 
 export type MaybePromise<T> = T | Promise<T>;

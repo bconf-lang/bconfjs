@@ -1,5 +1,7 @@
 /** Helpers shared by the tests. */
 import { expect, vi } from "vitest";
+import * as directives from "../src/eval/directives.js";
+import * as modifiers from "../src/eval/modifiers.js";
 import { BconfError, type Diagnostic } from "../src/index.js";
 import { Evaluator, Parser } from "../src/tooling.js";
 import type { EvaluatorOpts, FileLoader } from "../src/eval/types.d.ts";
@@ -17,8 +19,17 @@ export function parseRecovering(
     return new Parser(source, { ...opts, recover: true }).parse();
 }
 
+// Creates an evaluator that has the built-in functions, like the root import.
+export function createEvaluator(opts?: EvaluatorOpts): Evaluator {
+    return new Evaluator({
+        ...opts,
+        directives: { ...directives, ...opts?.directives },
+        modifiers: { ...modifiers, ...opts?.modifiers },
+    });
+}
+
 export async function evalSource(source: string, opts?: EvaluatorOpts): Promise<unknown> {
-    const { result } = await new Evaluator(opts).evaluate(parse(source));
+    const { result } = await createEvaluator(opts).evaluate(parse(source));
     return result;
 }
 

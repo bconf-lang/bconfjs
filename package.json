@@ -31,6 +31,10 @@
             "types": "./src/index.d.ts",
             "default": "./src/index.js"
         },
+        "./core": {
+            "types": "./src/core.d.ts",
+            "default": "./src/core.js"
+        },
         "./browser": {
             "types": "./src/loaders/browser.d.ts",
             "default": "./src/loaders/browser.js"

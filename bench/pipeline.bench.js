@@ -1,7 +1,7 @@
 import { test } from "vitest";
-import { Evaluator } from "../src/eval/evaluator.js";
 import { Parser } from "../src/tooling.js";
 import { cases } from "./cases.js";
+import { createEvaluator } from "../test/helpers.ts";
 
 const SIZE = 1000;
 
@@ -17,7 +17,7 @@ for (const { name, source } of cases) {
 
     test(`evaluate: ${name}`, async ({ bench }) => {
         await bench(`evaluate: ${name}`, async () => {
-            await new Evaluator().evaluate(document);
+            await createEvaluator().evaluate(document);
         }).run();
     });
 }

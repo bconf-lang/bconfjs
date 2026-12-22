@@ -36,8 +36,12 @@ function readEntries(root) {
 async function measure(root, paths) {
     // This file does not exist. It is placed in the package, which can import itself by name.
     const entry = join(root, "entry.js");
+    // The functions in core are left out, because its users choose which ones to import.
     const source = paths
-        .map((path, index) => `import * as m${index} from "${path}"; console.log(m${index});`)
+        .map((path, index) => {
+            const names = path.endsWith("/core") ? `m${index}` : `* as m${index}`;
+            return `import ${names} from "${path}"; console.log(m${index});`;
+        })
         .join("\n");
     const bundle = await rolldown({
         input: entry,

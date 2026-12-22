@@ -1,7 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
-import { Evaluator } from "../eval/evaluator.js";
 import { typeDirectives } from "bconfjs/types";
-import { evalSource, getRejection, makeLoader, parse } from "../../test/helpers.ts";
+import {
+    createEvaluator,
+    evalSource,
+    getRejection,
+    makeLoader,
+    parse,
+} from "../../test/helpers.ts";
 
 const withTypes = { directives: typeDirectives };
 
@@ -44,7 +49,7 @@ describe("@type", () => {
 
     test("warns again on a second evaluation", async () => {
         const warn = vi.fn();
-        const evaluator = new Evaluator({ filename: "main.bconf", logger: { warn } });
+        const evaluator = createEvaluator({ filename: "main.bconf", logger: { warn } });
         const document = parse("$a = @type int\nout = $a");
 
         await evaluator.evaluate(document);

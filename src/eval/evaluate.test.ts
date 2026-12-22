@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { Evaluator } from "./evaluator.js";
 import { Parser } from "../tooling.js";
 import {
+    createEvaluator,
     evalSource,
     getRejection,
     makeLoader,
@@ -457,7 +457,7 @@ describe("Variables", () => {
         const source = "value = $missing";
         const document = new Parser(source, { endPositions: true }).parse().document;
 
-        const error = await getRejection(new Evaluator().evaluate(document));
+        const error = await getRejection(createEvaluator().evaluate(document));
 
         expect(error.code).toBe("eval.undefined-variable");
         expect(error.loc).toStrictEqual({ offset: 8, row: 1, col: 9 });
@@ -544,7 +544,7 @@ describe("Variables", () => {
             "/main": 'one = @import "/one"\ntwo = @import "/two"',
         };
 
-        const evaluator = new Evaluator({ loadFile: makeLoader(files) });
+        const evaluator = createEvaluator({ loadFile: makeLoader(files) });
 
         expect((await evaluator.load("/main")).result).toStrictEqual({
             one: { list: [1, 2], port: 443 },
@@ -1191,7 +1191,7 @@ describe("Errors", () => {
         ["a string escape", String.raw`a = "b\q"`, 6],
     ])("rejects bad syntax in %s with its own location", async (_kind, source, offset) => {
         const document = parseRecovering(source).document;
-        const error = await getRejection(new Evaluator().evaluate(document));
+        const error = await getRejection(createEvaluator().evaluate(document));
         expect(error.code).toBe("eval.invalid-syntax");
         expect(error.loc?.offset).toBe(offset);
     });
@@ -1199,7 +1199,7 @@ describe("Errors", () => {
     test("rejects bad syntax nodes", async () => {
         const rejection = (async (): Promise<unknown> => {
             const document = parseRecovering("value = ").document;
-            return new Evaluator().evaluate(document);
+            return createEvaluator().evaluate(document);
         })();
 
         await expect(rejection).rejects.toThrow(/Cannot evaluate.*invalid syntax/);
@@ -1232,7 +1232,7 @@ describe("Errors", () => {
         };
 
         const document = parseRecovering(source).document;
-        const error = await getRejection(new Evaluator(opts).evaluate(document));
+        const error = await getRejection(createEvaluator(opts).evaluate(document));
 
         expect(error.code).toBe("eval.invalid-syntax");
     });

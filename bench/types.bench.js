@@ -1,8 +1,8 @@
 import { test } from "vitest";
-import { Evaluator } from "../src/eval/evaluator.js";
 import { Parser } from "../src/tooling.js";
 import { typeDirectives } from "../src/types/index.js";
 import { typeCases } from "./types.cases.js";
+import { createEvaluator } from "../test/helpers.ts";
 
 const SIZE = 1000;
 
@@ -11,7 +11,7 @@ for (const { name, source } of typeCases) {
 
     test(`evaluate with types: ${name}`, async ({ bench }) => {
         await bench(`evaluate with types: ${name}`, async () => {
-            await new Evaluator({ directives: typeDirectives }).evaluate(document);
+            await createEvaluator({ directives: typeDirectives }).evaluate(document);
         }).run();
     });
 }

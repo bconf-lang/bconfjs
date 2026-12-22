@@ -72,6 +72,11 @@ const config = await bconf.load("./config.bconf", { loadFile, directives: typeDi
 
 With them registered, every `@schema` in the document and the files it imports is checked.
 
+### Smaller bundles
+
+`bconfjs/core` is the same, but without the built-in modifiers and directives. You import and pass
+only the [ones you need](docs/custom-functions.md#built-in-functions).
+
 ### Errors
 
 Both functions reject with a `BconfError` on the first problem:

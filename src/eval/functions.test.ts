@@ -1,8 +1,14 @@
 import { describe, expect, test, vi } from "vitest";
-import { Evaluator } from "./evaluator.js";
 import { BconfError, BlockValue, FloatValue, toPlain, typeOf } from "../index.js";
 import { Parser } from "../tooling.js";
-import { evalSource, getRejection, makeLoader, parse, rejectSource } from "../../test/helpers.ts";
+import {
+    createEvaluator,
+    evalSource,
+    getRejection,
+    makeLoader,
+    parse,
+    rejectSource,
+} from "../../test/helpers.ts";
 import {
     array,
     block,
@@ -505,7 +511,7 @@ describe("Custom directives", () => {
 
         test("shares the root, variables and exports of the calling document", async () => {
             const part = '$shared = $base\n@export { $shared }\ncopy = ref("a")';
-            const evaluator = new Evaluator(returningDocument(part, "/dir/part.bconf"));
+            const evaluator = createEvaluator(returningDocument(part, "/dir/part.bconf"));
             const { result, exports } = await evaluator.evaluate(
                 parse("$base = 2\na = 1\n$part = @part\nb = $part.$shared\ncopy = $part.copy"),
             );
@@ -1185,7 +1191,7 @@ describe("Custom function context", () => {
 
     test("once warns only once across imports", async () => {
         const warn = vi.fn();
-        const evaluator = new Evaluator({
+        const evaluator = createEvaluator({
             filename: "/main.bconf",
             logger: { warn },
             loadFile: makeLoader({
@@ -1259,7 +1265,7 @@ describe("Custom function context", () => {
     });
 
     test("export adds a variable to the document's exports", async () => {
-        const evaluation = await new Evaluator({
+        const evaluation = await createEvaluator({
             modifiers: {
                 exportValue: ([value], ctx): null => {
                     ctx.export("$fromFunction", value ?? null);

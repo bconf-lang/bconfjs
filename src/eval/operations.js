@@ -8,7 +8,7 @@
 
 import { describeNode } from "../diagnostics/utils.js";
 import { toInteger } from "../lexer/literals.js";
-import { ArrayValue, BlockValue, FloatValue } from "./values.js";
+import { BlockValue, FloatValue, unwrapFloat } from "./values.js";
 
 const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
 
@@ -25,15 +25,15 @@ export function toNode(value, start) {
         return { type: "float", value: value.value, start };
     }
 
-    if (value instanceof ArrayValue) {
-        return { type: "array", values: value.items.map((item) => toNode(item, start)), start };
+    if (Array.isArray(value)) {
+        return { type: "array", values: value.map((item) => toNode(item, start)), start };
     }
 
     if (value instanceof BlockValue) {
         /** @type {BlockLiteralNode["body"]} */
         const body = [];
 
-        for (const [name, entry] of value.entries) {
+        for (const [name, entry] of value) {
             body.push({
                 type: "keyValue",
                 path: { type: "keyPath", segments: [{ type: "identifier", name, start }], start },
@@ -75,33 +75,9 @@ export function toNode(value, start) {
  * @returns {string | undefined}
  */
 export function primitiveToString(value) {
-    if (value instanceof FloatValue) {
-        return floatToString(value.value);
-    }
-
-    return value === null || typeof value !== "object" ? String(value) : undefined;
-}
-
-/**
- * Writes a float in decimal form. `String` uses an exponent for very large and very small ones.
- *
- * @param {number} value
- * @returns {string}
- */
-function floatToString(value) {
-    const text = String(value);
-
-    if (!text.includes("e")) {
-        return text.includes(".") ? text : `${text}.0`;
-    }
-
-    const [, sign = "", whole = "", fraction = "", exponent] =
-        /^(-?)(\d)(?:\.(\d+))?e(.+)$/.exec(text) ?? [];
-    const shift = Number(exponent);
-
-    return shift > 0
-        ? `${sign}${whole}${fraction.padEnd(shift, "0")}.0`
-        : `${sign}0.${"0".repeat(-shift - 1)}${whole}${fraction}`;
+    return value === null || typeof value !== "object" || value instanceof FloatValue
+        ? String(value)
+        : undefined;
 }
 
 /**
@@ -111,7 +87,7 @@ function floatToString(value) {
  * @returns {string}
  */
 export function describeValue(value) {
-    if (value instanceof ArrayValue) {
+    if (Array.isArray(value)) {
         return "an array";
     }
 
@@ -126,10 +102,11 @@ export function describeValue(value) {
  * Returns what `===` can compare. A whole float becomes the integer it is equal to.
  *
  * @param {Value} value
- * @returns {Exclude<Value, FloatValue>}
+ * @returns {Exclude<Value, import("./values.js").FloatValue>}
  */
 function comparable(value) {
-    return value instanceof FloatValue ? (toInteger(value.value) ?? value.value) : value;
+    const plain = unwrapFloat(value);
+    return typeof plain === "number" ? (toInteger(plain) ?? plain) : plain;
 }
 
 /**

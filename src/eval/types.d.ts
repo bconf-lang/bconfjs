@@ -16,7 +16,7 @@ import type {
 } from "../parser/ast.d.ts";
 import type { RelatedInformation, SourceLocation } from "../diagnostics/index.d.ts";
 import type { ErrorCode } from "../diagnostics/types.d.ts";
-import type { ArrayValue, BlockValue, FloatValue } from "./values.js";
+import type { BlockValue, FloatValue } from "./values.js";
 
 export type MaybePromise<T> = T | Promise<T>;
 
@@ -42,20 +42,15 @@ export type ResolvedValue =
     | ResolvedObject;
 
 /**
- * An evaluated value. Integers are numbers, or bigints if a number cannot hold them exactly. Floats
- * are kept apart from them, and variables live on blocks only.
+ * An evaluated value. Every number is an int, and ints that a number cannot hold exactly are
+ * bigints. Every float is a `FloatValue`.
  */
-export type Value =
-    | string
-    | number
-    | bigint
-    | boolean
-    | null
-    | FloatValue
-    | ArrayValue
-    | BlockValue;
+export type Value = string | number | bigint | boolean | null | FloatValue | Value[] | BlockValue;
 
-/** A runtime value, or plain JavaScript that is converted to one. */
+/**
+ * A runtime value, or plain JavaScript that is converted to one. A number that is not a safe
+ * integer is converted to a `FloatValue`.
+ */
 export type ValueInput = Value | readonly ValueInput[] | { readonly [key: string]: ValueInput };
 
 export type LoadedFile = {

@@ -32,7 +32,7 @@ import {
     describeValue,
     primitiveToString,
 } from "./operations.js";
-import { ArrayValue, BlockValue, FloatValue, freeze } from "./values.js";
+import { BlockValue, freeze, typeOf, unwrapFloat } from "./values.js";
 
 const NUMBER_KINDS = new Set(["number", "int", "float"]);
 
@@ -58,16 +58,14 @@ const POSITION_NAMES = new Map([
 
 /** @type {BlockValue} */
 const ANY_DATA = freeze(
-    new BlockValue(
-        new Map([
-            ["kind", "any"],
-            ["values", null],
-        ]),
-    ),
+    new BlockValue([
+        ["kind", "any"],
+        ["values", null],
+    ]),
 );
 
 /** @type {BlockValue} */
-const VOID_DATA = freeze(new BlockValue(new Map([["kind", "void"]])));
+const VOID_DATA = freeze(new BlockValue([["kind", "void"]]));
 
 /** @type {Record<string, Value | (() => Value)>} */
 const SCALAR_DEFAULTS = { min: null, max: null, values: null };
@@ -87,23 +85,23 @@ const KIND_DEFAULTS = {
     self: NO_DEFAULTS,
     word: NO_DEFAULTS,
     void: NO_DEFAULTS,
-    array: { min: null, max: null, items: () => new ArrayValue(), rest: ANY_DATA },
+    array: { min: null, max: null, items: () => [], rest: ANY_DATA },
     block: {
         keys: () => new BlockValue(),
-        optional: () => new ArrayValue(),
-        patterns: () => new ArrayValue(),
+        optional: () => [],
+        patterns: () => [],
     },
     modifier: {
         name: null,
         desc: null,
-        params: () => new ArrayValue(),
+        params: () => [],
         rest: null,
         returns: ANY_DATA,
     },
     directive: {
         name: null,
         desc: null,
-        params: () => new ArrayValue(),
+        params: () => [],
         rest: null,
         returns: ANY_DATA,
         discardable: false,
@@ -168,7 +166,7 @@ export async function schemaDirective(args, ctx) {
             );
         }
         const value = await ctx.resolve(options);
-        for (const [name, entry] of value instanceof BlockValue ? value.entries : []) {
+        for (const [name, entry] of value instanceof BlockValue ? value : []) {
             if (name !== "strict" || typeof entry !== "boolean") {
                 ctx.fail(
                     name === "strict"
@@ -198,15 +196,15 @@ function hasUnboundSelf(type) {
         case "self":
             return true;
         case "any": {
-            const values = type.entries.get("values");
+            const values = type.get("values");
             return (
-                values instanceof ArrayValue &&
-                values.items.some((item) => item instanceof BlockValue && hasUnboundSelf(item))
+                Array.isArray(values) &&
+                values.some((item) => item instanceof BlockValue && hasUnboundSelf(item))
             );
         }
         case "array":
             return (
-                arrayEntry(type, "items").items.some(
+                arrayEntry(type, "items").some(
                     (item) => item instanceof BlockValue && hasUnboundSelf(item),
                 ) || hasUnboundSelf(blockEntry(type, "rest"))
             );
@@ -246,7 +244,7 @@ async function readTypeArgs(args, ctx) {
         candidate =
             kind === "block"
                 ? await readBlockLayout(type, layout, ctx)
-                : await readLayout(layout, ctx.scoped(), kind, new Map(type.entries), false, false);
+                : await readLayout(layout, ctx.scoped(), kind, new BlockValue(type), false, false);
     } else if (layout?.type === "resolver") {
         candidate = await readValuesShortForm(type, layout, ctx);
     } else if (layout?.type === "array") {
@@ -285,23 +283,20 @@ async function readTypeExpression(node, position, ctx) {
         case "float":
         case "boolean": {
             const entries = defaultEntries(node.type);
-            entries.set(
-                "values",
-                new ArrayValue([
-                    node.type === "string" ? plainText(node, ctx) : await ctx.resolve(node),
-                ]),
-            );
-            type = new BlockValue(entries);
+            entries.set("values", [
+                node.type === "string" ? plainText(node, ctx) : await ctx.resolve(node),
+            ]);
+            type = entries;
             break;
         }
         case "null":
-            type = new BlockValue(defaultEntries("null"));
+            type = defaultEntries("null");
             break;
         case "block":
-            type = await readBlockLayout(new BlockValue(defaultEntries("block")), node, ctx);
+            type = await readBlockLayout(defaultEntries("block"), node, ctx);
             break;
         case "array":
-            type = await readItemsShortForm(new BlockValue(defaultEntries("array")), node, ctx);
+            type = await readItemsShortForm(defaultEntries("array"), node, ctx);
             break;
         case "resolver": {
             const types = await readBranches(node, ctx);
@@ -334,18 +329,18 @@ function union(types) {
             /** @type {Value[]} */
             const values = [];
             for (const type of types) {
-                const list = type.entries.get("values");
-                if (list instanceof ArrayValue) {
-                    values.push(...list.items);
+                const list = type.get("values");
+                if (Array.isArray(list)) {
+                    values.push(...list);
                 }
             }
-            entries.set("values", new ArrayValue(values));
-            return new BlockValue(entries);
+            entries.set("values", values);
+            return entries;
         }
     }
     const entries = defaultEntries("any");
-    entries.set("values", new ArrayValue(types));
-    return new BlockValue(entries);
+    entries.set("values", types);
+    return entries;
 }
 
 /**
@@ -378,10 +373,10 @@ async function readBranches(node, ctx) {
 async function readValuesShortForm(base, node, ctx) {
     const types = await readBranches(node, ctx);
     const kind = kindOf(base);
-    const entries = new Map(base.entries);
+    const entries = new BlockValue(base);
     if (kind === "any") {
-        entries.set("values", new ArrayValue(types));
-        return new BlockValue(entries);
+        entries.set("values", types);
+        return entries;
     }
     if (!isScalarKind(kind)) {
         invalidType(
@@ -400,13 +395,13 @@ async function readValuesShortForm(base, node, ctx) {
                 node.branches[index] ?? node,
             );
         }
-        const list = type.entries.get("values");
-        if (list instanceof ArrayValue) {
-            values.push(...list.items);
+        const list = type.get("values");
+        if (Array.isArray(list)) {
+            values.push(...list);
         }
     }
-    entries.set("values", new ArrayValue(values));
-    return new BlockValue(entries);
+    entries.set("values", values);
+    return entries;
 }
 
 /**
@@ -434,10 +429,10 @@ async function readItemsShortForm(base, node, ctx) {
         }
         rest = await readTypeExpression(item.source, "rest", ctx);
     }
-    const entries = new Map(base.entries);
-    entries.set("items", new ArrayValue(items));
+    const entries = new BlockValue(base);
+    entries.set("items", items);
     entries.set("rest", rest);
-    return new BlockValue(entries);
+    return entries;
 }
 
 /**
@@ -447,12 +442,12 @@ async function readItemsShortForm(base, node, ctx) {
  * @returns {Promise<BlockValue>}
  */
 async function readBlockLayout(base, node, ctx) {
-    const keys = new Map(blockEntry(base, "keys").entries);
+    const keys = new BlockValue(blockEntry(base, "keys"));
     const optional = new Set(
-        arrayEntry(base, "optional").items.filter((name) => typeof name === "string"),
+        arrayEntry(base, "optional").filter((name) => typeof name === "string"),
     );
     /** @type {Value[]} */
-    const patterns = arrayEntry(base, "patterns").items.slice();
+    const patterns = arrayEntry(base, "patterns").slice();
     for (const statement of node.body) {
         const segment = statement.type === "keyValue" ? statement.path.segments : [];
         const [key] = segment;
@@ -483,19 +478,17 @@ async function readBlockLayout(base, node, ctx) {
             const pattern = await readPattern(key, ctx);
             const type = await readTypeExpression(statement.value, "value", ctx);
             const index = patterns.findIndex((existing) => {
-                const parts =
-                    existing instanceof BlockValue ? existing.entries.get("key") : undefined;
-                return samePattern(parts instanceof ArrayValue ? parts.items : [], pattern);
+                const parts = existing instanceof BlockValue ? existing.get("key") : undefined;
+                return samePattern(Array.isArray(parts) ? parts : [], pattern);
             });
-            /** @type {Map<string, Value>} */
-            const entries = new Map();
-            entries.set("key", new ArrayValue(pattern));
+
+            const entries = new BlockValue();
+            entries.set("key", pattern);
             entries.set("type", type);
-            const block = new BlockValue(entries);
             if (index === -1) {
-                patterns.push(block);
+                patterns.push(entries);
             } else {
-                patterns[index] = block;
+                patterns[index] = entries;
             }
             continue;
         }
@@ -510,13 +503,13 @@ async function readBlockLayout(base, node, ctx) {
             optional.delete(name);
         }
     }
-    /** @type {Map<string, Value>} */
-    const entries = new Map();
+
+    const entries = new BlockValue();
     entries.set("kind", "block");
-    entries.set("keys", new BlockValue(keys));
-    entries.set("optional", new ArrayValue([...optional]));
-    entries.set("patterns", new ArrayValue(patterns));
-    return new BlockValue(entries);
+    entries.set("keys", keys);
+    entries.set("optional", [...optional]);
+    entries.set("patterns", patterns);
+    return entries;
 }
 
 /**
@@ -562,7 +555,7 @@ async function readPattern(node, ctx) {
  * @param {BlockLiteralNode} node
  * @param {ScopedContext} ctx
  * @param {TypeKind} kind
- * @param {Map<string, Value>} entries
+ * @param {BlockValue} entries
  * @param {boolean} param
  * @param {boolean} canBeOptional
  * @returns {Promise<BlockValue>}
@@ -583,7 +576,7 @@ async function readLayout(node, ctx, kind, entries, param, canBeOptional) {
                     statement,
                 );
             }
-            for (const [name, entry] of (param ? value : freeze(value)).entries) {
+            for (const [name, entry] of param ? value : freeze(value)) {
                 if (!param && !details.has(name)) {
                     unknownDetail(kind, name, ctx, statement);
                 }
@@ -641,9 +634,8 @@ async function readLayout(node, ctx, kind, entries, param, canBeOptional) {
         entries.set(name, value === null ? true : await readDetail(name, value, kind, param, ctx));
         sources.set(name, value ?? statement);
     }
-    const data = new BlockValue(entries);
-    sourceNodes.set(data, sources);
-    return data;
+    sourceNodes.set(entries, sources);
+    return entries;
 }
 
 /**
@@ -673,7 +665,7 @@ async function readDetail(name, value, kind, param, ctx) {
         return readTypeExpression(value, "rest", ctx);
     }
     if (name === "rest" && isFunctionKind(kind) && value.type === "block") {
-        return readLayout(value, ctx.scoped(), kind, new Map(), true, false);
+        return readLayout(value, ctx.scoped(), kind, new BlockValue(), true, false);
     }
     return ctx.resolve(value);
 }
@@ -683,7 +675,7 @@ async function readDetail(name, value, kind, param, ctx) {
  * @param {string} name
  * @param {ArrayLiteralNode} node
  * @param {FunctionContext} ctx
- * @returns {Promise<ArrayValue>}
+ * @returns {Promise<Value[]>}
  */
 async function readListDetail(kind, name, node, ctx) {
     /** @type {Value[]} */
@@ -694,14 +686,14 @@ async function readListDetail(kind, name, node, ctx) {
     for (const item of node.values) {
         if (item.type === "spread") {
             const value = await ctx.resolve(item.source);
-            if (!(value instanceof ArrayValue)) {
+            if (!Array.isArray(value)) {
                 invalidType(
                     ctx,
                     `Expected an array to spread into \`${name}\` but found ${describeValue(value)}`,
                     item,
                 );
             }
-            for (const entry of freeze(value).items) {
+            for (const entry of freeze(value)) {
                 sources.set(values.length, item);
                 values.push(entry);
             }
@@ -712,17 +704,17 @@ async function readListDetail(kind, name, node, ctx) {
             !params
                 ? await readTypeExpression(item, "value", ctx)
                 : item.type === "block"
-                  ? await readLayout(item, ctx.scoped(), kind, new Map(), true, true)
+                  ? await readLayout(item, ctx.scoped(), kind, new BlockValue(), true, true)
                   : await ctx.resolve(item),
         );
     }
-    const list = new ArrayValue(values);
+    const list = values;
     sourceNodes.set(list, sources);
     return list;
 }
 
 /**
- * @param {BlockValue | ArrayValue} container
+ * @param {BlockValue | Value[]} container
  * @param {string | number} key
  * @param {{ start: number }} fallback
  * @returns {{ start: number }}
@@ -758,11 +750,11 @@ function validateTypeData(value, position, ctx, at) {
     if (!(value instanceof BlockValue)) {
         invalidType(ctx, `Expected a type but found ${describeValue(value)}`, at);
     }
-    if (value.frozen && validated.has(value)) {
+    if (validated.has(value)) {
         checkPosition(value, position, ctx, at);
         return value;
     }
-    const kind = value.entries.get("kind");
+    const kind = value.get("kind");
     if (typeof kind !== "string" || !isKind(kind)) {
         invalidType(
             ctx,
@@ -778,7 +770,7 @@ function validateTypeData(value, position, ctx, at) {
     }
     const details = KIND_DETAILS.get(kind) ?? new Map();
     const entries = defaultEntries(kind);
-    for (const [name, entry] of value.entries) {
+    for (const [name, entry] of value) {
         if (name === "kind") {
             continue;
         }
@@ -788,7 +780,7 @@ function validateTypeData(value, position, ctx, at) {
         }
         entries.set(name, normalizeDetail(kind, name, entry, ctx, node));
     }
-    const data = freeze(new BlockValue(entries));
+    const data = freeze(entries);
     validateRules(data, kind, ctx, at);
     checkPosition(data, position, ctx, at);
     validated.add(data);
@@ -802,13 +794,13 @@ function validateTypeData(value, position, ctx, at) {
  * @param {FunctionContext} ctx
  * @param {{ start: number }} at
  * @param {(item: Value, at: { start: number }) => Value} map
- * @returns {ArrayValue}
+ * @returns {Value[]}
  */
 function detailList(value, name, expected, ctx, at, map) {
-    if (!(value instanceof ArrayValue)) {
+    if (!Array.isArray(value)) {
         detailError(ctx, name, expected, value, at);
     }
-    return new ArrayValue(value.items.map((item, index) => map(item, sourceAt(value, index, at))));
+    return value.map((item, index) => map(item, sourceAt(value, index, at)));
 }
 
 /**
@@ -824,12 +816,9 @@ function normalizeDetail(kind, name, value, ctx, at) {
         case "min":
         case "max": {
             const counts = kind === "array" || kind === "string";
-            const number = value instanceof FloatValue ? value.value : value;
             if (
                 value !== null &&
-                !(counts
-                    ? (typeof value === "number" || typeof value === "bigint") && value >= 0
-                    : typeof number === "number" || typeof number === "bigint")
+                !(counts ? isOfKind(value, "int") && Number(value) >= 0 : isOfKind(value, "number"))
             ) {
                 detailError(
                     ctx,
@@ -846,10 +835,10 @@ function normalizeDetail(kind, name, value, ctx, at) {
                 return null;
             }
             if (kind !== "any") {
-                if (!(value instanceof ArrayValue)) {
+                if (!Array.isArray(value)) {
                     detailError(ctx, name, "null or an array", value, at);
                 }
-                return new ArrayValue(value.items.slice());
+                return value.slice();
             }
             return detailList(value, name, "null or an array of types", ctx, at, (item, node) =>
                 validateTypeData(item, "value", ctx, node),
@@ -871,24 +860,19 @@ function normalizeDetail(kind, name, value, ctx, at) {
                 detailError(ctx, name, "a block of types", value, at);
             }
             return new BlockValue(
-                new Map(
-                    Array.from(value.entries, ([key, entry]) => [
-                        key,
-                        validateTypeData(entry, "value", ctx, sourceAt(value, key, at)),
-                    ]),
-                ),
+                Array.from(value, ([key, entry]) => [
+                    key,
+                    validateTypeData(entry, "value", ctx, sourceAt(value, key, at)),
+                ]),
             );
         case "optional":
-            if (
-                !(value instanceof ArrayValue) ||
-                !value.items.every((item) => typeof item === "string")
-            ) {
+            if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
                 detailError(ctx, name, "an array of strings", value, at);
             }
             {
-                const names = [...new Set(value.items)];
+                const names = [...new Set(value)];
                 names.sort(compareCodePoints);
-                return new ArrayValue(names);
+                return names;
             }
         case "patterns":
             return detailList(value, name, "an array of pattern keys", ctx, at, (item, node) =>
@@ -901,7 +885,7 @@ function normalizeDetail(kind, name, value, ctx, at) {
             }
             return value;
         case "params":
-            if (!(value instanceof ArrayValue)) {
+            if (!Array.isArray(value)) {
                 detailError(ctx, name, "an array of parameters", value, at);
             }
             if (kind !== "modifier" && kind !== "directive") {
@@ -934,8 +918,8 @@ function validateParamData(value, kind, canBeOptional, ctx, at) {
     if (!(value instanceof BlockValue)) {
         invalidType(ctx, `Expected a parameter block but found ${describeValue(value)}`, at);
     }
-    /** @type {Map<string, Value>} */
-    const entries = new Map([
+
+    const entries = new BlockValue([
         ["name", null],
         ["desc", null],
         ["type", ANY_DATA],
@@ -943,7 +927,7 @@ function validateParamData(value, kind, canBeOptional, ctx, at) {
     if (canBeOptional) {
         entries.set("optional", false);
     }
-    for (const [name, entry] of value.entries) {
+    for (const [name, entry] of value) {
         const node = sourceAt(value, name, at);
         if (
             name !== "name" &&
@@ -974,7 +958,7 @@ function validateParamData(value, kind, canBeOptional, ctx, at) {
             entries.set(name, entry);
         }
     }
-    return freeze(new BlockValue(entries));
+    return freeze(entries);
 }
 
 /**
@@ -984,12 +968,12 @@ function validateParamData(value, kind, canBeOptional, ctx, at) {
  * @returns {BlockValue}
  */
 function validatePatternData(value, ctx, at) {
-    const key = value instanceof BlockValue ? value.entries.get("key") : undefined;
-    const type = value instanceof BlockValue ? value.entries.get("type") : undefined;
+    const key = value instanceof BlockValue ? value.get("key") : undefined;
+    const type = value instanceof BlockValue ? value.get("type") : undefined;
     if (
         !(value instanceof BlockValue) ||
-        value.entries.size !== 2 ||
-        !(key instanceof ArrayValue) ||
+        value.size !== 2 ||
+        !Array.isArray(key) ||
         type === undefined
     ) {
         invalidType(
@@ -1000,7 +984,7 @@ function validatePatternData(value, ctx, at) {
     }
     /** @type {Value[]} */
     const parts = [];
-    for (const part of key.items) {
+    for (const part of key) {
         const previous = parts.at(-1);
         if (typeof part === "string") {
             if (part === "" || typeof previous === "string") {
@@ -1031,11 +1015,11 @@ function validatePatternData(value, ctx, at) {
             at,
         );
     }
-    /** @type {Map<string, Value>} */
-    const entries = new Map();
-    entries.set("key", new ArrayValue(parts));
+
+    const entries = new BlockValue();
+    entries.set("key", parts);
     entries.set("type", validateTypeData(type, "value", ctx, at));
-    return freeze(new BlockValue(entries));
+    return freeze(entries);
 }
 
 /**
@@ -1058,9 +1042,9 @@ function validateRules(data, kind, ctx, at) {
         }
     }
     if (isScalarKind(kind)) {
-        const values = data.entries.get("values");
-        if (values instanceof ArrayValue) {
-            for (const value of values.items) {
+        const values = data.get("values");
+        if (Array.isArray(values)) {
+            for (const value of values) {
                 if (!isOfKind(value, kind)) {
                     invalidType(
                         ctx,
@@ -1079,7 +1063,7 @@ function validateRules(data, kind, ctx, at) {
         }
     }
     if (kind === "array") {
-        const items = arrayEntry(data, "items").items.length;
+        const items = arrayEntry(data, "items").length;
         const min = numberLimit(data, "min");
         const max = numberLimit(data, "max");
         if (max !== null && toNumber(max) < items) {
@@ -1089,7 +1073,7 @@ function validateRules(data, kind, ctx, at) {
                 at,
             );
         }
-        const rest = data.entries.get("rest");
+        const rest = data.get("rest");
         if (
             rest instanceof BlockValue &&
             kindOf(rest) === "void" &&
@@ -1106,8 +1090,8 @@ function validateRules(data, kind, ctx, at) {
     if (kind === "block") {
         const keys = blockEntry(data, "keys");
         const optional = arrayEntry(data, "optional");
-        for (const name of optional.items) {
-            if (typeof name === "string" && !keys.entries.has(name)) {
+        for (const name of optional) {
+            if (typeof name === "string" && !keys.has(name)) {
                 invalidType(
                     ctx,
                     `Expected the optional keys to have a type but found ${quoteLiteral(name)} without one`,
@@ -1119,12 +1103,12 @@ function validateRules(data, kind, ctx, at) {
     if (isFunctionKind(kind)) {
         const params = arrayEntry(data, "params");
         let optional = false;
-        for (const param of params.items) {
+        for (const param of params) {
             if (!(param instanceof BlockValue)) {
                 continue;
             }
-            const name = param.entries.get("name");
-            const isOptional = param.entries.get("optional") === true;
+            const name = param.get("name");
+            const isOptional = param.get("optional") === true;
             if (optional && !isOptional) {
                 invalidType(
                     ctx,
@@ -1176,69 +1160,43 @@ function samePattern(left, right) {
             const other = right[index];
             return typeof part === "string" || typeof other === "string"
                 ? part === other
-                : part === other || typeKey(part ?? null) === typeKey(other ?? null);
+                : part === other || typeKey(part) === typeKey(other ?? null);
         })
     );
 }
 
 /**
- * @param {unknown} value
+ * Text that is the same for equal values, whatever the order of their entries.
+ *
+ * @param {Value} value
  * @returns {string}
  */
 function typeKey(value) {
-    if (value === null) {
-        return "n";
-    }
-    if (value === undefined) {
-        return "u";
-    }
     if (value instanceof BlockValue) {
-        /** @type {[string, string][]} */
-        const entries = [...value.entries].map(([name, entry]) => [
-            JSON.stringify(name),
-            typeKey(entry),
-        ]);
+        const entries = [...value];
         entries.sort(([left], [right]) => compareCodePoints(left, right));
-        return `{${entries.map(([name, entry]) => `${name}:${entry}`).join(",")}}`;
-    }
-    if (value instanceof ArrayValue) {
-        return `[${value.items.map(typeKey).join(",")}]`;
+        return `{${entries.map(([name, entry]) => `${JSON.stringify(name)}:${typeKey(entry)}`).join(",")}}`;
     }
     if (Array.isArray(value)) {
         return `[${value.map(typeKey).join(",")}]`;
     }
-    if (value instanceof FloatValue) {
-        const integer = Number.isInteger(value.value) ? toInteger(value.value) : undefined;
-        if (typeof integer === "number") {
-            return `#${integer}`;
-        }
-        if (typeof integer === "bigint") {
-            return `b${integer}`;
-        }
-        return `f${value.value}`;
-    }
     if (typeof value === "string") {
-        return `s${JSON.stringify(value)}`;
+        return JSON.stringify(value);
     }
-    if (typeof value === "number") {
-        return `#${value}`;
+    const primitive = unwrapFloat(value);
+    if (primitive === null || typeof primitive === "object") {
+        return "null";
     }
-    if (typeof value === "bigint") {
-        return `b${value}`;
-    }
-    if (typeof value === "boolean") {
-        return value ? "t" : "F";
-    }
-    return "?";
+    // A large float equals the integer with the same value, which can be a bigint.
+    return String(typeof primitive === "number" ? (toInteger(primitive) ?? primitive) : primitive);
 }
 
 /**
  * @param {TypeKind} kind
- * @returns {Map<string, Value>}
+ * @returns {BlockValue}
  */
 function defaultEntries(kind) {
-    /** @type {Map<string, Value>} */
-    const entries = new Map([["kind", kind]]);
+    const entries = new BlockValue([["kind", kind]]);
     for (const [name, value] of KIND_DETAILS.get(kind) ?? []) {
         entries.set(name, typeof value === "function" ? value() : value);
     }
@@ -1254,7 +1212,7 @@ function defaultTypeData(kind) {
     if (existing !== undefined) {
         return existing;
     }
-    const data = freeze(new BlockValue(defaultEntries(kind)));
+    const data = freeze(defaultEntries(kind));
     validated.add(data);
     DEFAULTS.set(kind, data);
     return data;
@@ -1265,7 +1223,7 @@ function defaultTypeData(kind) {
  * @returns {TypeKind}
  */
 function kindOf(data) {
-    return /** @type {TypeKind} */ (data.entries.get("kind"));
+    return /** @type {TypeKind} */ (data.get("kind"));
 }
 
 /**
@@ -1274,16 +1232,16 @@ function kindOf(data) {
  * @returns {BlockValue}
  */
 function blockEntry(data, name) {
-    return /** @type {BlockValue} */ (data.entries.get(name));
+    return /** @type {BlockValue} */ (data.get(name));
 }
 
 /**
  * @param {BlockValue} data
  * @param {string} name
- * @returns {ArrayValue}
+ * @returns {Value[]}
  */
 function arrayEntry(data, name) {
-    return /** @type {ArrayValue} */ (data.entries.get(name));
+    return /** @type {Value[]} */ (data.get(name));
 }
 
 /**
@@ -1292,7 +1250,7 @@ function arrayEntry(data, name) {
  * @returns {NumberValue | null}
  */
 function numberLimit(data, name) {
-    const value = data.entries.get(name);
+    const value = data.get(name);
     return value === undefined || value === null ? null : /** @type {NumberValue} */ (value);
 }
 
@@ -1327,7 +1285,7 @@ function isFunctionKind(kind) {
 function isValueList(type) {
     return (
         isScalarKind(kindOf(type)) &&
-        type.entries.get("values") instanceof ArrayValue &&
+        Array.isArray(type.get("values")) &&
         numberLimit(type, "min") === null &&
         numberLimit(type, "max") === null
     );
@@ -1339,22 +1297,8 @@ function isValueList(type) {
  * @returns {boolean}
  */
 function isOfKind(value, kind) {
-    switch (kind) {
-        case "string":
-            return typeof value === "string";
-        case "boolean":
-            return typeof value === "boolean";
-        case "int":
-            return typeof value === "number" || typeof value === "bigint";
-        case "float":
-            return value instanceof FloatValue;
-        default:
-            return (
-                typeof value === "number" ||
-                typeof value === "bigint" ||
-                value instanceof FloatValue
-            );
-    }
+    const actual = typeOf(value);
+    return actual === kind || (kind === "number" && (actual === "int" || actual === "float"));
 }
 
 /**
@@ -1368,12 +1312,7 @@ function isWithinLimits(value, type) {
     if (min === null && max === null) {
         return true;
     }
-    const measured =
-        typeof value === "string"
-            ? codePointLength(value)
-            : value instanceof FloatValue
-              ? value.value
-              : value;
+    const measured = typeof value === "string" ? codePointLength(value) : unwrapFloat(value);
     if (typeof measured !== "number" && typeof measured !== "bigint") {
         return true;
     }
@@ -1387,7 +1326,7 @@ function isWithinLimits(value, type) {
  * @returns {number | bigint}
  */
 function toNumber(value) {
-    return value instanceof FloatValue ? value.value : value;
+    return /** @type {number | bigint} */ (unwrapFloat(value));
 }
 
 /**
@@ -1427,11 +1366,11 @@ function check(value, type, self, strict) {
     const kind = kindOf(type);
     switch (kind) {
         case "any": {
-            const values = type.entries.get("values");
+            const values = type.get("values");
             if (
                 values === null ||
-                (values instanceof ArrayValue &&
-                    values.items.some(
+                (Array.isArray(values) &&
+                    values.some(
                         (item) =>
                             item instanceof BlockValue &&
                             check(value, item, self, strict) === undefined,
@@ -1453,14 +1392,14 @@ function check(value, type, self, strict) {
             if (!isOfKind(value, kind)) {
                 return { path: [], expected: describeKind(kind), found: showValue(value) };
             }
-            const values = type.entries.get("values");
+            const values = type.get("values");
             if (
-                values instanceof ArrayValue &&
-                !values.items.some((allowed) => constrainedEqual(allowed, value))
+                Array.isArray(values) &&
+                !values.some((allowed) => constrainedEqual(allowed, value))
             ) {
                 return {
                     path: [],
-                    expected: `one of ${values.items.map((allowed) => quoteLiteral(primitiveToString(allowed))).join(", ")}`,
+                    expected: `one of ${values.map((allowed) => quoteLiteral(primitiveToString(allowed))).join(", ")}`,
                     found: showValue(value),
                 };
             }
@@ -1502,11 +1441,11 @@ function check(value, type, self, strict) {
  * @returns {Mismatch | undefined}
  */
 function checkArray(value, type, self, strict) {
-    if (!(value instanceof ArrayValue)) {
+    if (!Array.isArray(value)) {
         return { path: [], expected: "an array", found: showValue(value) };
     }
-    const { items } = value;
-    const itemTypes = arrayEntry(type, "items").items;
+    const items = value;
+    const itemTypes = arrayEntry(type, "items");
     const rest = blockEntry(type, "rest");
     const min = numberLimit(type, "min");
     const max = numberLimit(type, "max");
@@ -1555,11 +1494,11 @@ function checkBlock(value, type, strict) {
     }
     const keys = blockEntry(type, "keys");
     const optional = arrayEntry(type, "optional");
-    const patterns = arrayEntry(type, "patterns").items;
-    for (const [name, keyType] of keys.entries) {
-        const entry = value.entries.get(name);
+    const patterns = arrayEntry(type, "patterns");
+    for (const [name, keyType] of keys) {
+        const entry = value.get(name);
         if (entry === undefined) {
-            if (optional.items.includes(name)) {
+            if (optional.includes(name)) {
                 continue;
             }
             return { path: [name], expected: "a value", found: "nothing" };
@@ -1573,12 +1512,12 @@ function checkBlock(value, type, strict) {
             return mismatch;
         }
     }
-    const describesKeys = keys.entries.size > 0 || patterns.length > 0;
+    const describesKeys = keys.size > 0 || patterns.length > 0;
     if (patterns.length === 0 && !(strict && describesKeys)) {
         return undefined;
     }
-    for (const [name, entry] of value.entries) {
-        if (keys.entries.has(name)) {
+    for (const [name, entry] of value) {
+        if (keys.has(name)) {
             continue;
         }
         let matched = false;
@@ -1586,12 +1525,12 @@ function checkBlock(value, type, strict) {
             if (!(pattern instanceof BlockValue)) {
                 continue;
             }
-            const key = pattern.entries.get("key");
-            const patternType = pattern.entries.get("type");
+            const key = pattern.get("key");
+            const patternType = pattern.get("type");
             if (
-                !(key instanceof ArrayValue) ||
+                !Array.isArray(key) ||
                 !(patternType instanceof BlockValue) ||
-                !matchesPattern(name, key.items)
+                !matchesPattern(name, key)
             ) {
                 continue;
             }

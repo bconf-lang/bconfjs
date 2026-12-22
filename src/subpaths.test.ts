@@ -13,7 +13,6 @@ import {
     type SourceLocation,
 } from "bconfjs/diagnostics";
 import {
-    ArrayValue,
     BlockValue,
     Evaluator,
     FloatValue,
@@ -49,7 +48,6 @@ describe("subpath exports", () => {
             "LineIndex",
         ]);
         expect(Object.keys(await import("bconfjs/eval"))).toStrictEqual([
-            "ArrayValue",
             "BlockValue",
             "Evaluator",
             "FloatValue",
@@ -149,8 +147,7 @@ describe("subpath exports", () => {
         expect(typeOf(value)).toBe("block");
         expect(toPlain(value)).toStrictEqual({ float: 1.5, list: [1] });
         expect(typeOf(new FloatValue(1.5))).toBe("float");
-        expect(new ArrayValue([1]).items).toStrictEqual([1]);
-        expect(new BlockValue(new Map([["a", 1]])).entries.get("a")).toBe(1);
+        expect(new BlockValue([["a", 1]]).get("a")).toBe(1);
     });
 
     test("root exports remain available alongside subpaths", async () => {

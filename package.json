@@ -64,6 +64,7 @@
         "test:browser": "vitest run --project browser",
         "bench": "vitest bench --run --project \"node*\"",
         "bench:browser": "vitest bench --run --project \"browser*\"",
+        "size": "node scripts/size.js",
         "lint": "oxlint",
         "format": "oxfmt",
         "release": "node scripts/release.js"
@@ -74,6 +75,7 @@
         "oxfmt": "^0.80.0",
         "oxlint": "^1.95.0",
         "playwright": "^1.66.0",
+        "rolldown": "^1.4.0",
         "tsrs": "7.1.0-beta.tsrs5",
         "typescript": "^7.0.2",
         "vitest": "^5.1.2"

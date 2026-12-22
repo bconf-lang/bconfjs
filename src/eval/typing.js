@@ -1036,7 +1036,7 @@ function validateRules(data, kind, ctx, at) {
     if (isScalarKind(kind) || kind === "array") {
         const min = numberLimit(data, "min");
         const max = numberLimit(data, "max");
-        if (min !== null && max !== null && toNumber(min) > toNumber(max)) {
+        if (min !== null && max !== null && unwrapFloat(min) > unwrapFloat(max)) {
             invalidType(
                 ctx,
                 `Expected \`min\` to be at most \`max\` (${primitiveToString(max)}) but found ${primitiveToString(min)}`,
@@ -1069,7 +1069,7 @@ function validateRules(data, kind, ctx, at) {
         const items = arrayEntry(data, "items").length;
         const min = numberLimit(data, "min");
         const max = numberLimit(data, "max");
-        if (max !== null && toNumber(max) < items) {
+        if (max !== null && unwrapFloat(max) < items) {
             invalidType(
                 ctx,
                 `Expected \`max\` to be at least the number of items (${items}) but found ${primitiveToString(max)}`,
@@ -1081,7 +1081,7 @@ function validateRules(data, kind, ctx, at) {
             rest instanceof BlockValue &&
             kindOf(rest) === "void" &&
             min !== null &&
-            toNumber(min) > items
+            unwrapFloat(min) > items
         ) {
             invalidType(
                 ctx,
@@ -1320,16 +1320,9 @@ function isWithinLimits(value, type) {
         return true;
     }
     return (
-        (min === null || measured >= toNumber(min)) && (max === null || measured <= toNumber(max))
+        (min === null || measured >= unwrapFloat(min)) &&
+        (max === null || measured <= unwrapFloat(max))
     );
-}
-
-/**
- * @param {NumberValue} value
- * @returns {number | bigint}
- */
-function toNumber(value) {
-    return /** @type {number | bigint} */ (unwrapFloat(value));
 }
 
 /**
@@ -1455,14 +1448,14 @@ function checkArray(value, type, self, strict) {
     const required = itemTypes.length;
     const restIsVoid = kindOf(rest) === "void";
     if (
-        (min !== null && items.length < toNumber(min)) ||
-        (max !== null && items.length > toNumber(max)) ||
+        (min !== null && items.length < unwrapFloat(min)) ||
+        (max !== null && items.length > unwrapFloat(max)) ||
         items.length < required ||
         (restIsVoid && items.length > required)
     ) {
         const limits = restIsVoid
             ? { min: required, max: required }
-            : { min: min !== null && toNumber(min) > required ? min : required, max };
+            : { min: min !== null && unwrapFloat(min) > required ? min : required, max };
         return {
             path: [],
             expected: describeLimits(limits, "items"),
@@ -1610,7 +1603,7 @@ function describeLimits({ min, max }, unit) {
         unit === null ? "a number" : `${unit === "items" ? "an array" : "a string"} with`;
     const suffix = unit === null ? "" : ` ${unit}`;
     if (min !== null && max !== null) {
-        return toNumber(min) === toNumber(max)
+        return unwrapFloat(min) === unwrapFloat(max)
             ? `${subject} ${unit === null ? "equal to " : ""}${primitiveToString(min)}${suffix}`
             : `${subject} ${unit === null ? "from " : ""}${primitiveToString(min)} to ${primitiveToString(max)}${suffix}`;
     }

@@ -1,16 +1,24 @@
+/* oxlint-disable no-await-in-loop -- the statements of a block are evaluated in order */
 /**
- * @import {ErrorCode} from "../diagnostics/types.d.ts"
  * @import {
  *   BlockLiteralNode,
- *   Statement,
- *   VariablePathNode
+ *   Expression,
+ *   WordNode
  * } from "../parser/ast.d.ts"
+ * @import {
+ *   Arguments,
+ *   ArgumentType,
+ *   ArgumentTypes,
+ *   NumberValue
+ * } from "./internal.d.ts"
  * @import {
  *   DirectiveDefinition,
  *   DirectiveFn,
  *   FunctionContext,
+ *   MaybePromise,
  *   ModifierFn,
- *   Value
+ *   Value,
+ *   ValueInput
  * } from "./types.d.ts"
  */
 
@@ -29,30 +37,29 @@ import {
 } from "./values.js";
 
 /** The bconf versions this implementation supports. */
-const SUPPORTED_VERSIONS = new Set(["0.6.0"]);
+const SUPPORTED_VERSIONS = ["0.6.0"];
+const VERSION = /^((?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(\.(?:0|[1-9]\d*))?$/;
 // `trim()` in JavaScript keeps U+0085 and removes U+FEFF, which is not what `White_Space` says.
 const LEADING_SPACE = /^\p{White_Space}+/u;
 // The lookbehind only lets a match start where the spaces do. Without it, a long run of spaces
 // before other text takes quadratic time.
 const TRAILING_SPACE = /(?<!\p{White_Space})\p{White_Space}+$/u;
 
-/**
- * @param {FunctionContext} ctx
- * @param {ErrorCode} code
- * @param {string} reason Location-free description of the problem
- * @param {{ start: number }} [at]
- * @returns {never}
- */
-function fail(ctx, code, reason, at) {
-    return ctx.fail(reason, at === undefined ? { code } : { code, at });
-}
+/** How the types of arguments are named in messages. */
+const TYPE_NAMES = {
+    any: "a value",
+    string: "a string",
+    number: "a number",
+    boolean: "a boolean",
+    block: "a block",
+    list: "a string or array",
+};
 
 /**
  * @param {FunctionContext} ctx
  * @returns {string} The function as it is written in error messages
  */
-function nameOf(ctx) {
-    const { node } = ctx;
+function nameOf({ node }) {
     return node.type === "modifier" ? `${node.name}()` : node.name;
 }
 
@@ -62,26 +69,8 @@ function nameOf(ctx) {
  * @param {{ start: number }} [at]
  * @returns {never}
  */
-function invalidArgument(ctx, detail, at) {
-    return fail(ctx, "eval.invalid-argument", `${nameOf(ctx)}: ${detail}`, at);
-}
-
-/**
- * @param {FunctionContext} ctx
- * @param {unknown[]} args
- * @param {number} min
- * @param {number} [max]
- */
-function expectArgs(ctx, args, min, max = min) {
-    if (args.length < min || args.length > max) {
-        const range = max === Number.POSITIVE_INFINITY ? `at least ${min}` : `${min}-${max}`;
-        const expected = min === max ? `${min}` : range;
-        fail(
-            ctx,
-            "eval.invalid-argument",
-            `${nameOf(ctx)} expects ${expected} argument(s) but received ${args.length}`,
-        );
-    }
+function invalidArgument(ctx, detail, at = ctx.node) {
+    return ctx.fail(`${nameOf(ctx)}: ${detail}`, { code: "eval.invalid-argument", at });
 }
 
 /**
@@ -92,105 +81,135 @@ function expectArgs(ctx, args, min, max = min) {
  * @returns {never}
  */
 function wrongType(ctx, index, expected, actual) {
-    return fail(
-        ctx,
-        "eval.type-mismatch",
+    return ctx.fail(
         `${nameOf(ctx)} argument ${index + 1} must be ${expected} but found ${actual}`,
+        { code: "eval.type-mismatch" },
     );
 }
 
 /**
- * @param {Value[]} args
- * @param {number} index
- * @returns {Value}
- */
-function arg(args, index) {
-    return /** @type {Value} */ (args[index]);
-}
-
-/**
  * @param {FunctionContext} ctx
- * @param {Value[]} args
- * @param {number} index
- * @returns {string}
+ * @param {unknown[]} args
+ * @param {number} min
+ * @param {number} [max]
+ * @returns {void}
  */
-function stringArg(ctx, args, index) {
-    const value = arg(args, index);
-    return typeof value === "string"
-        ? value
-        : wrongType(ctx, index, "a string", describeValue(value));
-}
-
-/**
- * @param {FunctionContext} ctx
- * @param {Value[]} args
- * @param {number} index
- * @returns {number | bigint}
- */
-function numberArg(ctx, args, index) {
-    const value = arg(args, index);
-    const number = unwrapFloat(value);
-    return typeof number === "number" || typeof number === "bigint"
-        ? number
-        : wrongType(ctx, index, "a number", describeValue(value));
-}
-
-/**
- * @param {FunctionContext} ctx
- * @param {Value[]} args
- * @param {number} index
- * @returns {boolean}
- */
-function booleanArg(ctx, args, index) {
-    const value = arg(args, index);
-    return typeof value === "boolean"
-        ? value
-        : wrongType(ctx, index, "a boolean", describeValue(value));
-}
-
-/**
- * Entries of the block that is the only argument, in order of their names.
- *
- * @param {FunctionContext} ctx
- * @param {Value[]} args
- * @returns {[string, Value][]}
- */
-function sortedEntries(ctx, args) {
-    expectArgs(ctx, args, 1);
-    const value = arg(args, 0);
-    if (!(value instanceof BlockValue)) {
-        return wrongType(ctx, 0, "a block", describeValue(value));
+function expectCount(ctx, args, min, max = min) {
+    if (args.length < min || args.length > max) {
+        const range = max === Infinity ? `at least ${min}` : `${min}-${max}`;
+        ctx.fail(
+            `${nameOf(ctx)} expects ${min === max ? min : range} argument(s) but received ${args.length}`,
+            { code: "eval.invalid-argument" },
+        );
     }
-
-    const entries = [...value];
-    entries.sort(([left], [right]) => compareCodePoints(left, right));
-    return entries;
-}
-
-/**
- * Finds the argument whose number wins against the others. The first one wins a tie.
- *
- * @param {FunctionContext} ctx
- * @param {Value[]} args
- * @param {(candidate: number | bigint, best: number | bigint) => boolean} wins
- * @returns {Value}
- */
-function pickNumber(ctx, args, wins) {
-    expectArgs(ctx, args, 1, Number.POSITIVE_INFINITY);
-    let best = 0;
-
-    for (let index = 0; index < args.length; index += 1) {
-        if (wins(numberArg(ctx, args, index), numberArg(ctx, args, best))) {
-            best = index;
-        }
-    }
-
-    return arg(args, best);
 }
 
 /**
  * @param {Value} value
- * @returns {number | bigint | FloatValue | undefined} `undefined` if it cannot be converted
+ * @returns {value is NumberValue}
+ */
+function isNumber(value) {
+    return typeof value === "number" || typeof value === "bigint" || value instanceof FloatValue;
+}
+
+/**
+ * @param {Value} value
+ * @param {ArgumentType} type
+ * @returns {boolean}
+ */
+function hasType(value, type) {
+    switch (type) {
+        case "any":
+            return true;
+        case "number":
+            return isNumber(value);
+        case "block":
+            return value instanceof BlockValue;
+        case "list":
+            return typeof value === "string" || Array.isArray(value);
+        default:
+            return typeof value === type;
+    }
+}
+
+/**
+ * @param {FunctionContext} ctx
+ * @param {Value} value
+ * @param {number} index
+ * @param {ArgumentType} type
+ * @returns {void}
+ */
+function expectType(ctx, value, index, type) {
+    if (!hasType(value, type)) {
+        wrongType(ctx, index, TYPE_NAMES[type], describeValue(value));
+    }
+}
+
+/**
+ * Creates a modifier that has one argument for each type, and maybe an optional one after them.
+ *
+ * @template {ArgumentType[]} const T
+ * @template {ArgumentType} [O=never]
+ * @param {T} types
+ * @param {(
+ *     args: [...Arguments<T>, ArgumentTypes[O]?],
+ *     ctx: FunctionContext,
+ * ) => MaybePromise<ValueInput>} run
+ * @param {O} [optional]
+ * @returns {ModifierFn}
+ */
+function modifier(types, run, optional) {
+    return (args, ctx) => {
+        expectCount(ctx, args, types.length, types.length + (optional === undefined ? 0 : 1));
+        for (const [index, value] of args.entries()) {
+            expectType(ctx, value, index, types[index] ?? optional ?? "any");
+        }
+        return run(/** @type {[...Arguments<T>, ArgumentTypes[O]?]} */ (args), ctx);
+    };
+}
+
+/**
+ * Creates a modifier that has one or more arguments of one type.
+ *
+ * @template {ArgumentType} T
+ * @param {T} type
+ * @param {(args: ArgumentTypes[T][], ctx: FunctionContext) => ValueInput} run
+ * @returns {ModifierFn}
+ */
+function variadic(type, run) {
+    return (args, ctx) => {
+        expectCount(ctx, args, 1, Infinity);
+        for (const [index, value] of args.entries()) {
+            expectType(ctx, value, index, type);
+        }
+        return run(/** @type {ArgumentTypes[T][]} */ (args), ctx);
+    };
+}
+
+/**
+ * Creates a modifier that converts its argument.
+ *
+ * @param {string} target
+ * @param {(value: Value) => Value | undefined} convert Returns `undefined` if it cannot be
+ *   converted
+ * @returns {ModifierFn}
+ */
+function conversion(target, convert) {
+    return modifier(["any"], ([value], ctx) => {
+        const converted = convert(value);
+        if (converted !== undefined) {
+            return converted;
+        }
+
+        const found =
+            typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value);
+        return ctx.fail(`Cannot convert ${found} to ${target}`, { code: "eval.invalid-argument" });
+    });
+}
+
+/**
+ * @param {Value} value
+ * @returns {NumberValue | undefined} `undefined` if it cannot be converted
  */
 function toNumber(value) {
     if (typeof value === "string") {
@@ -201,9 +220,7 @@ function toNumber(value) {
         return value ? 1 : 0;
     }
 
-    return typeof value === "number" || typeof value === "bigint" || value instanceof FloatValue
-        ? value
-        : undefined;
+    return isNumber(value) ? value : undefined;
 }
 
 /**
@@ -217,265 +234,188 @@ function parseFloatText(text) {
 }
 
 /**
- * @param {FunctionContext} ctx
  * @param {Value} value
- * @param {string} target
- * @returns {never}
+ * @returns {Value | undefined}
  */
-function invalidConversion(ctx, value, target) {
-    const description =
-        typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value);
-    return fail(ctx, "eval.invalid-argument", `Cannot convert ${description} to ${target}`);
+function toInt(value) {
+    if (value instanceof FloatValue) {
+        return toInteger(Math.trunc(value.value));
+    }
+
+    // Strings in float syntax are not truncated.
+    const number = toNumber(value);
+    return number === undefined || number instanceof FloatValue ? undefined : number;
+}
+
+/**
+ * @param {Value} value
+ * @returns {boolean | undefined}
+ */
+function toBoolean(value) {
+    if (typeof value === "string") {
+        return value === "true" ? true : value === "false" ? false : undefined;
+    }
+
+    return primitiveToString(value) === undefined ? undefined : Boolean(unwrapFloat(value));
+}
+
+/**
+ * @param {NumberValue} left
+ * @param {NumberValue} right
+ * @returns {boolean}
+ */
+function isLess(left, right) {
+    return unwrapFloat(left) < unwrapFloat(right);
+}
+
+/**
+ * @param {BlockValue} block
+ * @returns {[string, Value][]}
+ */
+function sortedEntries(block) {
+    const entries = [...block];
+    entries.sort(([left], [right]) => compareCodePoints(left, right));
+    return entries;
+}
+
+/**
+ * Reads the key path that is the first argument of the call.
+ *
+ * @param {string} path
+ * @param {FunctionContext} ctx
+ * @returns {Promise<Value | undefined>}
+ */
+function lookupArgument(path, ctx) {
+    const [at] = ctx.node.args;
+    return ctx.lookup(path, at && { at });
 }
 
 /** @type {Record<string, ModifierFn>} */
 export const builtinModifiers = {
-    async ref(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const path = stringArg(ctx, args, 0);
-        const at = ctx.node.args[0];
-        const value = await ctx.lookup(path, at === undefined ? undefined : { at });
-
+    ref: modifier(["string"], async ([path], ctx) => {
+        const value = await lookupArgument(path, ctx);
         return value === undefined
-            ? fail(ctx, "eval.undefined-key", `Undefined key ${quoteLiteral(path)}`)
+            ? ctx.fail(`Undefined key ${quoteLiteral(path)}`, { code: "eval.undefined-key" })
             : value;
-    },
+    }),
 
-    async defined(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const path = stringArg(ctx, args, 0);
-        const at = ctx.node.args[0];
-        return (await ctx.lookup(path, at === undefined ? undefined : { at })) !== undefined;
-    },
+    defined: modifier(
+        ["string"],
+        async ([path], ctx) => (await lookupArgument(path, ctx)) !== undefined,
+    ),
 
-    env(args, ctx) {
-        expectArgs(ctx, args, 1, 2);
-        const name = stringArg(ctx, args, 0);
-        const fallback = args.length === 1 ? undefined : stringArg(ctx, args, 1);
-        const { env } = ctx;
-        const value = Object.hasOwn(env, name) ? env[name] : undefined;
-        return (
-            value ??
+    env: modifier(
+        ["string"],
+        ([name, fallback], ctx) =>
+            (Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined) ??
             fallback ??
-            fail(ctx, "eval.missing-env", `Environment variable ${quoteLiteral(name)} is not set`)
-        );
-    },
+            ctx.fail(`Environment variable ${quoteLiteral(name)} is not set`, {
+                code: "eval.missing-env",
+            }),
+        "string",
+    ),
 
-    string(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const value = arg(args, 0);
-        return primitiveToString(value) ?? invalidConversion(ctx, value, "a string");
-    },
-
-    number(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const value = arg(args, 0);
-        return toNumber(value) ?? invalidConversion(ctx, value, "a number");
-    },
-
-    int(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const value = arg(args, 0);
-        const number =
-            value instanceof FloatValue ? toInteger(Math.trunc(value.value)) : toNumber(value);
-
-        // Strings in float syntax are not truncated.
-        return number === undefined || number instanceof FloatValue
-            ? invalidConversion(ctx, value, "an integer")
-            : number;
-    },
-
-    float(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const value = arg(args, 0);
+    string: conversion("a string", primitiveToString),
+    number: conversion("a number", toNumber),
+    int: conversion("an integer", toInt),
+    float: conversion("a float", (value) => {
         // A string is read as a float directly, so it can be larger than an integer.
         const number = typeof value === "string" ? parseFloatText(value) : toNumber(value);
+        return number === undefined || number instanceof FloatValue
+            ? number
+            : new FloatValue(Number(number));
+    }),
+    bool: conversion("a boolean", toBoolean),
 
-        if (number === undefined) {
-            return invalidConversion(ctx, value, "a float");
-        }
+    eq: modifier(["any", "any"], ([left, right]) => constrainedEqual(left, right)),
+    lt: modifier(["number", "number"], ([left, right]) => isLess(left, right)),
+    gt: modifier(["number", "number"], ([left, right]) => isLess(right, left)),
+    not: modifier(["boolean"], ([value]) => !value),
+    all: variadic("boolean", (args) => args.every(Boolean)),
+    some: variadic("boolean", (args) => args.some(Boolean)),
 
-        return number instanceof FloatValue ? number : new FloatValue(Number(number));
-    },
-
-    bool(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const value = arg(args, 0);
-
-        if (typeof value === "string") {
-            if (value === "true") {
-                return true;
-            }
-            if (value === "false") {
-                return false;
-            }
-            return invalidConversion(ctx, value, "a boolean");
-        }
-
-        const primitive = unwrapFloat(value);
-
-        return typeof primitive === "object" && primitive !== null
-            ? invalidConversion(ctx, value, "a boolean")
-            : Boolean(primitive);
-    },
-
-    eq(args, ctx) {
-        expectArgs(ctx, args, 2);
-        return constrainedEqual(arg(args, 0), arg(args, 1));
-    },
-
-    lt(args, ctx) {
-        expectArgs(ctx, args, 2);
-        return numberArg(ctx, args, 0) < numberArg(ctx, args, 1);
-    },
-
-    gt(args, ctx) {
-        expectArgs(ctx, args, 2);
-        return numberArg(ctx, args, 0) > numberArg(ctx, args, 1);
-    },
-
-    not(args, ctx) {
-        expectArgs(ctx, args, 1);
-        return !booleanArg(ctx, args, 0);
-    },
-
-    all(args, ctx) {
-        expectArgs(ctx, args, 1, Number.POSITIVE_INFINITY);
-        return args.map((_, index) => booleanArg(ctx, args, index)).every(Boolean);
-    },
-
-    some(args, ctx) {
-        expectArgs(ctx, args, 1, Number.POSITIVE_INFINITY);
-        return args.map((_, index) => booleanArg(ctx, args, index)).some(Boolean);
-    },
-
-    coalesce(args, ctx) {
-        expectArgs(ctx, args, 1, Number.POSITIVE_INFINITY);
-        return (
+    coalesce: variadic(
+        "any",
+        (args, ctx) =>
             args.find((value) => value !== null) ??
-            invalidArgument(ctx, "requires at least one non-null argument")
-        );
-    },
+            invalidArgument(ctx, "requires at least one non-null argument"),
+    ),
 
-    contains(args, ctx) {
-        expectArgs(ctx, args, 2);
-        const source = arg(args, 0);
-
-        if (typeof source === "string") {
-            return source.includes(stringArg(ctx, args, 1));
+    contains: modifier(["list", "any"], ([source, item], ctx) => {
+        if (typeof source !== "string") {
+            return source.some((candidate) => constrainedEqual(candidate, item));
         }
 
-        return Array.isArray(source)
-            ? source.some((item) => constrainedEqual(item, arg(args, 1)))
-            : wrongType(ctx, 0, "a string or array", describeValue(source));
-    },
+        return typeof item === "string"
+            ? source.includes(item)
+            : wrongType(ctx, 1, TYPE_NAMES.string, describeValue(item));
+    }),
 
-    len(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const value = arg(args, 0);
+    len: modifier(["list"], ([value]) =>
+        typeof value === "string" ? codePointLength(value) : value.length,
+    ),
 
-        if (typeof value === "string") {
-            return codePointLength(value);
-        }
+    keys: modifier(["block"], ([block]) => sortedEntries(block).map(([name]) => name)),
+    values: modifier(["block"], ([block]) => sortedEntries(block).map(([, value]) => value)),
+    entries: modifier(["block"], ([block]) => sortedEntries(block)),
 
-        return Array.isArray(value)
-            ? value.length
-            : wrongType(ctx, 0, "a string or array", describeValue(value));
-    },
-
-    keys: (args, ctx) => sortedEntries(ctx, args).map(([name]) => name),
-
-    values: (args, ctx) => sortedEntries(ctx, args).map(([, value]) => value),
-
-    entries: (args, ctx) => sortedEntries(ctx, args).map((entry) => entry),
-
-    trim(args, ctx) {
-        expectArgs(ctx, args, 1, 2);
-        const source = stringArg(ctx, args, 0);
-        const side = args.length === 1 ? "both" : stringArg(ctx, args, 1);
-
-        switch (side) {
-            case "start":
-                return source.replace(LEADING_SPACE, "");
-            case "end":
-                return source.replace(TRAILING_SPACE, "");
-            case "both":
-                return source.replace(LEADING_SPACE, "").replace(TRAILING_SPACE, "");
-            default:
+    trim: modifier(
+        ["string"],
+        ([source, side = "both"], ctx) => {
+            if (side !== "start" && side !== "end" && side !== "both") {
                 return invalidArgument(
                     ctx,
                     `side must be "start", "end", or "both" but found ${quoteLiteral(side)}`,
                 );
-        }
-    },
+            }
 
-    lower(args, ctx) {
-        expectArgs(ctx, args, 1);
-        return stringArg(ctx, args, 0).toLowerCase();
-    },
+            const trimmed = side === "end" ? source : source.replace(LEADING_SPACE, "");
+            return side === "start" ? trimmed : trimmed.replace(TRAILING_SPACE, "");
+        },
+        "string",
+    ),
 
-    upper(args, ctx) {
-        expectArgs(ctx, args, 1);
-        return stringArg(ctx, args, 0).toUpperCase();
-    },
+    lower: modifier(["string"], ([text]) => text.toLowerCase()),
+    upper: modifier(["string"], ([text]) => text.toUpperCase()),
 
-    min: (args, ctx) => pickNumber(ctx, args, (candidate, best) => candidate < best),
+    // The first number wins a tie.
+    min: variadic("number", (args) =>
+        args.reduce((best, item) => (isLess(item, best) ? item : best)),
+    ),
+    max: variadic("number", (args) =>
+        args.reduce((best, item) => (isLess(best, item) ? item : best)),
+    ),
 
-    max: (args, ctx) => pickNumber(ctx, args, (candidate, best) => candidate > best),
-
-    clamp(args, ctx) {
-        expectArgs(ctx, args, 3);
-        const value = numberArg(ctx, args, 0);
-        const min = numberArg(ctx, args, 1);
-        const max = numberArg(ctx, args, 2);
-
-        if (min > max) {
+    clamp: modifier(["number", "number", "number"], ([value, min, max], ctx) => {
+        if (isLess(max, min)) {
             return invalidArgument(ctx, "min must be less than or equal to max");
         }
 
-        return arg(args, value < min ? 1 : value > max ? 2 : 0);
-    },
+        return isLess(value, min) ? min : isLess(max, value) ? max : value;
+    }),
 };
 
 /**
- * Exports the variables of an `@export` block, in order. Assignments run in a private block, so
- * they stay private and later ones see earlier ones. A standalone `$name` exports the variable
- * visible where `@export` is called.
+ * Checks that a directive's argument is a block.
  *
- * @param {BlockLiteralNode} block
  * @param {FunctionContext} ctx
- * @returns {Promise<undefined>}
+ * @param {number} index
+ * @param {Expression | WordNode | undefined} node
+ * @returns {BlockLiteralNode}
  */
-async function exportVariables(block, ctx) {
-    const scoped = ctx.scoped();
+function expectBlock(ctx, index, node) {
+    return node?.type === "block" ? node : wrongNode(ctx, index, TYPE_NAMES.block, node);
+}
 
-    for (const statement of block.body) {
-        const segments = statement.type === "keyValue" ? statement.path.segments : [];
-        const [first] = segments;
-        if (statement.type !== "keyValue" || first?.type !== "variableKey") {
-            return invalidArgument(ctx, "only variables can be exported", statement);
-        }
-
-        if (statement.value === null && segments.length > 1) {
-            return invalidArgument(ctx, "a standalone export must be a single variable", statement);
-        }
-
-        /** @type {VariablePathNode} */
-        const variable = { type: "variable", segments: [first], start: statement.start };
-        let value;
-        if (statement.value === null) {
-            // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
-            value = await ctx.resolve(variable);
-        } else {
-            // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
-            await scoped.run([statement]);
-            // oxlint-disable-next-line no-await-in-loop -- statements are evaluated in order
-            value = await scoped.resolve(variable);
-        }
-        ctx.export(first.name, value);
-    }
-
-    return undefined;
+/**
+ * @param {FunctionContext} ctx
+ * @param {number} index
+ * @param {string} expected
+ * @param {Expression | WordNode | undefined} node
+ * @returns {never}
+ */
+function wrongNode(ctx, index, expected, node) {
+    return wrongType(ctx, index, expected, node === undefined ? "nothing" : describeNode(node));
 }
 
 /**
@@ -527,53 +467,35 @@ export const builtinDirectives = {
     schema: unregistered,
 
     async bconf(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const [options] = args;
+        expectCount(ctx, args, 1);
+        const options = expectBlock(ctx, 0, args[0]);
+        const version = await readOption(ctx, options, "version", "string");
+        if (typeof version !== "string") {
+            return undefined;
+        }
 
-        if (options?.type !== "block") {
-            return wrongType(
+        const [, short, patch = ".0"] = VERSION.exec(version) ?? [];
+        if (short === undefined) {
+            return invalidArgument(
                 ctx,
-                0,
-                "a block",
-                options === undefined ? "nothing" : describeNode(options),
+                `option \`version\` must be in the form \`major.minor\` or \`major.minor.patch\` but found ${quoteLiteral(version)}`,
+                options,
             );
         }
 
-        const version = await readOption(ctx, options, "version", "string");
-        if (typeof version === "string") {
-            const normalized = /^\d+\.\d+$/.test(version) ? `${version}.0` : version;
-            if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(normalized)) {
-                return invalidArgument(
-                    ctx,
-                    `option \`version\` must be in the form \`major.minor\` or \`major.minor.patch\` but found ${quoteLiteral(version)}`,
-                    options,
-                );
-            }
-
-            if (!SUPPORTED_VERSIONS.has(normalized)) {
-                return fail(
-                    ctx,
-                    "eval.unsupported-version",
-                    `Unsupported bconf version ${quoteLiteral(version)}: supported versions are ${[...SUPPORTED_VERSIONS].map(quoteLiteral).join(", ")}`,
-                    options,
-                );
-            }
-        }
-
-        return undefined;
+        return SUPPORTED_VERSIONS.includes(short + patch)
+            ? undefined
+            : ctx.fail(
+                  `Unsupported bconf version ${quoteLiteral(version)}: supported versions are ${SUPPORTED_VERSIONS.map(quoteLiteral).join(", ")}`,
+                  { code: "eval.unsupported-version", at: options },
+              );
     },
 
     async import(args, ctx) {
-        expectArgs(ctx, args, 1, 2);
+        expectCount(ctx, args, 1, 2);
         const [pathNode, options] = args;
-
         if (pathNode === undefined || pathNode.type === "word") {
-            return wrongType(
-                ctx,
-                0,
-                "a string path",
-                pathNode === undefined ? "nothing" : describeNode(pathNode),
-            );
+            return wrongNode(ctx, 0, "a string path", pathNode);
         }
 
         const path = await ctx.resolve(pathNode);
@@ -584,40 +506,26 @@ export const builtinDirectives = {
         const { filename } = ctx;
         const fromRemote = isRemote(filename);
         const url = URL.parse(path, fromRemote ? filename : "file:///");
-        const toRemote = isRemote(url?.href);
-
-        // A two-character protocol is a Windows drive letter, such as `c:`.
-        if (
-            url === null ||
-            (!toRemote &&
-                (url.host !== "" || (url.protocol !== "file:" && url.protocol.length !== 2)))
-        ) {
-            return fail(
-                ctx,
-                "eval.invalid-import",
-                `Cannot import ${quoteLiteral(path)}: only paths and file:, http: and https: URLs can be imported`,
-            );
-        }
-
-        if (fromRemote && !toRemote) {
-            return fail(
-                ctx,
-                "eval.invalid-import",
-                `Cannot import ${quoteLiteral(path)}: a remote file cannot import local files`,
-            );
-        }
-
-        let optional = false;
-        if (options !== undefined) {
-            if (options.type !== "block") {
-                return wrongType(ctx, 1, "a block", describeNode(options));
-            }
-
-            optional = (await readOption(ctx, options, "optional", "boolean")) === true;
-        }
-
         // Loaders get the full URL of a remote file, so they never have to resolve one to check it.
-        const specifier = toRemote ? url.href : path;
+        const specifier = url !== null && isRemote(url.href) ? url.href : path;
+
+        if (url === null || !isRemote(url.href)) {
+            // A two-character protocol is a Windows drive letter, such as `c:`.
+            const isLocal =
+                url?.host === "" && (url.protocol === "file:" || url.protocol.length === 2);
+            if (!isLocal || fromRemote) {
+                const reason = isLocal
+                    ? "a remote file cannot import local files"
+                    : "only paths and file:, http: and https: URLs can be imported";
+                return ctx.fail(`Cannot import ${quoteLiteral(path)}: ${reason}`, {
+                    code: "eval.invalid-import",
+                });
+            }
+        }
+
+        const optional =
+            options !== undefined &&
+            (await readOption(ctx, expectBlock(ctx, 1, options), "optional", "boolean")) === true;
         const file = await ctx.load(specifier, { optional });
         if (file === undefined) {
             ctx.warn(`Optional file ${quoteLiteral(specifier)} could not be loaded`);
@@ -627,19 +535,39 @@ export const builtinDirectives = {
         return new BlockValue(file.block, new Map(file.exports));
     },
 
+    // Assignments run in a private block, so they stay private and later ones see earlier ones. A
+    // standalone `$name` exports the variable visible where `@export` is called.
     async export(args, ctx) {
-        expectArgs(ctx, args, 1);
-        const [block] = args;
+        expectCount(ctx, args, 1);
+        const scoped = ctx.scoped();
 
-        if (block?.type !== "block") {
-            return wrongType(
-                ctx,
-                0,
-                "a block",
-                block === undefined ? "nothing" : describeNode(block),
-            );
+        for (const statement of expectBlock(ctx, 0, args[0]).body) {
+            const segments = statement.type === "keyValue" ? statement.path.segments : [];
+            const [first] = segments;
+            if (statement.type !== "keyValue" || first?.type !== "variableKey") {
+                return invalidArgument(ctx, "only variables can be exported", statement);
+            }
+
+            const isStandalone = statement.value === null;
+            if (isStandalone && segments.length > 1) {
+                return invalidArgument(
+                    ctx,
+                    "a standalone export must be a single variable",
+                    statement,
+                );
+            }
+
+            if (!isStandalone) {
+                await scoped.run([statement]);
+            }
+            const value = await (isStandalone ? ctx : scoped).resolve({
+                type: "variable",
+                segments: [first],
+                start: statement.start,
+            });
+            ctx.export(first.name, value);
         }
 
-        return exportVariables(block, ctx);
+        return undefined;
     },
 };

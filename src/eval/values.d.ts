@@ -53,6 +53,7 @@ export declare function toPlain(value: Value): ResolvedValue;
 export declare function fromPlain(value: unknown): Value;
 
 /** @internal */
+export declare function unwrapFloat(value: number | bigint | FloatValue): number | bigint;
 export declare function unwrapFloat(value: Value): Exclude<Value, FloatValue>;
 
 /** @internal */

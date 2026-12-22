@@ -134,38 +134,25 @@ function hasType(value, type) {
 }
 
 /**
- * @param {FunctionContext} ctx
- * @param {Value} value
- * @param {number} index
- * @param {ArgumentType} type
- * @returns {void}
- */
-function expectType(ctx, value, index, type) {
-    if (!hasType(value, type)) {
-        wrongType(ctx, index, TYPE_NAMES[type], describeValue(value));
-    }
-}
-
-/**
- * Creates a modifier that has one argument for each type, and maybe an optional one after them.
+ * Creates a modifier that has one argument for each type.
  *
  * @template {ArgumentType[]} const T
- * @template {ArgumentType} [O=never]
  * @param {T} types
- * @param {(
- *     args: [...Arguments<T>, ArgumentTypes[O]?],
- *     ctx: FunctionContext,
- * ) => MaybePromise<ValueInput>} run
- * @param {O} [optional]
+ * @param {(args: Arguments<T>, ctx: FunctionContext) => MaybePromise<ValueInput>} run
+ * @param {{ min?: number; max?: number }} [count] How many arguments it accepts. More than there
+ *   are types have the last type
  * @returns {ModifierFn}
  */
-function modifier(types, run, optional) {
+function modifier(types, run, { min = types.length, max = types.length } = {}) {
     return (args, ctx) => {
-        expectCount(ctx, args, types.length, types.length + (optional === undefined ? 0 : 1));
+        expectCount(ctx, args, min, max);
         for (const [index, value] of args.entries()) {
-            expectType(ctx, value, index, types[index] ?? optional ?? "any");
+            const type = /** @type {ArgumentType} */ (types[index] ?? types.at(-1));
+            if (!hasType(value, type)) {
+                wrongType(ctx, index, TYPE_NAMES[type], describeValue(value));
+            }
         }
-        return run(/** @type {[...Arguments<T>, ArgumentTypes[O]?]} */ (args), ctx);
+        return run(/** @type {Arguments<T>} */ (args), ctx);
     };
 }
 
@@ -178,13 +165,7 @@ function modifier(types, run, optional) {
  * @returns {ModifierFn}
  */
 function variadic(type, run) {
-    return (args, ctx) => {
-        expectCount(ctx, args, 1, Infinity);
-        for (const [index, value] of args.entries()) {
-            expectType(ctx, value, index, type);
-        }
-        return run(/** @type {ArgumentTypes[T][]} */ (args), ctx);
-    };
+    return modifier([type], run, { max: Infinity });
 }
 
 /**
@@ -304,14 +285,14 @@ export const builtinModifiers = {
     ),
 
     env: modifier(
-        ["string"],
-        ([name, fallback], ctx) =>
+        ["string", "string"],
+        (/** @type {[string, string?]} */ [name, fallback], ctx) =>
             (Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined) ??
             fallback ??
             ctx.fail(`Environment variable ${quoteLiteral(name)} is not set`, {
                 code: "eval.missing-env",
             }),
-        "string",
+        { min: 1 },
     ),
 
     string: conversion("a string", primitiveToString),
@@ -359,8 +340,8 @@ export const builtinModifiers = {
     entries: modifier(["block"], ([block]) => sortedEntries(block)),
 
     trim: modifier(
-        ["string"],
-        ([source, side = "both"], ctx) => {
+        ["string", "string"],
+        (/** @type {[string, string?]} */ [source, side = "both"], ctx) => {
             if (side !== "start" && side !== "end" && side !== "both") {
                 return invalidArgument(
                     ctx,
@@ -371,7 +352,7 @@ export const builtinModifiers = {
             const trimmed = side === "end" ? source : source.replace(LEADING_SPACE, "");
             return side === "start" ? trimmed : trimmed.replace(TRAILING_SPACE, "");
         },
-        "string",
+        { min: 1 },
     ),
 
     lower: modifier(["string"], ([text]) => text.toLowerCase()),

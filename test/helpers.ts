@@ -1,8 +1,7 @@
 /** Helpers shared by the tests. */
 import { expect, vi } from "vitest";
-import { BconfError, type Diagnostic } from "../src/diagnostics/index.js";
-import { Evaluator } from "../src/eval/index.js";
-import { Parser } from "../src/parser/index.js";
+import { BconfError, type Diagnostic } from "../src/index.js";
+import { Evaluator, Parser } from "../src/tooling.js";
 import type { EvaluatorOpts, FileLoader } from "../src/eval/types.d.ts";
 import type { DocumentNode } from "../src/parser/ast.d.ts";
 import type { ParserOpts } from "../src/parser/types.d.ts";

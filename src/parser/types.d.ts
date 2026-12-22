@@ -6,8 +6,8 @@ import type {
     ResolverBranchNode,
     StringChunk,
 } from "./ast.d.ts";
-import type { Diagnostic } from "../diagnostics/index.d.ts";
-import type { TokenType } from "../lexer/index.d.ts";
+import type { Diagnostic } from "../diagnostics/types.d.ts";
+import type { TokenType } from "../lexer/types.d.ts";
 
 export type ParserOpts = {
     /**

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { Lexer } from "../lexer/lexer.js";
-import { Parser, parseTokens } from "./index.js";
+import { Parser, parseTokens } from "../tooling.js";
 import { getThrown, parse, parseRecovering } from "../../test/helpers.ts";
 import {
     array,

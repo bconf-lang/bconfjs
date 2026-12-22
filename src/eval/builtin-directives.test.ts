@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { BconfError } from "../diagnostics/index.js";
+import { BconfError } from "../index.js";
 import { evalSource, getRejection, rejectSource } from "../../test/helpers.ts";
 import type { EvaluatorOpts, FileLoader, LoadedFile } from "./types.d.ts";
 

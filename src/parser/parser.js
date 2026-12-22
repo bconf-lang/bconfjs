@@ -1,10 +1,12 @@
 /**
- * @import {RelatedInformation} from "../diagnostics/index.d.ts"
- * @import {ErrorCode} from "../diagnostics/types.d.ts"
+ * @import {
+ *   ErrorCode,
+ *   RelatedInformation
+ * } from "../diagnostics/types.d.ts"
  * @import {
  *   Token,
  *   TokenType
- * } from "../lexer/index.d.ts"
+ * } from "../lexer/types.d.ts"
  * @import {
  *   ArrayLiteralNode,
  *   AssignmentOperator,

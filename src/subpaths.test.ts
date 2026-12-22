@@ -1,36 +1,34 @@
 import { describe, expect, test } from "vitest";
 import bconf, {
-    BconfError as RootBconfError,
-    type DirectiveDefinition,
-    type DirectiveFn,
-    type ModifierFn,
-    type ResolvedValue,
-} from "bconfjs";
-import {
     BconfError,
-    type Diagnostic,
-    type ErrorCode,
-    type SourceLocation,
-} from "bconfjs/diagnostics";
-import {
     BlockValue,
-    Evaluator,
     FloatValue,
     fromPlain,
     toPlain,
     typeOf,
-    type EvaluatorOpts,
+    type DirectiveDefinition,
+    type DirectiveFn,
     type FunctionContext,
+    type ModifierFn,
+    type ResolvedValue,
     type Value,
-} from "bconfjs/eval";
+} from "bconfjs";
 import {
+    Evaluator,
     Lexer,
+    Parser,
+    type Diagnostic,
+    type DocumentNode,
+    type ErrorCode,
+    type EvaluatorOpts,
+    type KeyValueNode,
     type LexerOpts,
+    type ParserOpts,
+    type SourceLocation,
     type Token,
     type TokenizeResult,
     type TokenType,
-} from "bconfjs/lexer";
-import { Parser, type DocumentNode, type KeyValueNode, type ParserOpts } from "bconfjs/parser";
+} from "bconfjs/tooling";
 import { typeDirectives } from "bconfjs/types";
 
 const start = 0;
@@ -39,22 +37,20 @@ const skip: DirectiveFn = (_args, _ctx: FunctionContext) => undefined;
 
 describe("subpath exports", () => {
     test("entrypoints expose exactly their public runtime exports", async () => {
-        expect(Object.keys(await import("bconfjs"))).toStrictEqual(["BconfError", "default"]);
-        expect(Object.keys(await import("bconfjs/browser"))).toStrictEqual(["loadUrl"]);
-        expect(Object.keys(await import("bconfjs/diagnostics"))).toStrictEqual([
+        expect(Object.keys(await import("bconfjs"))).toStrictEqual([
             "BconfError",
-            "LineIndex",
-        ]);
-        expect(Object.keys(await import("bconfjs/eval"))).toStrictEqual([
             "BlockValue",
-            "Evaluator",
             "FloatValue",
+            "default",
             "fromPlain",
             "toPlain",
             "typeOf",
         ]);
-        expect(Object.keys(await import("bconfjs/lexer"))).toStrictEqual(["Lexer"]);
-        expect(Object.keys(await import("bconfjs/parser"))).toStrictEqual([
+        expect(Object.keys(await import("bconfjs/browser"))).toStrictEqual(["loadUrl"]);
+        expect(Object.keys(await import("bconfjs/tooling"))).toStrictEqual([
+            "Evaluator",
+            "Lexer",
+            "LineIndex",
             "Parser",
             "parseTokens",
         ]);
@@ -160,7 +156,7 @@ describe("subpath exports", () => {
         ).toStrictEqual({
             out: { kind: "int", min: null, max: null, values: null },
         });
-        expect(new RootBconfError("eval.internal", "Internal evaluation error: boom").code).toBe(
+        expect(new BconfError("eval.internal", "Internal evaluation error: boom").code).toBe(
             "eval.internal",
         );
     });

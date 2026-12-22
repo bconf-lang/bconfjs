@@ -1,5 +1,5 @@
 /**
- * @import {Diagnostic} from "../diagnostics/index.js"
+ * @import {Diagnostic} from "../diagnostics/types.d.ts"
  * @import {
  *   LexerOpts,
  *   Quote,

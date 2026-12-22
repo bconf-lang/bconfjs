@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { Lexer } from "./lexer.js";
 import { getThrown } from "../../test/helpers.ts";
-import type { LexerOpts, Token, TokenType } from "./index.d.ts";
+import type { LexerOpts, Token, TokenType } from "./types.d.ts";
 
 function t(type: TokenType, literal: string, offset: number): Token {
     return { type, literal, offset };

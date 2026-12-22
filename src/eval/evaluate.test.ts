@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { Evaluator } from "./evaluator.js";
-import { Parser } from "../parser/index.js";
+import { Parser } from "../tooling.js";
 import {
     evalSource,
     getRejection,

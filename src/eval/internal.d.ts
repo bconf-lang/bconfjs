@@ -1,5 +1,5 @@
 import type { IdentifierNode, IndexKeyComponent, VariableKeyComponent } from "../parser/ast.d.ts";
-import type { SourceLocation } from "../diagnostics/index.d.ts";
+import type { SourceLocation } from "../diagnostics/types.d.ts";
 import type { Evaluator } from "./evaluator.js";
 import type { MaybePromise, Value } from "./types.d.ts";
 import type { BlockValue, FloatValue } from "./values.js";

@@ -1,4 +1,4 @@
-import type { Diagnostic } from "../diagnostics/index.d.ts";
+import type { Diagnostic } from "../diagnostics/types.d.ts";
 
 export type TokenType =
     | "Illegal"

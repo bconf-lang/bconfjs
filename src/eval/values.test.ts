@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./index.js";
+import { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "../index.js";
 import type { Value } from "./types.d.ts";
 
 describe("Public values", () => {

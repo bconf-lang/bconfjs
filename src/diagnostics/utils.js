@@ -1,4 +1,4 @@
-/** @import {Token} from "../lexer/index.d.ts" */
+/** @import {Token} from "../lexer/types.d.ts" */
 
 /** @type {Record<string, string>} */
 const ESCAPES = { "\\": "\\\\", "`": "\\`", "\n": "\\n", "\r": "\\r", "\t": "\\t" };

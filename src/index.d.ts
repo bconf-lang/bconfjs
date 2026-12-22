@@ -1,13 +1,20 @@
-import type { EvaluatorOpts, ResolvedObject } from "./eval/index.d.ts";
+import type {
+    BconfErrorOptions,
+    Diagnostic,
+    ErrorCode,
+    RelatedInformation,
+    SourceLocation,
+} from "./diagnostics/types.d.ts";
+import type { EvaluatorOpts, ResolvedObject } from "./eval/types.d.ts";
 
-export { BconfError } from "./diagnostics/index.js";
+export { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./eval/values.js";
 export type {
     Diagnostic,
     ErrorCode,
     RelatedInformation,
     Severity,
     SourceLocation,
-} from "./diagnostics/index.js";
+} from "./diagnostics/types.d.ts";
 export type {
     DirectiveDefinition,
     DirectiveFn,
@@ -22,7 +29,24 @@ export type {
     ResolvedValue,
     ScopedContext,
     EvaluatorOpts,
-} from "./eval/index.d.ts";
+    Value,
+    ValueInput,
+} from "./eval/types.d.ts";
+
+/**
+ * Base class for every error produced by bconf.
+ *
+ * `reason` describes the problem, and `message` adds where it is.
+ */
+export declare class BconfError extends Error {
+    code: ErrorCode;
+    readonly reason: string;
+    loc: SourceLocation | undefined;
+    filename: string | undefined;
+    related: RelatedInformation[] | undefined;
+    constructor(code: ErrorCode, reason: string, opts?: BconfErrorOptions);
+    toDiagnostic(): Diagnostic;
+}
 
 export interface Bconf {
     /**

@@ -3,7 +3,7 @@
 // Prints how much each entry point adds to a web page: bundled for browsers and minified, then
 // compressed. Pass a git ref, such as `pnpm size main`, to compare with the source there.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -11,37 +11,42 @@ import { rolldown } from "rolldown";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
-/** Import statements that each stand for one way to use the package. */
-const ENTRIES = {
-    bconfjs: ["index.js"],
-    "bconfjs + types": ["index.js", "types/index.js"],
-    "bconfjs/types": ["types/index.js"],
-    "bconfjs/eval": ["eval/index.js"],
-    "bconfjs/parser": ["parser/index.js"],
-    "bconfjs/lexer": ["lexer/index.js"],
-    "bconfjs/diagnostics": ["diagnostics/index.js"],
-};
+/**
+ * Lists the ways to import a package: each of its entry points, and the main one with types.
+ *
+ * @param {string} root Directory with the package in it
+ * @returns {Record<string, string[]>} The paths that each one imports
+ */
+function readEntries(root) {
+    const { name, exports } = /** @type {{ name: string; exports: object }} */ (
+        JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+    );
+    const paths = Object.keys(exports).map((path) => name + path.slice(1));
+    return {
+        ...Object.fromEntries(paths.map((path) => [path, [path]])),
+        [`${name} + types`]: [name, `${name}/types`],
+    };
+}
 
 /**
  * @param {string} root Directory with the package in it
- * @param {string[]} files
+ * @param {string[]} paths
  * @returns {Promise<{ minified: number; gzip: number }>}
  */
-async function measure(root, files) {
-    const source = files
-        .map((file, index) => {
-            const path = JSON.stringify(join(root, "src", file));
-            return `import * as m${index} from ${path}; console.log(m${index});`;
-        })
+async function measure(root, paths) {
+    // This file does not exist. It is placed in the package, which can import itself by name.
+    const entry = join(root, "entry.js");
+    const source = paths
+        .map((path, index) => `import * as m${index} from "${path}"; console.log(m${index});`)
         .join("\n");
     const bundle = await rolldown({
-        input: "entry",
+        input: entry,
         platform: "browser",
         plugins: [
             {
                 name: "entry",
-                resolveId: (id) => (id === "entry" ? id : null),
-                load: (id) => (id === "entry" ? source : null),
+                resolveId: (id) => (id === entry ? id : null),
+                load: (id) => (id === entry ? source : null),
             },
         ],
     });
@@ -72,11 +77,16 @@ try {
 
     /** @type {Record<string, { minified: string; gzip: string }>} */
     const rows = {};
-    for (const [name, files] of Object.entries(ENTRIES)) {
+    const baseEntries = base === undefined ? {} : readEntries(base);
+    for (const [name, paths] of Object.entries(readEntries(ROOT))) {
         // oxlint-disable-next-line no-await-in-loop -- there are only a few, and each one is fast
-        const size = await measure(ROOT, files);
-        // oxlint-disable-next-line no-await-in-loop
-        const before = base === undefined ? undefined : await measure(base, files);
+        const size = await measure(ROOT, paths);
+        // An entry point can be missing from the other ref.
+        const before =
+            base !== undefined && paths.every((path) => Object.hasOwn(baseEntries, path))
+                ? // oxlint-disable-next-line no-await-in-loop
+                  await measure(base, paths)
+                : undefined;
         rows[name] = {
             minified: format(size.minified, before?.minified),
             gzip: format(size.gzip, before?.gzip),

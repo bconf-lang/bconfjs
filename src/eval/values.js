@@ -252,46 +252,36 @@ export function toPlain(value) {
 }
 
 /**
- * Converts a plain JavaScript value to a value. Throws a `TypeError` for what has no equivalent.
+ * Converts plain JavaScript to a value. Throws a `TypeError` for what has no equivalent. Arrays and
+ * plain objects are copied. A block is used as it is, so that it keeps its variables, but its
+ * entries are converted too.
  *
  * @param {unknown} value
- * @returns {Value}
- */
-export function fromPlain(value) {
-    return toValue(value, (found) => new TypeError(`Expected a plain value but found ${found}`));
-}
-
-/**
- * Converts what a function returned to a value. Arrays and plain objects are copied. A block is
- * used as it is, so that it keeps its variables, but its entries are converted too.
- *
- * @param {unknown} value
- * @param {(found: string) => Error} invalid Builds the error for a rejected value
  * @param {string} [path] Key path of `value`, used in error messages
  * @param {Set<object>} [parents] What `value` is in, to detect cycles
  * @returns {Value}
  */
-export function toValue(value, invalid, path = "", parents) {
+export function fromPlain(value, path = "", parents) {
     switch (typeof value) {
         case "string":
         case "boolean":
             return value;
         case "number":
             if (!Number.isFinite(value)) {
-                throw invalid(at(path, String(value)));
+                throw unsupported(path, String(value));
             }
             return Number.isSafeInteger(value) ? value + 0 : new FloatValue(value);
         case "bigint": {
             const integer = toInteger(value);
             if (integer === undefined) {
-                throw invalid(at(path, "a bigint that does not fit in 64 bits"));
+                throw unsupported(path, "a bigint that does not fit in 64 bits");
             }
             return integer;
         }
         case "object":
             break;
         default:
-            throw invalid(at(path, value === undefined ? "nothing" : `a ${typeof value}`));
+            throw unsupported(path, value === undefined ? "nothing" : `a ${typeof value}`);
     }
 
     if (value === null) {
@@ -300,7 +290,7 @@ export function toValue(value, invalid, path = "", parents) {
 
     if (value instanceof FloatValue) {
         if (!Number.isFinite(value.value)) {
-            throw invalid(at(path, String(value.value)));
+            throw unsupported(path, String(value.value));
         }
         return value;
     }
@@ -312,29 +302,28 @@ export function toValue(value, invalid, path = "", parents) {
 
     const seen = parents ?? new Set();
     if (seen.has(value)) {
-        throw invalid(at(path, "a circular reference"));
+        throw unsupported(path, "a circular reference");
     }
 
     seen.add(value);
-    const container = convertContainer(value, invalid, path, seen);
+    const container = convertContainer(value, path, seen);
     seen.delete(value);
     return container;
 }
 
 /**
  * @param {object} value
- * @param {(found: string) => Error} invalid
  * @param {string} path
  * @param {Set<object>} parents
  * @returns {Value[] | BlockValue}
  */
-function convertContainer(value, invalid, path, parents) {
+function convertContainer(value, path, parents) {
     if (Array.isArray(value)) {
         /** @type {Value[]} */
         const items = [];
         // Unlike `map`, this visits holes, which are rejected like any other `undefined`.
         for (let index = 0; index < value.length; index += 1) {
-            items.push(toValue(value[index], invalid, `${path}[${index}]`, parents));
+            items.push(fromPlain(value[index], `${path}[${index}]`, parents));
         }
         return items;
     }
@@ -346,10 +335,10 @@ function convertContainer(value, invalid, path, parents) {
     const convertEntries = (entries, target) => {
         for (const [key, entry] of entries) {
             if (key === "") {
-                throw invalid(at(path, "an empty key"));
+                throw unsupported(path, "an empty key");
             }
             const entryPath = path === "" ? key : `${path}.${key}`;
-            target.set(key, toValue(entry, invalid, entryPath, parents));
+            target.set(key, fromPlain(entry, entryPath, parents));
         }
     };
 
@@ -361,9 +350,11 @@ function convertContainer(value, invalid, path, parents) {
         return value;
     }
 
-    const prototype = /** @type {unknown} */ (Object.getPrototypeOf(value));
-    if (prototype !== Object.prototype && prototype !== null) {
-        throw invalid(at(path, describeObject(value)));
+    /** @type {{ constructor?: Function } | null} */
+    const prototype = Reflect.getPrototypeOf(value);
+    if (prototype !== null && prototype !== Object.prototype) {
+        const name = prototype.constructor?.name ?? "an unknown class";
+        throw unsupported(path, `an instance of ${name}`);
     }
 
     const block = new BlockValue();
@@ -374,22 +365,10 @@ function convertContainer(value, invalid, path, parents) {
 /**
  * @param {string} path
  * @param {string} found
- * @returns {string}
+ * @returns {TypeError}
  */
-function at(path, found) {
-    return path === "" ? found : `${found} at \`${path}\``;
-}
-
-/**
- * @param {object} value
- * @returns {string}
- */
-function describeObject(value) {
-    const name = /** @type {{ constructor?: { name?: unknown } }} */ (value).constructor?.name;
-
-    return typeof name !== "string" || name === "" || name === "Object"
-        ? "an object with a custom prototype"
-        : `a ${name}`;
+function unsupported(path, found) {
+    return new TypeError(`Expected a value but found ${found}${path && ` at \`${path}\``}`);
 }
 
 /**

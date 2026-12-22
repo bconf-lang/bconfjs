@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { BconfError, attachFilename, formatReason } from "./errors.js";
+import { BconfError, formatReason } from "./errors.js";
 
 function loc(
     offset: number,
@@ -70,42 +70,6 @@ describe("BconfError", () => {
             related,
         });
         expect(JSON.parse(JSON.stringify(diagnostic))).toStrictEqual(diagnostic);
-    });
-
-    test("attachFilename adds the filename once", () => {
-        const error = new BconfError(
-            "syntax.unexpected",
-            "Expected a value but found end of input",
-            {
-                loc: loc(2),
-            },
-        );
-
-        expect(error.message).toBe("Expected a value but found end of input at 1:3");
-
-        attachFilename(error, "main.bconf");
-        expect(error.filename).toBe("main.bconf");
-        expect(error.message).toBe("Expected a value but found end of input at main.bconf:1:3");
-
-        const message = error.message;
-        attachFilename(error, "other.bconf");
-        expect(error.filename).toBe("main.bconf");
-        expect(error.message).toBe(message);
-    });
-
-    test("attachFilename is a no-op when filename is undefined", () => {
-        const error = new BconfError(
-            "syntax.unexpected",
-            "Expected a value but found end of input",
-            {
-                loc: loc(2),
-            },
-        );
-
-        const message = error.message;
-        attachFilename(error, undefined);
-        expect(error.filename).toBe(undefined);
-        expect(error.message).toBe(message);
     });
 });
 

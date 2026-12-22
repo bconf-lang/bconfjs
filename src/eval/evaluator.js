@@ -44,7 +44,7 @@
  */
 
 import { defaultFileLoader } from "#default-loader";
-import { attachFilename, BconfError, formatReason } from "../diagnostics/errors.js";
+import { BconfError, formatReason } from "../diagnostics/errors.js";
 import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { literalKind, toInteger } from "../lexer/literals.js";
@@ -58,7 +58,7 @@ import {
     own,
     primitiveToString,
     toPlain,
-    toValue,
+    fromPlain,
 } from "./values.js";
 
 // `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
@@ -242,22 +242,23 @@ function locator(text) {
  */
 async function evaluateDocument(document, source) {
     const { root, exports } = source;
-    await attribute(source, () => evaluateStatements(document.body, new Scope(root, null, source)));
+    await evaluateStatements(document.body, new Scope(root, null, source));
     return { block: root, exports };
 }
 
 /**
- * Runs an evaluation for an entry point, then the callbacks that wait for it to finish.
+ * Runs an evaluation for an entry point, then the callbacks that wait for it to finish. Every error
+ * is a `BconfError`, also when the evaluator itself fails, such as by running out of stack.
  *
  * @template {object} T
  * @param {Source} source
  * @param {() => Promise<ImportedFile>} evaluateEntry
  * @returns {Promise<Evaluation<T>>}
  */
-function finish(source, evaluateEntry) {
-    return attribute(source, async () => {
+async function finish({ filename, session }, evaluateEntry) {
+    try {
         const { block, exports } = await evaluateEntry();
-        for (const callback of source.session.after) {
+        for (const callback of session.after) {
             await callback();
         }
 
@@ -265,55 +266,14 @@ function finish(source, evaluateEntry) {
             result: /** @type {T} */ (/** @type {unknown} */ (block.toPlain())),
             exports: new Map(Array.from(exports, ([name, value]) => [name, toPlain(value)])),
         };
-    });
-}
-
-/**
- * Runs something and adds the filename to the errors it throws. What is not a `BconfError`, such as
- * a stack overflow, becomes one.
- *
- * @template T
- * @param {Source} source
- * @param {() => T | Promise<T>} run
- * @returns {Promise<T>}
- */
-async function attribute({ filename }, run) {
-    try {
-        return await run();
     } catch (error) {
-        if (error instanceof BconfError) {
-            throw attachFilename(error, filename);
-        }
-
-        if (isStackOverflow(error)) {
-            throw new BconfError("eval.too-deep", "Value is nested too deeply", {
-                filename,
-                cause: error,
-            });
-        }
-
-        const message = messageOf(error);
-        throw new BconfError(
-            "eval.internal",
-            `Internal evaluation error${message ? `: ${message}` : ""}`,
-            { filename, cause: error },
-        );
+        throw error instanceof BconfError
+            ? error
+            : new BconfError("eval.internal", `Evaluation failed: ${messageOf(error)}`, {
+                  filename,
+                  cause: error,
+              });
     }
-}
-
-/**
- * Whether the engine ran out of stack. V8 and Safari throw a `RangeError` and Firefox an
- * `InternalError`, so the message tells it apart from other errors of those types.
- *
- * @param {unknown} error
- * @returns {boolean}
- */
-function isStackOverflow(error) {
-    return (
-        error instanceof Error &&
-        (error.name === "RangeError" || error.name === "InternalError") &&
-        /call stack|too much recursion/i.test(error.message)
-    );
 }
 
 /**
@@ -371,11 +331,12 @@ class Scope {
      * @param {ErrorCode} code
      * @param {string} reason
      * @param {{ start: number }} node
-     * @param {unknown} [cause]
+     * @param {{ related?: RelatedInformation[]; cause?: unknown }} [opts]
      * @returns {BconfError}
      */
-    error(code, reason, node, cause) {
-        return new BconfError(code, reason, { loc: this.source.locate(node.start), cause });
+    error(code, reason, node, opts) {
+        const { filename, locate } = this.source;
+        return new BconfError(code, reason, { ...opts, loc: locate(node.start), filename });
     }
 }
 
@@ -623,78 +584,38 @@ async function evaluateModifier(node, scope) {
         throw scope.error("eval.unknown-modifier", `Unknown modifier ${quoteLiteral(name)}`, node);
     }
 
-    let result = invoke(modifier, await evaluateList(node.args, scope), node, scope);
-    if (result instanceof Promise) {
-        result = await result;
-    }
-
-    return convertResult(result, node, scope);
+    const args = await evaluateList(node.args, scope);
+    // `undefined` is only a result for directives.
+    return /** @type {Value} */ (await call(modifier, args, node, scope));
 }
 
 /**
- * Calls a modifier or directive. Anything it throws that is not a bconf error is reported at the
- * call. The result is only a promise if the function returned one, because a promise for every call
- * would slow evaluation down.
+ * Calls a modifier or directive and converts its result. Anything it throws that is not a bconf
+ * error is reported at the call.
  *
  * @template T
  * @param {(args: T, ctx: FunctionContext) => unknown} run
  * @param {T} args
  * @param {ModifierNode | DirectiveNode} node
  * @param {Scope} scope
- * @returns {unknown}
+ * @returns {Promise<Value | undefined>} `undefined` if a directive has no result
  */
-function invoke(run, args, node, scope) {
-    /**
-     * @param {unknown} error
-     * @returns {never}
-     */
-    const fail = (error) => {
-        // A stack overflow is the evaluator's limit rather than the function's fault.
-        if (error instanceof BconfError || isStackOverflow(error)) {
-            throw error;
-        }
-
-        throw scope.error(
-            "eval.function-failed",
-            `${describeCall(node)} threw during evaluation: ${messageOf(error)}`,
-            node,
-            error,
-        );
-    };
+async function call(run, args, node, scope) {
+    const isDirective = node.type === "directive";
 
     try {
-        const result = run(args, new FunctionContextImpl(node, scope));
-        const isThenable =
-            typeof (/** @type {{ then?: unknown } | null | undefined} */ (result)?.then) ===
-            "function";
-        return isThenable ? Promise.resolve(result).catch(fail) : result;
+        const result = await run(args, new FunctionContextImpl(node, scope));
+        return result === undefined && isDirective ? undefined : fromPlain(result);
     } catch (error) {
-        return fail(error);
+        throw error instanceof BconfError
+            ? error
+            : scope.error(
+                  "eval.function-failed",
+                  `${isDirective ? "Directive" : "Modifier"} ${quoteLiteral(node.name)} failed: ${messageOf(error)}`,
+                  node,
+                  { cause: error },
+              );
     }
-}
-
-/**
- * @param {unknown} result
- * @param {ModifierNode | DirectiveNode} node
- * @param {Scope} scope
- * @returns {Value}
- */
-function convertResult(result, node, scope) {
-    return toValue(result, (found) =>
-        scope.error(
-            "eval.function-failed",
-            `${describeCall(node)} must return a value but returned ${found}`,
-            node,
-        ),
-    );
-}
-
-/**
- * @param {ModifierNode | DirectiveNode} node
- * @returns {string}
- */
-function describeCall({ type, name }) {
-    return `${type === "modifier" ? "Modifier" : "Directive"} ${quoteLiteral(name)}`;
 }
 
 /**
@@ -743,25 +664,17 @@ async function evaluateDirective(node, scope, statement = false) {
 
     const { run, discardable = false } =
         typeof directive === "function" ? { run: directive } : directive;
-    let result = invoke(run, node.args, node, scope);
-    if (result instanceof Promise) {
-        result = await result;
-    }
+    const value = await call(run, node.args, node, scope);
 
-    if (result === undefined) {
-        return null;
-    }
-
-    const value = convertResult(result, node, scope);
-    if (statement && !discardable) {
+    if (value !== undefined && statement && !discardable) {
         throw scope.error(
             "eval.function-failed",
-            `${describeCall(node)} must produce no result as a statement but produced ${describeValue(value)}`,
+            `Directive ${quoteLiteral(name)} must produce no result as a statement but produced ${describeValue(value)}`,
             node,
         );
     }
 
-    return value;
+    return value ?? null;
 }
 
 /**
@@ -1121,9 +1034,8 @@ class FunctionContextImpl {
      * }} [opts]
      * @returns {never}
      */
-    fail(message, { code = "eval.custom", at = this.node, related, cause } = {}) {
-        const loc = this.#scope.source.locate(at.start);
-        throw new BconfError(code, message, { loc, related, cause });
+    fail(message, { code = "eval.custom", at = this.node, ...opts } = {}) {
+        throw this.#scope.error(code, message, at, opts);
     }
 
     /**
@@ -1137,11 +1049,10 @@ class FunctionContextImpl {
             ({ segments } = parseKeyPath(path));
         } catch (error) {
             const reason = error instanceof BconfError ? error.reason : messageOf(error);
-            throw new BconfError(
-                "eval.invalid-key",
-                `Invalid key path ${quoteLiteral(path)}: ${reason}`,
-                { loc: this.loc, cause: error },
-            );
+            return this.fail(`Invalid key path ${quoteLiteral(path)}: ${reason}`, {
+                code: "eval.invalid-key",
+                cause: error,
+            });
         }
 
         // Offsets in the path mean nothing in the document, so its errors point at the call.
@@ -1177,7 +1088,7 @@ class FunctionContextImpl {
                       chain: [...source.chain, filename],
                   };
         const block = new BlockValue();
-        await attribute(inner, () => evaluateStatements(node.body, new Scope(block, scope, inner)));
+        await evaluateStatements(node.body, new Scope(block, scope, inner));
         return block;
     }
 
@@ -1227,23 +1138,13 @@ class FunctionContextImpl {
      * @returns {void}
      */
     export(name, value) {
-        const scope = this.#scope;
         if (!name.startsWith("$")) {
-            throw scope.error(
-                "eval.function-failed",
+            throw new TypeError(
                 `Expected an export name starting with \`$\` but found ${quoteLiteral(name)}`,
-                this.node,
             );
         }
 
-        const exported = toValue(value, (found) =>
-            scope.error(
-                "eval.function-failed",
-                `Cannot export ${found} as ${quoteLiteral(name)}`,
-                this.node,
-            ),
-        );
-        scope.source.exports.set(name, freeze(exported));
+        this.#scope.source.exports.set(name, freeze(fromPlain(value)));
     }
 
     /**
@@ -1255,7 +1156,7 @@ class FunctionContextImpl {
         // A block with variables is always copied instead of frozen, so a copy of this one cannot
         // stop the document from changing it.
         block.variables ??= new Map();
-        source.session.after.push(() => attribute(source, () => callback(block)));
+        source.session.after.push(() => callback(block));
     }
 
     /** @returns {ScopedContext} */

@@ -62,23 +62,6 @@ export class BconfError extends Error {
 }
 
 /**
- * Adds the filename at a boundary that only knows it after the error is created.
- *
- * @param {BconfError} error
- * @param {string | undefined} filename
- * @returns {BconfError}
- */
-export function attachFilename(error, filename) {
-    if (error.filename !== undefined || filename === undefined) {
-        return error;
-    }
-
-    error.filename = filename;
-    error.message = formatReason(error.reason, error.loc, filename);
-    return error;
-}
-
-/**
  * @param {string} reason
  * @param {SourceLocation | undefined} loc
  * @param {string | undefined} filename

@@ -174,47 +174,25 @@ function markFrozen(container) {
  * makes the copy if something writes to it. Copied values don't keep variables, so a container is
  * only frozen in place if nothing in it has variables. Everything in a frozen container is frozen.
  *
- * @template {Value} T
- * @param {T} value
- * @returns {T}
+ * @param {Value} value
+ * @returns {Value}
  */
 export function freeze(value) {
-    if (Array.isArray(value)) {
-        if (isFrozen(value)) {
-            return value;
-        }
-
-        /** @type {Value[]} */
-        const source = value;
-        let items = source;
-        for (const [index, item] of source.entries()) {
-            const frozen = freeze(item);
-            if (frozen !== item) {
-                items = items === source ? source.slice() : items;
-                items[index] = frozen;
-            }
-        }
-
-        return /** @type {T} */ (markFrozen(items));
+    if (Array.isArray(value) && !isFrozen(value)) {
+        const items = value.map(freeze);
+        const isSame = items.every((item, index) => item === value[index]);
+        return markFrozen(isSame ? value : items);
     }
 
-    if (value instanceof BlockValue) {
-        if (isFrozen(value)) {
-            return value;
-        }
-
-        /** @type {BlockValue} */
-        const source = value;
-        let block = source.variables === null ? source : new BlockValue(source);
-        for (const [name, entry] of source) {
+    if (value instanceof BlockValue && !isFrozen(value)) {
+        const block = new BlockValue();
+        let isSame = value.variables === null;
+        for (const [name, entry] of value) {
             const frozen = freeze(entry);
-            if (frozen !== entry) {
-                block = block === source ? new BlockValue(source) : block;
-                block.set(name, frozen);
-            }
+            isSame &&= frozen === entry;
+            block.set(name, frozen);
         }
-
-        return /** @type {T} */ (markFrozen(block));
+        return markFrozen(isSame ? value : block);
     }
 
     return value;
@@ -223,18 +201,15 @@ export function freeze(value) {
 /**
  * Returns a container that can be written to: the value itself unless it is frozen.
  *
- * @template {Value[] | BlockValue} T
- * @param {T} container
- * @returns {T}
+ * @param {Value[] | BlockValue} container
+ * @returns {Value[] | BlockValue}
  */
 export function own(container) {
     if (!isFrozen(container)) {
         return container;
     }
 
-    return /** @type {T} */ (
-        Array.isArray(container) ? container.slice() : new BlockValue(container)
-    );
+    return Array.isArray(container) ? container.slice() : new BlockValue(container);
 }
 
 /**

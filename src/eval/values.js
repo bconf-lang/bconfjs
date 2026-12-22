@@ -112,7 +112,9 @@ export class BlockValue extends Map {
  * @returns {Exclude<Value, FloatValue>}
  */
 export function unwrapFloat(value) {
-    return value instanceof FloatValue ? value.value : value;
+    return value instanceof FloatValue
+        ? value.value
+        : /** @type {Exclude<Value, FloatValue>} */ (value);
 }
 
 /**
@@ -223,7 +225,9 @@ export function toPlain(value) {
         return value.map(toPlain);
     }
 
-    return value instanceof FloatValue || value instanceof BlockValue ? value.toPlain() : value;
+    return value instanceof FloatValue || value instanceof BlockValue
+        ? value.toPlain()
+        : /** @type {Exclude<ResolvedValue, object>} */ (value);
 }
 
 /**

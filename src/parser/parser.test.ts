@@ -201,7 +201,7 @@ describe("Parser API", () => {
             const { tokens } = new Lexer(source, { recover: true }).tokenize();
 
             expect(() => parseTokens(tokens, source)).toThrow(
-                "Unexpected illegal character `?` at 1:5",
+                "Expected a value but found illegal character `?` at 1:5",
             );
             expect(parseTokens(tokens, source, { recover: true }).diagnostics).toStrictEqual([]);
         });

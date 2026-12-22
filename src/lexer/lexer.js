@@ -256,12 +256,14 @@ export class Lexer {
     #readToken() {
         const input = this.#input;
         let offset = this.#offset;
-        while (input[offset] === " " || input[offset] === "\t") {
+        let character = input[offset];
+        while (character === " " || character === "\t") {
             offset += 1;
+            character = input[offset];
         }
 
         this.#offset = offset + 1;
-        switch (input[offset]) {
+        switch (character) {
             case undefined:
                 return this.#delimiter("EOF", offset, 0);
 

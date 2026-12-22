@@ -40,8 +40,9 @@ export type ErrorCode =
     | "eval.file-load-failed"
     /** A custom function called `fail`. */
     | "eval.custom"
-    /** Values or imports that nest too deep. */
+    /** Imports that nest too deep. */
     | "eval.too-deep"
+    /** The evaluator itself failed, for example because it ran out of stack. */
     | "eval.internal";
 
 export type SourceLocation = {

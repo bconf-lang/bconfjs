@@ -542,7 +542,7 @@ describe("Import depth", () => {
 });
 
 describe("Engine errors", () => {
-    test("reports values that nest past the engine stack as eval.too-deep", async () => {
+    test("reports values that nest past the engine stack", async () => {
         const source = `$x = 1\n${"$x = [$x]\n".repeat(5_000)}value = $x\n`;
         const cases: (() => Promise<unknown>)[] = [
             (): Promise<unknown> => new Evaluator().evaluate(parse(source)),
@@ -556,8 +556,9 @@ describe("Engine errors", () => {
         await Promise.all(
             cases.map(async (run) => {
                 const error = await getRejection(run());
-                expect(error.code).toBe("eval.too-deep");
-                expect(error.reason).toBe("Value is nested too deeply");
+                expect(error.code).toBe("eval.internal");
+                expect(error.reason).toMatch(/^Evaluation failed: ./);
+                expect(error.cause).toBeInstanceOf(Error);
             }),
         );
     });
@@ -566,43 +567,6 @@ describe("Engine errors", () => {
         const error = await getRejection(
             evalSource("value = deep()", { modifiers: { deep: makeDeepValue } }),
         );
-        expect(error.code).toBe("eval.too-deep");
-    });
-
-    test.each([
-        [
-            "RangeError",
-            Object.assign(new RangeError("Maximum call stack size exceeded"), {
-                name: "RangeError",
-            }),
-        ],
-        [
-            "InternalError",
-            Object.assign(new Error("too much recursion"), { name: "InternalError" }),
-        ],
-    ])("recognizes stack overflows from a %s", async (_engine, overflow) => {
-        const value = {
-            get key(): never {
-                throw overflow;
-            },
-        };
-
-        const error = await getRejection(
-            evalSource("value = boom()", { modifiers: { boom: () => value } }),
-        );
-        expect(error.code).toBe("eval.too-deep");
-    });
-
-    test("keeps RangeErrors that are not stack overflows", async () => {
-        const value = {
-            get key(): never {
-                throw new RangeError("out of range");
-            },
-        };
-
-        const error = await getRejection(
-            evalSource("value = boom()", { modifiers: { boom: () => value } }),
-        );
-        expect(error.code).toBe("eval.internal");
+        expect(error.code).toBe("eval.function-failed");
     });
 });

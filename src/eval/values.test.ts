@@ -84,35 +84,35 @@ describe("Public values", () => {
     circular.self = circular;
 
     const invalidCases: [string, unknown, string][] = [
-        ["undefined", undefined, "Expected a plain value but found nothing"],
-        ["a function", (): number => 1, "Expected a plain value but found a function"],
-        ["a symbol", Symbol("x"), "Expected a plain value but found a symbol"],
+        ["undefined", undefined, "Expected a value but found nothing"],
+        ["a function", (): number => 1, "Expected a value but found a function"],
+        ["a symbol", Symbol("x"), "Expected a value but found a symbol"],
         [
             "a huge bigint",
             2n ** 63n,
-            "Expected a plain value but found a bigint that does not fit in 64 bits",
+            "Expected a value but found a bigint that does not fit in 64 bits",
         ],
-        ["NaN", Number.NaN, "Expected a plain value but found NaN"],
-        ["Infinity", Number.POSITIVE_INFINITY, "Expected a plain value but found Infinity"],
-        ["-Infinity", Number.NEGATIVE_INFINITY, "Expected a plain value but found -Infinity"],
-        ["a Date", new Date(0), "Expected a plain value but found a Date"],
-        ["a Map", new Map(), "Expected a plain value but found a Map"],
-        ["an empty key", { "": 1 }, "Expected a plain value but found an empty key"],
+        ["NaN", Number.NaN, "Expected a value but found NaN"],
+        ["Infinity", Number.POSITIVE_INFINITY, "Expected a value but found Infinity"],
+        ["-Infinity", Number.NEGATIVE_INFINITY, "Expected a value but found -Infinity"],
+        ["a Date", new Date(0), "Expected a value but found an instance of Date"],
+        ["a Map", new Map(), "Expected a value but found an instance of Map"],
+        ["an empty key", { "": 1 }, "Expected a value but found an empty key"],
         [
             "a circular reference",
             circular,
-            "Expected a plain value but found a circular reference at `self`",
+            "Expected a value but found a circular reference at `self`",
         ],
         [
             "a nested function",
             { server: { ports: [8080, (): number => 1] } },
-            "Expected a plain value but found a function at `server.ports[1]`",
+            "Expected a value but found a function at `server.ports[1]`",
         ],
-        ["a nested undefined", [1, undefined], "Expected a plain value but found nothing at `[1]`"],
+        ["a nested undefined", [1, undefined], "Expected a value but found nothing at `[1]`"],
         [
             "an array hole",
             Object.assign([], { 1: "b" }),
-            "Expected a plain value but found nothing at `[0]`",
+            "Expected a value but found nothing at `[0]`",
         ],
     ];
 

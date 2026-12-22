@@ -33,6 +33,7 @@ import {
     constrainedEqual,
     describeValue,
     primitiveToString,
+    showValue,
     unwrapFloat,
 } from "./values.js";
 
@@ -196,14 +197,12 @@ function variadic(type, run) {
  */
 function conversion(target, convert) {
     return modifier(["any"], ([value], ctx) => {
-        const converted = convert(value);
-        if (converted !== undefined) {
-            return converted;
-        }
-
-        const found =
-            typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value);
-        return ctx.fail(`Cannot convert ${found} to ${target}`, { code: "eval.invalid-argument" });
+        return (
+            convert(value) ??
+            ctx.fail(`Cannot convert ${showValue(value)} to ${target}`, {
+                code: "eval.invalid-argument",
+            })
+        );
     });
 }
 

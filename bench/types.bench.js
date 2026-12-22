@@ -1,6 +1,5 @@
 import { test } from "vitest";
 import { Parser } from "../src/tooling.js";
-import { typeDirectives } from "../src/types/index.js";
 import { typeCases } from "./types.cases.js";
 import { createEvaluator } from "../test/helpers.ts";
 
@@ -11,7 +10,7 @@ for (const { name, source } of typeCases) {
 
     test(`evaluate with types: ${name}`, async ({ bench }) => {
         await bench(`evaluate with types: ${name}`, async () => {
-            await createEvaluator({ directives: typeDirectives }).evaluate(document);
+            await createEvaluator().evaluate(document);
         }).run();
     });
 }

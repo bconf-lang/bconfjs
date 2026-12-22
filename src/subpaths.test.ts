@@ -30,7 +30,6 @@ import {
     type TokenType,
 } from "bconfjs/tooling";
 import core, { env, importDirective, ref } from "bconfjs/core";
-import { typeDirectives } from "bconfjs/types";
 
 const start = 0;
 const errorLoc: SourceLocation = { offset: 0, row: 1, col: 1 };
@@ -53,9 +52,11 @@ describe("subpath exports", () => {
             "bconfDirective",
             "exportDirective",
             "importDirective",
+            "schemaDirective",
+            "typeDirective",
         ]);
         // The rest is what the root has, and 26 modifiers.
-        expect(names).toHaveLength(3 + 7 + 26);
+        expect(names).toHaveLength(5 + 7 + 26);
         expect(Object.keys(await import("bconfjs/tooling"))).toStrictEqual([
             "Evaluator",
             "Lexer",
@@ -63,7 +64,6 @@ describe("subpath exports", () => {
             "Parser",
             "parseTokens",
         ]);
-        expect(Object.keys(await import("bconfjs/types"))).toStrictEqual(["typeDirectives"]);
     });
 
     test("core only has the functions that are passed to it", async () => {
@@ -182,11 +182,6 @@ describe("subpath exports", () => {
         expect(
             await bconf.parse("@skip\n@discard\na = one()", { modifiers, directives }),
         ).toStrictEqual({ a: 1 });
-        expect(
-            await bconf.parse("$T = @type int\nout = $T", { directives: typeDirectives }),
-        ).toStrictEqual({
-            out: { kind: "int", min: null, max: null, values: null },
-        });
         expect(new BconfError("eval.internal", "Internal evaluation error: boom").code).toBe(
             "eval.internal",
         );

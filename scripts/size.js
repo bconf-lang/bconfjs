@@ -12,37 +12,27 @@ import { rolldown } from "rolldown";
 const ROOT = resolve(import.meta.dirname, "..");
 
 /**
- * Lists the ways to import a package: each of its entry points, and the main one with types.
- *
  * @param {string} root Directory with the package in it
- * @returns {Record<string, string[]>} The paths that each one imports
+ * @returns {string[]} The path of each entry point, such as `bconfjs/core`
  */
 function readEntries(root) {
     const { name, exports } = /** @type {{ name: string; exports: object }} */ (
         JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
     );
-    const paths = Object.keys(exports).map((path) => name + path.slice(1));
-    return {
-        ...Object.fromEntries(paths.map((path) => [path, [path]])),
-        [`${name} + types`]: [name, `${name}/types`],
-    };
+    return Object.keys(exports).map((path) => name + path.slice(1));
 }
 
 /**
  * @param {string} root Directory with the package in it
- * @param {string[]} paths
+ * @param {string} path Entry point to measure
  * @returns {Promise<{ minified: number; gzip: number }>}
  */
-async function measure(root, paths) {
+async function measure(root, path) {
     // This file does not exist. It is placed in the package, which can import itself by name.
     const entry = join(root, "entry.js");
     // The functions in core are left out, because its users choose which ones to import.
-    const source = paths
-        .map((path, index) => {
-            const names = path.endsWith("/core") ? `m${index}` : `* as m${index}`;
-            return `import ${names} from "${path}"; console.log(m${index});`;
-        })
-        .join("\n");
+    const names = path.endsWith("/core") ? "m" : "* as m";
+    const source = `import ${names} from "${path}"; console.log(m);`;
     const bundle = await rolldown({
         input: entry,
         platform: "browser",
@@ -83,17 +73,17 @@ try {
 
     /** @type {Record<string, { minified: string; gzip: string }>} */
     const rows = {};
-    const baseEntries = base === undefined ? {} : readEntries(base);
-    for (const [name, paths] of Object.entries(readEntries(ROOT))) {
+    const baseEntries = base === undefined ? [] : readEntries(base);
+    for (const path of readEntries(ROOT)) {
         // oxlint-disable-next-line no-await-in-loop -- there are only a few, and each one is fast
-        const size = await measure(ROOT, paths);
+        const size = await measure(ROOT, path);
         // An entry point can be missing from the other ref.
         const before =
-            base !== undefined && paths.every((path) => Object.hasOwn(baseEntries, path))
+            base !== undefined && baseEntries.includes(path)
                 ? // oxlint-disable-next-line no-await-in-loop
-                  await measure(base, paths)
+                  await measure(base, path)
                 : undefined;
-        rows[name] = {
+        rows[path] = {
             minified: format(size.minified, before?.minified),
             gzip: format(size.gzip, before?.gzip),
         };

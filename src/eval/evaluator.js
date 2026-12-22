@@ -204,7 +204,7 @@ export class Evaluator {
 
     /** @returns {Session} */
     #createSession() {
-        return { evaluator: this, warned: new Set(), after: [] };
+        return { evaluator: this, after: [] };
     }
 }
 
@@ -1058,19 +1058,10 @@ class FunctionContextImpl {
 
     /**
      * @param {string} message
-     * @param {{ once?: boolean }} [opts]
      * @returns {void}
      */
-    warn(message, opts) {
+    warn(message) {
         const { evaluator, source } = this.#scope;
-        const { warned } = source.session;
-        if (opts?.once && warned.has(message)) {
-            return;
-        }
-
-        if (opts?.once) {
-            warned.add(message);
-        }
         evaluator.logger?.warn?.(formatReason(message, this.loc, source.filename));
     }
 

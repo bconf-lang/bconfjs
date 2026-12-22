@@ -95,11 +95,8 @@ export type FunctionContext = {
      */
     load(specifier: string): Promise<ImportedFile>;
     load(specifier: string, opts: { optional?: boolean }): Promise<ImportedFile | undefined>;
-    /**
-     * Logs a warning at the call through the `logger` option. `once` logs a given message only the
-     * first time per evaluation, imports included.
-     */
-    warn(message: string, opts?: { once?: boolean }): void;
+    /** Logs a warning at the call through the `logger` option. */
+    warn(message: string): void;
     /** Adds a variable, including its `$`, to the document's exports. */
     export(name: string, value: ValueInput): void;
     /**

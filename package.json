@@ -46,10 +46,6 @@
         "./tooling": {
             "types": "./src/tooling.d.ts",
             "default": "./src/tooling.js"
-        },
-        "./types": {
-            "types": "./src/types/index.d.ts",
-            "default": "./src/types/index.js"
         }
     },
     "scripts": {

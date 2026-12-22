@@ -24,8 +24,7 @@
         "src/index.js",
         "src/eval/values.js",
         "src/loaders/node.js",
-        "src/tooling.js",
-        "src/types/index.js"
+        "src/tooling.js"
     ],
     "include": ["src/**/*.js", "src/**/*.ts", "bench/**/*.js", "scripts/**/*.js", "test/**/*.ts"]
 }

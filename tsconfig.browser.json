@@ -9,8 +9,7 @@
         "src/index.js",
         "src/eval/values.js",
         "src/loaders/browser.js",
-        "src/tooling.js",
-        "src/types/index.js"
+        "src/tooling.js"
     ],
     "include": ["src/**/*.js", "src/**/*.ts"],
     "exclude": ["src/**/*.test.ts"]

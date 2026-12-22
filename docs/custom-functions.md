@@ -101,7 +101,7 @@ Both kinds of function get the same context as their second argument. Call its m
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `node`                   | The call.                                                                                                                                                                |
 | `fail(message, opts?)`   | Throws an error at the call, with code `eval.custom`. `opts` can set `code`, `at`, `related`, and `cause`.                                                               |
-| `lookup(path, opts?)`    | Resolves to the runtime value at a key path from the root, or to `undefined`. `opts.at` is the argument the path came from.                                              |
+| `lookup(path)`           | Resolves to the runtime value at a key path from the root, or to `undefined`.                                                                                            |
 | `resolve(node)`          | Evaluates an expression or document, and resolves to a runtime value.                                                                                                    |
 | `load(specifier, opts?)` | Loads and evaluates a file relative to the calling document, and resolves to `{ block, exports }`. With `opts.optional`, it resolves to `undefined` if the loader fails. |
 | `warn(message, opts?)`   | Logs a warning at the call through `logger`. `opts.once` logs a message only once per evaluation, imports included.                                                      |

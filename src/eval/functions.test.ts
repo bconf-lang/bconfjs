@@ -1488,26 +1488,6 @@ describe("Custom function context", () => {
             expect(seen).toBe("localhost");
         });
 
-        test("points at an invalid character inside a string argument", async () => {
-            const marked = 'value = probe("a.^.b")';
-            const error = await getRejection(
-                evalSource(marked.replace("^", ""), {
-                    modifiers: {
-                        probe: async (_args, ctx) => {
-                            const at = ctx.node.args[0];
-                            return at === undefined
-                                ? null
-                                : ((await ctx.lookup("a..b", { at })) ?? null);
-                        },
-                    },
-                }),
-            );
-
-            expect(error.code).toBe("eval.invalid-key");
-            expect(error.reason).toBe("Invalid key path `a..b`: Expected a key but found `.`");
-            expect(error.loc?.offset).toBe(marked.indexOf("^"));
-        });
-
         test("returns a value that later writes do not share", async () => {
             const leak = {
                 leak: async ([path]: Value[], ctx: FunctionContext): Promise<Value> =>

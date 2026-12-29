@@ -1,14 +1,17 @@
 import type { Diagnostic, SourceLocation } from "./diagnostics/types.d.ts";
-import type { Evaluation, EvaluatorOpts, ResolvedObject } from "./eval/types.d.ts";
+import type { Evaluation, EvaluatorOpts, ResolvedObject, Value } from "./eval/types.d.ts";
+import type { BlockValue } from "./eval/values.js";
 import type { LexerOpts, Token, TokenizeResult } from "./lexer/types.d.ts";
 import type { DocumentNode } from "./parser/ast.d.ts";
 import type { ParseResult, ParserOpts } from "./parser/types.d.ts";
+import type { FindMismatchesOpts, Mismatch } from "./types/types.d.ts";
 
 export type * from "./diagnostics/types.d.ts";
 export type * from "./eval/types.d.ts";
 export type * from "./lexer/types.d.ts";
 export type * from "./parser/ast.d.ts";
 export type { ParseResult, ParserOpts } from "./parser/types.d.ts";
+export type { FindMismatchesOpts, Mismatch } from "./types/types.d.ts";
 
 export declare class Lexer {
     constructor(input: string, opts?: LexerOpts);
@@ -57,3 +60,27 @@ export declare class LineIndex {
     constructor(source: string);
     locationAt(offset: number): SourceLocation;
 }
+
+/**
+ * Compares a value with a type and returns everything that does not match. `type` is what
+ * `typeDirective` returns, or a type inside it. The first mismatch is the one that `@schema`
+ * reports.
+ *
+ * A value that matches no branch of a union, and a block that is not a valid type where the type
+ * `type` is expected, are one mismatch each.
+ */
+export declare function findMismatches(
+    value: Value,
+    type: BlockValue,
+    opts?: FindMismatchesOpts,
+): Mismatch[];
+
+/** Writes a mismatch as the message that `@schema` has for it. */
+export declare function describeMismatch(mismatch: Mismatch): string;
+
+/**
+ * Finds the types that a block type has for the value of a key, listed or not. The value has to
+ * match all of them, and there can only be several if they come from pattern keys. Returns an empty
+ * array if the type does not describe the key.
+ */
+export declare function findKeyTypes(type: BlockValue, key: string): BlockValue[];

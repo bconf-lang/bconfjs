@@ -1,7 +1,10 @@
 import type { Value } from "../eval/types.d.ts";
+import type { FindMismatchesOpts, Mismatch } from "./types.d.ts";
 
-/** What is wrong with a value. `path` leads to it from the value that was checked. */
-export type Mismatch = { path: (string | number)[]; expected: string; found: string };
+export type { FindMismatchesOpts, Mismatch };
+
+/** The state of comparing one value with a type. */
+export type Check = { found: Mismatch[]; isFirstOnly: boolean; opts: FindMismatchesOpts };
 
 /** An entry in the data of a type. */
 export type Entry = {

@@ -24,7 +24,7 @@ export async function schemaDirective(args, ctx) {
     }
 
     ctx.after((block) => {
-        const found = findMismatch(block, type, null);
+        const found = findMismatch(block, type);
         if (found !== undefined) {
             ctx.fail(describeMismatch(found), { code: "eval.schema-mismatch" });
         }

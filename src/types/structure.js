@@ -599,7 +599,7 @@ export function findPattern(patterns, key) {
  * @returns {void}
  */
 function checkExample(type, value, ...path) {
-    const found = value === undefined ? undefined : findMismatch(value, type, null);
+    const found = value === undefined ? undefined : findMismatch(value, type);
     if (found !== undefined) {
         throw new InvalidType(found.expected, found.found, ...path, ...found.path);
     }

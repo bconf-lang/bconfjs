@@ -1,8 +1,11 @@
 /**
  * @import {NumberValue} from "../eval/internal.d.ts"
  * @import {Value} from "../eval/types.d.ts"
- * @import {Mismatch} from "./internal.d.ts"
- * @import {TypeValue} from "./structure.js"
+ * @import {
+ *   Check,
+ *   FindMismatchesOpts,
+ *   Mismatch
+ * } from "./internal.d.ts"
  */
 
 // Compares values with types.
@@ -18,7 +21,7 @@ import {
     typeOf,
     unwrapFloat,
 } from "../eval/values.js";
-import { InvalidType, toType } from "./structure.js";
+import { InvalidType, TypeValue, toType } from "./structure.js";
 
 /** How the values of each kind are named in messages. */
 const KIND_NAMES = new Map([
@@ -63,56 +66,117 @@ export function describeMismatch({ path, expected, found }) {
  *
  * @param {Value} value
  * @param {TypeValue} type
- * @param {TypeValue | null} self The nearest block type around `type`
  * @returns {Mismatch | undefined} `undefined` if it matches
  */
-export function findMismatch(value, type, self) {
+export function findMismatch(value, type) {
+    /** @type {Mismatch[]} */
+    const found = [];
+    checkValue(value, type, null, { found, isFirstOnly: true, opts: {} });
+    return found[0];
+}
+
+/**
+ * Finds everything in a value that does not match a type.
+ *
+ * @param {Value} value
+ * @param {BlockValue} type
+ * @param {FindMismatchesOpts} [opts]
+ * @returns {Mismatch[]}
+ */
+export function findMismatches(value, type, opts = {}) {
+    /** @type {Mismatch[]} */
+    const found = [];
+    checkValue(value, toType(type), null, { found, isFirstOnly: false, opts });
+    return found;
+}
+
+/**
+ * @param {Check} check
+ * @param {string} expected
+ * @param {string} found
+ * @param {(string | number)[]} path
+ * @returns {boolean} Whether to stop
+ */
+function fail(check, expected, found, ...path) {
+    check.found.push(mismatch(expected, found, ...path));
+    return check.isFirstOnly;
+}
+
+/**
+ * Adds what is wrong with a value to `check.found`.
+ *
+ * @param {Value} value
+ * @param {TypeValue} type
+ * @param {TypeValue | null} self The nearest block type around `type`
+ * @param {Check} check
+ * @returns {boolean} Whether to stop, because something is wrong and only the first mismatch is
+ *   needed
+ */
+function checkValue(value, type, self, check) {
+    if (check.opts.isUnknown?.(value)) {
+        return false;
+    }
+
     const { kind } = type;
     switch (kind) {
         case "literal":
-            return constrainedEqual(value, type.literal)
-                ? undefined
-                : mismatch(quoteLiteral(primitiveToString(type.literal)), showValue(value));
+            return (
+                !constrainedEqual(value, type.literal) &&
+                fail(check, quoteLiteral(primitiveToString(type.literal)), showValue(value))
+            );
         case "union":
-            return findUnionMismatch(value, type, self);
+            return checkUnion(value, type, self, check);
         case "self":
             // Only a block type can give `self` a meaning, and types without one are not checked.
-            return self === null ? undefined : findMismatch(value, self, null);
+            return self !== null && checkValue(value, self, null, check);
         case "array":
             return Array.isArray(value)
-                ? findItemMismatch(value, type, self)
-                : wrongKind(kind, value);
+                ? checkArray(value, type, self, check)
+                : failKind(value, kind, check);
         case "block":
             return value instanceof BlockValue
-                ? findKeyMismatch(value, type)
-                : wrongKind(kind, value);
+                ? checkBlock(value, type, check)
+                : failKind(value, kind, check);
         case "type":
-            return value instanceof BlockValue ? findTypeMismatch(value) : wrongKind(kind, value);
+            return value instanceof BlockValue
+                ? checkTypeData(value, check)
+                : failKind(value, kind, check);
         case "word":
         case "void":
-            return mismatch("nothing", showValue(value));
+            return fail(check, "nothing", showValue(value));
         default:
-            return findSimpleMismatch(value, type);
+            return checkSimple(value, type, check);
     }
 }
 
 /**
- * @param {string} kind
+ * Checks a value inside another one.
+ *
+ * @param {string | number} key Key or index of the value
  * @param {Value} value
- * @returns {Mismatch}
+ * @param {TypeValue} type
+ * @param {TypeValue | null} self
+ * @param {Check} check
+ * @returns {boolean}
  */
-function wrongKind(kind, value) {
-    return mismatch(KIND_NAMES.get(kind) ?? kind, showValue(value));
+function checkInside(key, value, type, self, check) {
+    const { found } = check;
+    const { length } = found;
+    const isDone = checkValue(value, type, self, check);
+    for (let index = length; index < found.length; index += 1) {
+        found[index]?.path.unshift(key);
+    }
+    return isDone;
 }
 
 /**
- * @param {Mismatch | undefined} found
- * @param {string | number} key Key or index of the value it was found in
- * @returns {Mismatch | undefined}
+ * @param {Value} value
+ * @param {string} kind
+ * @param {Check} check
+ * @returns {boolean}
  */
-function within(found, key) {
-    found?.path.unshift(key);
-    return found;
+function failKind(value, kind, check) {
+    return fail(check, KIND_NAMES.get(kind) ?? kind, showValue(value));
 }
 
 /**
@@ -155,50 +219,57 @@ export function isWithinLimits(value, type) {
 /**
  * @param {Value} value
  * @param {TypeValue} type A type of primitives, or `any`
- * @returns {Mismatch | undefined}
+ * @param {Check} check
+ * @returns {boolean}
  */
-function findSimpleMismatch(value, type) {
-    const { kind, allowed, min, max } = type;
+function checkSimple(value, type, check) {
+    const { kind, allowed } = type;
     if (!isOfKind(value, kind)) {
-        return wrongKind(kind, value);
+        return failKind(value, kind, check);
     }
 
     if (allowed !== null && !allowed.has(comparable(value))) {
-        return mismatch(showValues(allowed), showValue(value));
+        return fail(check, showValues(allowed), showValue(value));
     }
 
     if (isWithinLimits(value, type)) {
-        return undefined;
+        return false;
     }
+    const { min, max } = type;
     return typeof value === "string"
-        ? mismatch(
+        ? fail(
+              check,
               `a string with ${describeRange(min, max)} characters`,
               `${codePointLength(value)} characters`,
           )
-        : mismatch(`a number of ${describeRange(min, max)}`, showValue(value));
+        : fail(check, `a number of ${describeRange(min, max)}`, showValue(value));
 }
 
 /**
  * @param {Value} value
  * @param {TypeValue} type
  * @param {TypeValue | null} self
- * @returns {Mismatch | undefined}
+ * @param {Check} check
+ * @returns {boolean}
  */
-function findUnionMismatch(value, type, self) {
+function checkUnion(value, type, self, check) {
     if (type.allowed?.has(comparable(value))) {
-        return undefined;
+        return false;
     }
-    for (const branch of type.alternatives) {
-        if (findMismatch(value, branch, self) === undefined) {
-            return undefined;
+
+    const { alternatives } = type;
+    if (alternatives.length > 0) {
+        const attempt = { ...check, found: [], isFirstOnly: true };
+        if (alternatives.some((branch) => !checkValue(value, branch, self, attempt))) {
+            return false;
         }
     }
 
     const expected =
-        type.alternatives.length === 0
+        alternatives.length === 0
             ? showValues(type.allowed)
             : "a value that matches one of the types";
-    return mismatch(expected, showValue(value));
+    return fail(check, expected, showValue(value));
 }
 
 /**
@@ -222,40 +293,74 @@ function showValues(values) {
 
 /**
  * @param {BlockValue} value
- * @returns {Mismatch | undefined}
+ * @param {Check} check
+ * @returns {boolean}
  */
-function findTypeMismatch(value) {
+function checkTypeData(value, check) {
+    if (!isKnown(value, check.opts)) {
+        return false;
+    }
+
     try {
         toType(value);
-        return undefined;
+        return false;
     } catch (error) {
-        if (error instanceof InvalidType) {
-            return error.mismatch;
+        if (!(error instanceof InvalidType)) {
+            throw error;
         }
-        throw error;
+        const { path, expected, found } = error.mismatch;
+        return fail(check, expected, found, ...path);
     }
+}
+
+/**
+ * Whether everything in a value is known.
+ *
+ * @param {Value} value
+ * @param {FindMismatchesOpts} opts
+ * @returns {boolean}
+ */
+function isKnown(value, opts) {
+    const { isUnknown, isPartial } = opts;
+    if ((isUnknown === undefined && isPartial === undefined) || value instanceof TypeValue) {
+        return true;
+    }
+    if (isUnknown?.(value)) {
+        return false;
+    }
+    if (!Array.isArray(value) && !(value instanceof BlockValue)) {
+        return true;
+    }
+    return !isPartial?.(value) && Array.from(value.values()).every((item) => isKnown(item, opts));
 }
 
 /**
  * @param {Value[]} array
  * @param {TypeValue} type
  * @param {TypeValue | null} self
- * @returns {Mismatch | undefined}
+ * @param {Check} check
+ * @returns {boolean}
  */
-function findItemMismatch(array, type, self) {
+function checkArray(array, type, self, check) {
     const { items, contents } = type;
+    const { isUnknown, isPartial } = check.opts;
+    const isWhole = !isPartial?.(array);
     const min = type.min !== null && unwrapFloat(type.min) > items.length ? type.min : items.length;
     const max = contents === null ? items.length : type.max;
     const { length } = array;
-    if (length < unwrapFloat(min) || (max !== null && length > unwrapFloat(max))) {
-        return mismatch(`an array with ${describeRange(min, max)} items`, `${length} items`);
+    if (
+        ((isWhole && length < unwrapFloat(min)) || (max !== null && length > unwrapFloat(max))) &&
+        fail(check, `an array with ${describeRange(min, max)} items`, `${length} items`)
+    ) {
+        return true;
     }
 
     for (const [index, item] of array.entries()) {
-        const itemType = items[index] ?? contents;
-        const found = itemType === null ? undefined : findMismatch(item, itemType, self);
-        if (found !== undefined) {
-            return within(found, index);
+        // An item can be further along than it seems if others are missing.
+        const listed = items[index];
+        const itemType = listed === undefined ? contents : isWhole ? listed : null;
+        if (itemType !== null && checkInside(index, item, itemType, self, check)) {
+            return true;
         }
     }
 
@@ -264,70 +369,99 @@ function findItemMismatch(array, type, self) {
         for (const [index, item] of array.entries()) {
             const key = comparable(item);
             // Arrays and blocks are never equal, not even the same one used twice.
-            if (key !== null && typeof key === "object") {
+            if ((key !== null && typeof key === "object") || isUnknown?.(item)) {
                 continue;
             }
-            if (seen.has(key)) {
-                return mismatch("a value that is not in the array yet", showValue(item), index);
+            if (
+                seen.has(key) &&
+                fail(check, "a value that is not in the array yet", showValue(item), index)
+            ) {
+                return true;
             }
             seen.add(key);
         }
     }
-    return undefined;
+    return false;
 }
 
 /**
  * @param {BlockValue} block
  * @param {TypeValue} type
- * @returns {Mismatch | undefined}
+ * @param {Check} check
+ * @returns {boolean}
  */
-function findKeyMismatch(block, type) {
-    const { listed, patterns, contents, min, max } = type;
-    for (const name of type.required) {
-        if (!block.has(name)) {
-            return mismatch("a value", "nothing", name);
+function checkBlock(block, type, check) {
+    const { listed, min, max } = type;
+    const isWhole = !check.opts.isPartial?.(block);
+    if (isWhole) {
+        for (const name of type.required) {
+            if (!block.has(name) && fail(check, "a value", "nothing", name)) {
+                return true;
+            }
         }
     }
 
     const { size } = block;
-    if ((min !== null && size < unwrapFloat(min)) || (max !== null && size > unwrapFloat(max))) {
-        return mismatch(`a block with ${describeRange(min, max)} keys`, `${size} keys`);
+    if (
+        ((isWhole && min !== null && size < unwrapFloat(min)) ||
+            (max !== null && size > unwrapFloat(max))) &&
+        fail(check, `a block with ${describeRange(min, max)} keys`, `${size} keys`)
+    ) {
+        return true;
     }
 
     const isStrict = type.get("strict") === true;
     for (const [name, value] of block) {
-        const keyType = listed.get(name);
-        if (keyType !== undefined) {
-            const found = findMismatch(value, keyType, type);
-            if (found !== undefined) {
-                return within(found, name);
+        // Most keys are listed, so they do not go through `findKeyTypes`, which makes an array.
+        const listedType = listed.get(name);
+        if (listedType !== undefined) {
+            if (checkInside(name, value, listedType, type, check)) {
+                return true;
             }
             continue;
         }
 
-        let isDescribed = false;
-        for (const pattern of patterns) {
-            const parts = /** @type {(string | TypeValue)[]} */ (pattern.get("key"));
-            if (matchesPattern(name, parts)) {
-                isDescribed = true;
-                const patternType = /** @type {TypeValue} */ (pattern.get("type"));
-                const found = findMismatch(value, patternType, type);
-                if (found !== undefined) {
-                    return within(found, name);
-                }
+        const keyTypes = findKeyTypes(type, name);
+        for (const keyType of keyTypes) {
+            if (checkInside(name, value, keyType, type, check)) {
+                return true;
             }
         }
-
-        if (!isDescribed && contents !== null) {
-            const found = findMismatch(value, contents, type);
-            if (found !== undefined) {
-                return within(found, name);
-            }
-        } else if (!isDescribed && isStrict) {
-            return mismatch("nothing", "a key that the type does not describe", name);
+        if (
+            isStrict &&
+            keyTypes.length === 0 &&
+            fail(check, "nothing", "a key that the type does not describe", name)
+        ) {
+            return true;
         }
     }
-    return undefined;
+    return false;
+}
+
+/**
+ * Finds the types that a block type has for the value of a key. It has to match all of them.
+ *
+ * @param {BlockValue} type
+ * @param {string} name
+ * @returns {TypeValue[]} Empty if the type does not describe the key
+ */
+export function findKeyTypes(type, name) {
+    const { listed, patterns, contents } = toType(type);
+    const listedType = listed.get(name);
+    if (listedType !== undefined) {
+        return [listedType];
+    }
+
+    /** @type {TypeValue[] | undefined} */
+    let matching;
+    for (const pattern of patterns) {
+        const parts = /** @type {(string | TypeValue)[]} */ (pattern.get("key"));
+        if (matchesPattern(name, parts)) {
+            const patternType = /** @type {TypeValue} */ (pattern.get("type"));
+            matching = matching === undefined ? [patternType] : [...matching, patternType];
+        }
+    }
+    return matching ?? (contents === null ? [] : [contents]);
 }
 
 /**
@@ -339,8 +473,8 @@ function findKeyMismatch(block, type) {
  */
 function matchesPattern(name, parts) {
     const chars = Array.from(name);
-    /** @type {Set<number>} Combinations of part and position already tried */
-    const failed = new Set();
+    /** @type {Set<number> | undefined} Combinations of part and position already tried */
+    let failed;
     /**
      * @param {number} index Part to match next
      * @param {number} position Character it starts at
@@ -361,7 +495,7 @@ function matchesPattern(name, parts) {
         }
 
         const attempt = index * (chars.length + 1) + position;
-        if (failed.has(attempt)) {
+        if (failed?.has(attempt)) {
             return false;
         }
 
@@ -375,6 +509,7 @@ function matchesPattern(name, parts) {
                 return true;
             }
         }
+        failed ??= new Set();
         failed.add(attempt);
         return false;
     };

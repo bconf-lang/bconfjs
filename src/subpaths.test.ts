@@ -63,6 +63,9 @@ describe("subpath exports", () => {
             "Lexer",
             "LineIndex",
             "Parser",
+            "describeMismatch",
+            "findKeyTypes",
+            "findMismatches",
             "parseTokens",
         ]);
     });

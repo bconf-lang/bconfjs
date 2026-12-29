@@ -6,6 +6,7 @@ Formatters, linters and editors can use each stage on its own. `bconfjs/tooling`
 - `Parser` and `parseTokens`, which build the syntax tree
 - `Evaluator`, which `bconf.parse` and `bconf.load` use
 - `LineIndex`, which turns offsets into lines and columns
+- `findMismatches`, `describeMismatch` and `findKeyTypes`, which compare values with types
 - types for tokens, syntax nodes, diagnostics and error codes
 
 A bundle only includes the ones you import.
@@ -90,3 +91,36 @@ const { result, exports } = await evaluator.evaluate(document);
 ```
 
 `evaluator.load(path)` does the same for a file.
+
+## Checking values
+
+A tool can compare its own values with types, without `@schema`. `findMismatches` returns everything
+that is wrong, not only the first problem:
+
+```js
+import { fromPlain, typeDirective } from "bconfjs/core";
+import { describeMismatch, Evaluator, findMismatches, Parser } from "bconfjs/tooling";
+
+const { document } = new Parser("$T = @type { host = @type string; port = @type int }").parse();
+let type;
+await new Evaluator({
+    directives: { type: async (args, ctx) => (type = await typeDirective(args, ctx)) },
+}).evaluate(document);
+
+const mismatches = findMismatches(fromPlain({ port: "80" }), type);
+mismatches[1]; // { path: ["port"], expected: "an integer", found: "string `80`" }
+mismatches.map(describeMismatch);
+// Expected a value at `host` but found nothing
+// Expected an integer at `port` but found string `80`
+```
+
+If a tool does not know every value, two options keep it from reporting what may be fine:
+
+- `isUnknown(value)`: nothing is known about the value, so it matches every type.
+- `isPartial(value)`: the block or array can have more in it than it has here, as in
+  `{ ...$unknown; port = 1 }`. Missing keys and items are not reported, but the ones that are there
+  are still checked. An entry that the unknown part may have replaced has to be unknown itself. In an
+  array, the items that the type lists by position are not checked, because their position can differ.
+
+`findKeyTypes(type, key)` returns the types that a block type has for a key, whether it is listed,
+matches pattern keys or falls under the contents.

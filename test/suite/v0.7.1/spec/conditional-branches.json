@@ -1,0 +1,90 @@
+[
+    {
+        "name": "Conditions can be literals, variables, paths, modifiers and resolvers",
+        "spec": "spec.md#conditional-branches",
+        "input": "$yes = true\n$config = { no = false }\nliteral = (true => 1 | 2)\nvariable = ($yes => 1 | 2)\npath = ($config.no => 1 | 2)\nmodifier = (not($yes) => 1 | 2)\nresolver = ((false => false | true) => 1 | 2)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "literal": { "type": "int", "value": "1" },
+                    "variable": { "type": "int", "value": "1" },
+                    "path": { "type": "int", "value": "2" },
+                    "modifier": { "type": "int", "value": "2" },
+                    "resolver": { "type": "int", "value": "1" }
+                }
+            }
+        }
+    },
+    {
+        "name": "The first branch with a condition that is met is used",
+        "spec": "spec.md#conditional-branches",
+        "input": "$env = \"staging\"\nport = (eq($env, \"prod\") => 1 | eq($env, \"staging\") => 2 | eq($env, \"staging\") => 3 | 4)\nfallback = (eq($env, \"dev\") => 1 | 2 | true => 3)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "port": { "type": "int", "value": "2" }, "fallback": { "type": "int", "value": "2" } }
+            }
+        }
+    },
+    {
+        "name": "Branches after the one that is used are not evaluated",
+        "spec": "spec.md#conditional-branches",
+        "input": "port = (true => 1 | $undeclared => 2 | \"text\" | int(\"text\"))",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "1" } } } }
+    },
+    {
+        "name": "An error in a condition does not continue with the next branch",
+        "spec": "spec.md#conditional-branches",
+        "input": "port = ($undeclared => 1 | 2)",
+        "expected": { "error": "`$undeclared` is not declared, and the resolver does not continue after an error" }
+    },
+    {
+        "name": "No condition is met and there is no fallback",
+        "spec": "spec.md#conditional-branches",
+        "input": "port = (false => 1 | eq(1, 2) => 2)",
+        "expected": { "error": "No condition is met, and there is no fallback" }
+    },
+    {
+        "name": "A variable with `null` as a condition",
+        "spec": "spec.md#conditional-branches",
+        "input": "$debug = null\nport = ($debug => 1 | 2)",
+        "expected": { "error": "A condition must be a boolean, not `null`" }
+    },
+    {
+        "name": "A variable with a number as a condition",
+        "spec": "spec.md#conditional-branches",
+        "input": "$count = 1\nport = ($count => 1 | 2)",
+        "expected": { "error": "A condition must be a boolean, not a number" }
+    },
+    {
+        "name": "A variable with a string as a condition",
+        "spec": "spec.md#conditional-branches",
+        "input": "$env = \"prod\"\nport = ($env => 1 | 2)",
+        "expected": { "error": "A condition must be a boolean, not a string" }
+    },
+    {
+        "name": "A modifier that returns a string as a condition",
+        "spec": "spec.md#conditional-branches",
+        "input": "port = (lower(\"TRUE\") => 1 | 2)",
+        "expected": { "error": "A condition must be a boolean, not a string" }
+    },
+    {
+        "name": "A nested resolver that returns a string as a condition",
+        "spec": "spec.md#conditional-branches",
+        "input": "port = ((\"true\" | false) => 1 | 2)",
+        "expected": { "error": "A condition must be a boolean, not a string" }
+    },
+    {
+        "name": "A string literal as a condition",
+        "spec": "spec.md#conditional-branches",
+        "input": "port = (\"true\" => 1 | 2)",
+        "expected": { "error": "A condition must be a boolean, not a string" }
+    },
+    {
+        "name": "A condition without a value after the arrow",
+        "spec": "spec.md#conditional-branches",
+        "input": "port = (true => | 2)",
+        "expected": { "error": "There is no value after the arrow" }
+    }
+]

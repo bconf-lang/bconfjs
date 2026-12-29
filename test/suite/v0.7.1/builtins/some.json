@@ -1,0 +1,36 @@
+[
+    {
+        "name": "some() is true if any argument is true",
+        "spec": "builtins.md#some",
+        "input": "$flags = [false, false]\nvalues = [some(true), some(false), some(false, true), some(...$flags, true), some(...$flags, false)]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": false }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "some() with a string after an argument that is true",
+        "spec": "builtins.md#some",
+        "input": "value = some(true, \"false\")",
+        "expected": { "error": "Every argument must be a boolean, even if the result is already known" }
+    },
+    {
+        "name": "some() without arguments",
+        "spec": "builtins.md#some",
+        "input": "value = some()",
+        "expected": { "error": "There must be at least one argument" }
+    }
+]

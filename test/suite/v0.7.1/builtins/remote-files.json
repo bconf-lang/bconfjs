@@ -1,0 +1,210 @@
+[
+    {
+        "name": "Files can be imported over HTTPS and HTTP",
+        "spec": "builtins.md#remote-files",
+        "setup": {
+            "remote": {
+                "https://bconf-lang.org/test-suite/app.bconf": {
+                    "status": 200,
+                    "body": "$name = \"app\"\nport = 8080\n@export { $name }"
+                },
+                "http://bconf-lang.org/test-suite/app.bconf": {
+                    "status": 200,
+                    "body": "$name = \"app\"\nport = 8080\n@export { $name }"
+                }
+            }
+        },
+        "input": "$secure = @import \"https://bconf-lang.org/test-suite/app.bconf\"\nsecure = [$secure.port, $secure.$name]\nplain = @import \"http://bconf-lang.org/test-suite/app.bconf\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "secure": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "8080" }, { "type": "string", "value": "app" }]
+                    },
+                    "plain": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "An optional remote file that does not exist is an empty block",
+        "spec": "builtins.md#import-options",
+        "setup": { "remote": { "https://bconf-lang.org/test-suite/does-not-exist.bconf": { "status": 404 } } },
+        "input": "missing = @import \"https://bconf-lang.org/test-suite/does-not-exist.bconf\" { optional }",
+        "expected": { "output": { "type": "block", "value": { "missing": { "type": "block", "value": {} } } } }
+    },
+    {
+        "name": "An optional remote file with a server error is an empty block",
+        "spec": "builtins.md#import-options",
+        "setup": { "remote": { "https://tests.bconf-lang.org/failing.bconf": { "status": 503 } } },
+        "input": "failing = @import \"https://tests.bconf-lang.org/failing.bconf\" { optional }",
+        "expected": { "output": { "type": "block", "value": { "failing": { "type": "block", "value": {} } } } }
+    },
+    {
+        "name": "A relative path replaces the file name and the query of the URL",
+        "spec": "builtins.md#import-paths",
+        "setup": {
+            "remote": {
+                "https://bconf-lang.org/test-suite/query/main.bconf?version=1": {
+                    "status": 200,
+                    "body": "...@import \"./app.bconf\""
+                },
+                "https://bconf-lang.org/test-suite/query/app.bconf": {
+                    "status": 200,
+                    "body": "$name = \"app\"\nport = 8080\n@export { $name }"
+                }
+            }
+        },
+        "input": "...@import \"https://bconf-lang.org/test-suite/query/main.bconf?version=1\"",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "Relative paths are resolved from the URL after a redirect",
+        "spec": "builtins.md#remote-files",
+        "setup": {
+            "remote": {
+                "https://tests.bconf-lang.org/old/main.bconf": {
+                    "status": 302,
+                    "location": "https://bconf-lang.org/test-suite/new/main.bconf"
+                },
+                "https://bconf-lang.org/test-suite/new/main.bconf": {
+                    "status": 200,
+                    "body": "...@import \"./app.bconf\""
+                },
+                "https://bconf-lang.org/test-suite/new/app.bconf": {
+                    "status": 200,
+                    "body": "$name = \"app\"\nport = 8080\n@export { $name }"
+                }
+            }
+        },
+        "input": "...@import \"https://tests.bconf-lang.org/old/main.bconf\"",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "Relative paths in a remote file are resolved from its URL",
+        "spec": "builtins.md#import-paths",
+        "setup": {
+            "remote": {
+                "https://bconf-lang.org/test-suite/paths/config/main.bconf": {
+                    "status": 200,
+                    "body": "folder = @import \"./shared/value.bconf\"\nwithout_dot = @import \"shared/value.bconf\"\nparent = @import \"../value.bconf\"\nroot = @import \"/test-suite/value.bconf\""
+                },
+                "https://bconf-lang.org/test-suite/paths/config/shared/value.bconf": {
+                    "status": 200,
+                    "body": "from = \"folder\""
+                },
+                "https://bconf-lang.org/test-suite/paths/value.bconf": { "status": 200, "body": "from = \"parent\"" },
+                "https://bconf-lang.org/test-suite/value.bconf": { "status": 200, "body": "from = \"root\"" }
+            }
+        },
+        "input": "...@import \"https://bconf-lang.org/test-suite/paths/config/main.bconf\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "folder": { "type": "block", "value": { "from": { "type": "string", "value": "folder" } } },
+                    "without_dot": { "type": "block", "value": { "from": { "type": "string", "value": "folder" } } },
+                    "parent": { "type": "block", "value": { "from": { "type": "string", "value": "parent" } } },
+                    "root": { "type": "block", "value": { "from": { "type": "string", "value": "root" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "A remote file can import a file from another server",
+        "spec": "builtins.md#import-paths",
+        "setup": {
+            "remote": {
+                "https://tests.bconf-lang.org/main.bconf": {
+                    "status": 200,
+                    "body": "...@import \"https://bconf-lang.org/test-suite/value.bconf\""
+                },
+                "https://tests.bconf-lang.org/value.bconf": { "status": 200, "body": "from = \"tests\"" },
+                "https://bconf-lang.org/test-suite/value.bconf": { "status": 200, "body": "from = \"root\"" }
+            }
+        },
+        "input": "...@import \"https://tests.bconf-lang.org/main.bconf\"",
+        "expected": {
+            "output": { "type": "block", "value": { "from": { "type": "string", "value": "root" } } }
+        }
+    },
+    {
+        "name": "A remote file with an error status",
+        "spec": "builtins.md#remote-files",
+        "setup": { "remote": { "https://bconf-lang.org/test-suite/does-not-exist.bconf": { "status": 404 } } },
+        "input": "...@import \"https://bconf-lang.org/test-suite/does-not-exist.bconf\"",
+        "expected": { "error": "The server responds with an error status" }
+    },
+    {
+        "name": "An optional remote file that imports a file that does not exist",
+        "spec": "builtins.md#remote-files",
+        "setup": {
+            "remote": {
+                "https://bconf-lang.org/test-suite/missing-import.bconf": {
+                    "status": 200,
+                    "body": "...@import \"./does-not-exist.bconf\""
+                },
+                "https://bconf-lang.org/test-suite/does-not-exist.bconf": { "status": 404 }
+            }
+        },
+        "input": "...@import \"https://bconf-lang.org/test-suite/missing-import.bconf\" { optional }",
+        "expected": { "error": "Only the file itself is optional, and not the files that it imports" }
+    },
+    {
+        "name": "A remote file that imports a `file:` URL",
+        "spec": "builtins.md#remote-files",
+        "setup": {
+            "remote": {
+                "https://bconf-lang.org/test-suite/local-import.bconf": {
+                    "status": 200,
+                    "body": "...@import \"file:///etc/app.bconf\" { optional }"
+                }
+            }
+        },
+        "input": "...@import \"https://bconf-lang.org/test-suite/local-import.bconf\"",
+        "expected": { "error": "A remote file cannot import a local file, even if the import is optional" }
+    },
+    {
+        "name": "A remote file with invalid syntax",
+        "spec": "builtins.md#remote-files",
+        "setup": {
+            "remote": { "https://bconf-lang.org/test-suite/invalid.bconf": { "status": 200, "body": "port = 07" } }
+        },
+        "input": "...@import \"https://bconf-lang.org/test-suite/invalid.bconf\"",
+        "expected": { "error": "The remote file has invalid syntax" }
+    },
+    {
+        "name": "A remote file that imports itself",
+        "spec": "builtins.md#remote-files",
+        "setup": {
+            "remote": {
+                "https://bconf-lang.org/test-suite/self-import.bconf": {
+                    "status": 200,
+                    "body": "...@import \"./self-import.bconf\""
+                }
+            }
+        },
+        "input": "...@import \"https://bconf-lang.org/test-suite/self-import.bconf\"",
+        "expected": { "error": "A file cannot import itself" }
+    },
+    {
+        "name": "A remote file that imports itself after a redirect",
+        "spec": "builtins.md#remote-files",
+        "setup": {
+            "remote": {
+                "https://tests.bconf-lang.org/config/app.bconf": {
+                    "status": 302,
+                    "location": "https://tests.bconf-lang.org/config/main.bconf"
+                },
+                "https://tests.bconf-lang.org/config/main.bconf": {
+                    "status": 200,
+                    "body": "...@import \"./main.bconf\""
+                }
+            }
+        },
+        "input": "...@import \"https://tests.bconf-lang.org/config/app.bconf\"",
+        "expected": { "error": "After the redirect, the file is the same one that it imports" }
+    }
+]

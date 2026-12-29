@@ -1,0 +1,126 @@
+[
+    {
+        "name": "A dotted key adds to and replaces keys of an existing block",
+        "spec": "spec.md#dotted-keys",
+        "input": "server = { host = \"localhost\" }\nserver.port = 8080\nserver.host = \"example.com\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "example.com" },
+                            "port": { "type": "int", "value": "8080" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Dotted keys create the blocks that do not exist yet",
+        "spec": "spec.md#dotted-keys",
+        "input": "a.b.c = 1\na.b.d = 2\na.e = 3",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "a": {
+                        "type": "block",
+                        "value": {
+                            "b": {
+                                "type": "block",
+                                "value": { "c": { "type": "int", "value": "1" }, "d": { "type": "int", "value": "2" } }
+                            },
+                            "e": { "type": "int", "value": "3" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Quoted keys in a dotted key can contain dots and spaces",
+        "spec": "spec.md#dotted-keys",
+        "input": "sites.\"example.com\".'log path' = \"/var/log\"\nsites.example.com = 1",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "sites": {
+                        "type": "block",
+                        "value": {
+                            "example.com": {
+                                "type": "block",
+                                "value": { "log path": { "type": "string", "value": "/var/log" } }
+                            },
+                            "example": { "type": "block", "value": { "com": { "type": "int", "value": "1" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Dotted keys in a block are relative to that block",
+        "spec": "spec.md#dotted-keys",
+        "input": "name = \"outer\"\nserver = {\n    name.first = \"inner\"\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "name": { "type": "string", "value": "outer" },
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "block", "value": { "first": { "type": "string", "value": "inner" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A dotted key that starts with a dot",
+        "spec": "spec.md#dotted-keys",
+        "input": ".port = 8080",
+        "expected": { "error": "There is no key before the dot" }
+    },
+    {
+        "name": "A dotted key through an array",
+        "spec": "spec.md#dotted-keys",
+        "input": "names = [{ first = \"demo\" }]\nnames.first = \"value\"",
+        "expected": { "error": "`names` holds an array, not a block" }
+    },
+    {
+        "name": "A dotted key through a boolean",
+        "spec": "spec.md#dotted-keys",
+        "input": "name\nname.first = \"value\"",
+        "expected": { "error": "`name` holds a boolean, not a block" }
+    },
+    {
+        "name": "A dotted key through null",
+        "spec": "spec.md#dotted-keys",
+        "input": "name = null\nname.first = \"value\"",
+        "expected": { "error": "`name` holds null, not a block" }
+    },
+    {
+        "name": "A dotted key through a string",
+        "spec": "spec.md#dotted-keys",
+        "input": "name = \"demo\"\nname.first = \"value\"",
+        "expected": { "error": "`name` holds a string, not a block" }
+    },
+    {
+        "name": "A dotted key that ends with a dot",
+        "spec": "spec.md#dotted-keys",
+        "input": "server. = 8080",
+        "expected": { "error": "There is no key after the dot" }
+    },
+    {
+        "name": "A dotted key with two dots in a row",
+        "spec": "spec.md#dotted-keys",
+        "input": "server..port = 8080",
+        "expected": { "error": "There is no key between the dots" }
+    }
+]

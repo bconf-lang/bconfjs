@@ -1,0 +1,83 @@
+[
+    {
+        "name": "Changing the result of entries() does not change the original",
+        "spec": "builtins.md#entries",
+        "input": "$cfg = { tls = { port = 443 } }\n$entries = entries($cfg)\n$entries[0][1].port = 80\ncfg = $cfg\nentries = $entries",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "cfg": {
+                        "type": "block",
+                        "value": { "tls": { "type": "block", "value": { "port": { "type": "int", "value": "443" } } } }
+                    },
+                    "entries": {
+                        "type": "array",
+                        "value": [
+                            {
+                                "type": "array",
+                                "value": [
+                                    { "type": "string", "value": "tls" },
+                                    { "type": "block", "value": { "port": { "type": "int", "value": "80" } } }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "entries() returns pairs in the order of their keys, without variables",
+        "spec": "builtins.md#entries",
+        "input": "entries = entries({ port = 80; 👍 = 2; ﬁ = 1; $secret = \"abc\"; tls = { enabled }; host = null })\nempty = entries({})",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "entries": {
+                        "type": "array",
+                        "value": [
+                            {
+                                "type": "array",
+                                "value": [{ "type": "string", "value": "host" }, { "type": "null", "value": null }]
+                            },
+                            {
+                                "type": "array",
+                                "value": [{ "type": "string", "value": "port" }, { "type": "int", "value": "80" }]
+                            },
+                            {
+                                "type": "array",
+                                "value": [
+                                    { "type": "string", "value": "tls" },
+                                    { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                                ]
+                            },
+                            {
+                                "type": "array",
+                                "value": [{ "type": "string", "value": "ﬁ" }, { "type": "int", "value": "1" }]
+                            },
+                            {
+                                "type": "array",
+                                "value": [{ "type": "string", "value": "👍" }, { "type": "int", "value": "2" }]
+                            }
+                        ]
+                    },
+                    "empty": { "type": "array", "value": [] }
+                }
+            }
+        }
+    },
+    {
+        "name": "Reading a variable of a nested block after entries()",
+        "spec": "builtins.md#entries",
+        "input": "$entries = entries({ tls = { $port = 443 } })\nport = $entries[0][1].$port",
+        "expected": { "error": "The values are copies, which leave out variables" }
+    },
+    {
+        "name": "entries() with a string",
+        "spec": "builtins.md#entries",
+        "input": "value = entries(\"abc\")",
+        "expected": { "error": "The argument must be a block" }
+    }
+]

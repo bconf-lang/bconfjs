@@ -1,0 +1,175 @@
+[
+    {
+        "name": "A word that looks like a primitive has the value of that primitive",
+        "spec": "spec.md#words",
+        "input": "int = @type 2\nfloat = @type 1.10\n$Exponent = @type 8e3\nexponent = string($Exponent.value)\nboolean = @type true\nnull = @type null",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "int": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "int", "value": "2" }
+                        }
+                    },
+                    "float": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "float", "value": "1.1" }
+                        }
+                    },
+                    "exponent": { "type": "string", "value": "8000.0" },
+                    "boolean": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "boolean", "value": true }
+                        }
+                    },
+                    "null": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "null", "value": null }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Words can contain most punctuation",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run docker run -p 8080:80 nginx:latest #tag a@b %1 *.js <in >out ~/x)\nurls = (\"ok\" | @run https://example.com/a?b=1&c=2#top a//b ./file.txt ../file.txt)\nunicode = (\"ok\" | @run 日本 größe 👍)\noperators = (\"ok\" | @run a=b --c=d a?=b a...b x= +1 -1 !)\nnumbers = (\"ok\" | @run 1.10 007 1_ 1__0 0x10 .5 NaN)\nvalues = (\"ok\" | @run true null false)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "result": { "type": "string", "value": "ok" },
+                    "urls": { "type": "string", "value": "ok" },
+                    "unicode": { "type": "string", "value": "ok" },
+                    "operators": { "type": "string", "value": "ok" },
+                    "numbers": { "type": "string", "value": "ok" },
+                    "values": { "type": "string", "value": "ok" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A word ends before an arrow, pipe, comma, semicolon or closing bracket",
+        "spec": "spec.md#words",
+        "input": "arrow = (\"ok\" | (@run a=>1 | 2))\npipe = (false => @run a|\"ok\")\ncomma = (\"ok\" | [@run a,@run b])\nsemicolon = (\"ok\" | {a = @run b;c = @run d})\ncomment = (\"ok\" | @run a // b\n)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "arrow": { "type": "string", "value": "ok" },
+                    "pipe": { "type": "string", "value": "ok" },
+                    "comma": { "type": "string", "value": "ok" },
+                    "semicolon": { "type": "string", "value": "ok" },
+                    "comment": { "type": "string", "value": "ok" }
+                }
+            }
+        }
+    },
+    {
+        "name": "An identifier directly before a parenthesis is a modifier and not a word",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run max(1, 2) a)",
+        "expected": { "output": { "type": "block", "value": { "result": { "type": "string", "value": "ok" } } } }
+    },
+    {
+        "name": "A number that is out of range can be a word",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run 9223372036854775808 1e400)",
+        "expected": { "output": { "type": "block", "value": { "result": { "type": "string", "value": "ok" } } } }
+    },
+    {
+        "name": "A word with a backslash",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run C:\\temp)",
+        "expected": { "error": "A word cannot contain a backslash" }
+    },
+    {
+        "name": "A word with a backtick",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run a`b)",
+        "expected": { "error": "A word cannot contain a backtick" }
+    },
+    {
+        "name": "A word directly before a brace",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run list{ a = 1 })",
+        "expected": { "error": "A brace cannot follow a word directly" }
+    },
+    {
+        "name": "A word directly before a bracket",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run list[0])",
+        "expected": { "error": "A bracket cannot follow a word directly" }
+    },
+    {
+        "name": "A word with a dollar sign",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run --prefix=$dir)",
+        "expected": { "error": "A word cannot contain `$`" }
+    },
+    {
+        "name": "A word with a double quote",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run --prefix=\"dir\")",
+        "expected": { "error": "A word cannot contain a double quote" }
+    },
+    {
+        "name": "A word with a zero-width space (U+200B)",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run a\u200bb)",
+        "expected": { "error": "A word cannot contain an invisible character such as U+200B" }
+    },
+    {
+        "name": "A word as the path of an import",
+        "spec": "spec.md#words",
+        "setup": { "files": { "base.bconf": "port = 8080" } },
+        "input": "$base = @import ./base.bconf",
+        "expected": { "error": "`@import` needs a string, and a word is not one" }
+    },
+    {
+        "name": "A number with a leading zero as a type",
+        "spec": "spec.md#words",
+        "input": "value = @type 007",
+        "expected": { "error": "`007` is a word without a value, and not the name of a type" }
+    },
+    {
+        "name": "A word that is not an identifier directly before a parenthesis",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run a.b(1))",
+        "expected": { "error": "`a.b` is not an identifier, so a parenthesis cannot follow it directly" }
+    },
+    {
+        "name": "A word with a single quote",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run it's)",
+        "expected": { "error": "A word cannot contain a single quote" }
+    },
+    {
+        "name": "A word that starts with the conditional assignment operator",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run ?=a)",
+        "expected": { "error": "A word cannot start with `?=`" }
+    },
+    {
+        "name": "A word that starts with three dots",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run ...a)",
+        "expected": { "error": "A word cannot start with `...`" }
+    },
+    {
+        "name": "A word that starts with an equals sign",
+        "spec": "spec.md#words",
+        "input": "result = (\"ok\" | @run =a)",
+        "expected": { "error": "A word cannot start with `=`" }
+    }
+]

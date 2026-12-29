@@ -1,0 +1,461 @@
+[
+    {
+        "name": "An import can be assigned to a key or a variable",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "base = @import \"./base.bconf\"\n$base = @import \"./base.bconf\"\nport = $base.port\nhost = $base.$host",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "base": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "8080" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    },
+                    "port": { "type": "int", "value": "8080" },
+                    "host": { "type": "string", "value": "localhost" }
+                }
+            }
+        }
+    },
+    {
+        "name": "An import can be spread into the document and into a block",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "port = 80\nname = \"app\"\n...@import \"./base.bconf\"\nnested = {\n    ...@import \"./base.bconf\"\n    port = 443\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "8080" },
+                    "name": { "type": "string", "value": "app" },
+                    "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } },
+                    "nested": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "443" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Imported files can read environment variables",
+        "spec": "builtins.md#env",
+        "setup": {
+            "env": { "BCONF_TEST_PORT": "8080" },
+            "files": { "environment.bconf": "port = env(\"BCONF_TEST_PORT\")" }
+        },
+        "input": "...@import \"./environment.bconf\"",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "string", "value": "8080" } } } }
+    },
+    {
+        "name": "An imported file has its own root, keys and variables",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "isolated.bconf": "name = \"inner\"\ncopy = ref(\"name\")\nhas_port = defined(\"port\")\n$port ?= 443\nport = $port"
+            }
+        },
+        "input": "$port = 80\nport = 80\nname = \"outer\"\nimported = @import \"./isolated.bconf\"\nafter = [$port, ref(\"name\")]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "80" },
+                    "name": { "type": "string", "value": "outer" },
+                    "imported": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "string", "value": "inner" },
+                            "copy": { "type": "string", "value": "inner" },
+                            "has_port": { "type": "boolean", "value": false },
+                            "port": { "type": "int", "value": "443" }
+                        }
+                    },
+                    "after": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "80" }, { "type": "string", "value": "outer" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "The path of an import can come from a variable, an embedded value or a raw string",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "config/base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "$folder = \"config\"\n$path = \"./config/base.bconf\"\nvariable = @import $path\nembedded = @import \"./${$folder}/base.bconf\"\nraw = @import './config/base.bconf'\nresolver = @import (false => \"./unreached.bconf\" | $path)\nmodifier = @import lower(\"./CONFIG/BASE.BCONF\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "variable": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "8080" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    },
+                    "embedded": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "8080" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    },
+                    "raw": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "8080" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    },
+                    "resolver": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "8080" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    },
+                    "modifier": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "8080" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Relative paths are resolved from the file that contains them",
+        "spec": "builtins.md#import-paths",
+        "setup": {
+            "files": {
+                "config/relative.bconf": "from_folder = @import \"./nested/inner.bconf\"\nwithout_dot = @import \"nested/inner.bconf\"",
+                "config/nested/inner.bconf": "name = \"inner\"\n...@import \"../shared.bconf\"",
+                "config/shared.bconf": "shared = true"
+            }
+        },
+        "input": "...@import \"./config/relative.bconf\"\nback = @import \"./config/nested/../shared.bconf\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "from_folder": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "string", "value": "inner" },
+                            "shared": { "type": "boolean", "value": true }
+                        }
+                    },
+                    "without_dot": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "string", "value": "inner" },
+                            "shared": { "type": "boolean", "value": true }
+                        }
+                    },
+                    "back": { "type": "block", "value": { "shared": { "type": "boolean", "value": true } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "Importing a file twice gives two independent blocks",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "$first = @import \"./base.bconf\"\n$first.port = 80\n$second = @import \"./base.bconf\"\nports = [$first.port, $second.port]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "8080" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Two imported files can import the same file",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "left.bconf": "left = @import \"./shared.bconf\"",
+                "shared.bconf": "shared = true",
+                "right.bconf": "right = @import \"./shared.bconf\""
+            }
+        },
+        "input": "...@import \"./left.bconf\"\n...@import \"./right.bconf\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "left": { "type": "block", "value": { "shared": { "type": "boolean", "value": true } } },
+                    "right": { "type": "block", "value": { "shared": { "type": "boolean", "value": true } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "An import in a branch that is not reached is not loaded",
+        "spec": "builtins.md#import",
+        "input": "result = (\"ok\" | @import \"./does-not-exist.bconf\")",
+        "expected": { "output": { "type": "block", "value": { "result": { "type": "string", "value": "ok" } } } }
+    },
+    {
+        "name": "An imported block that is assigned directly keeps its exported variables",
+        "spec": "spec.md#directives",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "base = @import \"./base.bconf\"\nhost = ref(\"base.$host\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "base": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "8080" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    },
+                    "host": { "type": "string", "value": "localhost" }
+                }
+            }
+        }
+    },
+    {
+        "name": "An optional import of a file that does not exist is an empty block",
+        "spec": "builtins.md#import-options",
+        "setup": { "files": { "base.bconf": "port = 8080" } },
+        "input": "$optional = true\n$options = { optional = true }\nmissing = @import \"./does-not-exist.bconf\" { optional }\nfrom_variable = @import \"./does-not-exist.bconf\" $options\nexisting = @import \"./base.bconf\" { optional = $optional }\ndefault = {\n    port = 80\n    host = \"localhost\"\n    ...@import \"./does-not-exist.bconf\" { optional }\n}\nnot_optional = @import \"./base.bconf\" { optional = false }\nno_options = @import \"./base.bconf\" {}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "missing": { "type": "block", "value": {} },
+                    "from_variable": { "type": "block", "value": {} },
+                    "existing": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } },
+                    "default": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "80" },
+                            "host": { "type": "string", "value": "localhost" }
+                        }
+                    },
+                    "not_optional": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } },
+                    "no_options": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "@import as a statement",
+        "spec": "spec.md#directives",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "@import \"./base.bconf\"",
+        "expected": { "error": "Nothing uses the result of the directive" }
+    },
+    {
+        "name": "Reading an exported variable after copying the imported block",
+        "spec": "spec.md#variables",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "$base = @import \"./base.bconf\"\n$copy = $base\nhost = $copy.$host",
+        "expected": { "error": "Copying a block leaves out its variables, including exported ones" }
+    },
+    {
+        "name": "Importing a file that imports itself through another file",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "cycle-a.bconf": "...@import \"./cycle-b.bconf\"",
+                "cycle-b.bconf": "...@import \"./cycle-a.bconf\""
+            }
+        },
+        "input": "...@import \"./cycle-a.bconf\"",
+        "expected": { "error": "A file cannot import itself through another file" }
+    },
+    {
+        "name": "Importing a file with invalid syntax",
+        "spec": "builtins.md#import",
+        "setup": { "files": { "invalid-syntax.bconf": "port = 07" } },
+        "input": "...@import \"./invalid-syntax.bconf\"",
+        "expected": { "error": "The imported file has invalid syntax" }
+    },
+    {
+        "name": "Importing the file itself",
+        "spec": "builtins.md#import",
+        "input": "port = 8080\n...@import \"./main.bconf\"",
+        "expected": { "error": "A file cannot import itself" }
+    },
+    {
+        "name": "Importing a file that does not exist",
+        "spec": "builtins.md#import",
+        "input": "...@import \"./does-not-exist.bconf\"",
+        "expected": { "error": "The file does not exist" }
+    },
+    {
+        "name": "Importing a file that imports a file that does not exist",
+        "spec": "builtins.md#import",
+        "setup": { "files": { "imports-missing-file.bconf": "...@import \"./does-not-exist.bconf\"" } },
+        "input": "...@import \"./imports-missing-file.bconf\"",
+        "expected": { "error": "The imported file imports a file that does not exist" }
+    },
+    {
+        "name": "Reading a variable that the imported file does not export",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "$base = @import \"./base.bconf\"\nhidden = $base.$hidden",
+        "expected": { "error": "`$hidden` is not exported" }
+    },
+    {
+        "name": "@import with an `ftp:` URL",
+        "spec": "builtins.md#import-paths",
+        "input": "...@import \"ftp://example.com/app.bconf\"",
+        "expected": { "error": "Only `file:`, `http:` and `https:` URLs can be imported" }
+    },
+    {
+        "name": "@import with a number as the path",
+        "spec": "builtins.md#import",
+        "input": "$base = @import 1",
+        "expected": { "error": "The path must be a string" }
+    },
+    {
+        "name": "Reading an exported variable after spreading an import",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "...@import \"./base.bconf\"\nhost = $host",
+        "expected": { "error": "A spread does not add the exported variables" }
+    },
+    {
+        "name": "@import with three arguments",
+        "spec": "builtins.md#import",
+        "setup": {
+            "files": {
+                "base.bconf": "$host = \"localhost\"\n$hidden = \"hidden\"\nport = 8080\ntls = { enabled = true }\n@export { $host }"
+            }
+        },
+        "input": "$base = @import \"./base.bconf\" {} {}",
+        "expected": { "error": "`@import` takes at most two arguments" }
+    },
+    {
+        "name": "An imported file that uses a variable of the file that imports it",
+        "spec": "builtins.md#import",
+        "setup": { "files": { "uses-variable-of-importer.bconf": "host = $host" } },
+        "input": "$host = \"localhost\"\n...@import \"./uses-variable-of-importer.bconf\"",
+        "expected": { "error": "The imported file does not see the variables of the file that imports it" }
+    },
+    {
+        "name": "@import without a path",
+        "spec": "builtins.md#import",
+        "input": "$base = @import",
+        "expected": { "error": "The path is a required argument" }
+    },
+    {
+        "name": "Importing a file that does not exist with `optional = false`",
+        "spec": "builtins.md#import-options",
+        "input": "$base = @import \"./does-not-exist.bconf\" { optional = false }",
+        "expected": { "error": "The file does not exist, and is not optional" }
+    },
+    {
+        "name": "@import with a string for `optional`",
+        "spec": "builtins.md#import-options",
+        "setup": { "files": { "base.bconf": "port = 8080" } },
+        "input": "$base = @import \"./base.bconf\" { optional = \"true\" }",
+        "expected": { "error": "`optional` must be a boolean" }
+    },
+    {
+        "name": "An optional import of the file itself",
+        "spec": "builtins.md#import-options",
+        "input": "...@import \"./main.bconf\" { optional }",
+        "expected": { "error": "A file cannot import itself, even if the import is optional" }
+    },
+    {
+        "name": "An optional import of a file that uses an undeclared variable",
+        "spec": "builtins.md#import-options",
+        "setup": { "files": { "undeclared-variable.bconf": "port = $port" } },
+        "input": "$base = @import \"./undeclared-variable.bconf\" { optional }",
+        "expected": {
+            "error": "Only a file that cannot be loaded is optional, and this one uses an undeclared variable"
+        }
+    },
+    {
+        "name": "An optional import of a file that imports a file that does not exist",
+        "spec": "builtins.md#import-options",
+        "setup": { "files": { "imports-missing-file.bconf": "...@import \"./does-not-exist.bconf\"" } },
+        "input": "$base = @import \"./imports-missing-file.bconf\" { optional }",
+        "expected": { "error": "Only the file itself is optional, and not the files that it imports" }
+    },
+    {
+        "name": "An optional import of a file with invalid syntax",
+        "spec": "builtins.md#import-options",
+        "setup": { "files": { "invalid-syntax.bconf": "port = 07" } },
+        "input": "$base = @import \"./invalid-syntax.bconf\" { optional }",
+        "expected": { "error": "Only a file that cannot be loaded is optional, and this one has invalid syntax" }
+    },
+    {
+        "name": "An optional import with an `ftp:` URL",
+        "spec": "builtins.md#import-options",
+        "input": "$base = @import \"ftp://example.com/app.bconf\" { optional }",
+        "expected": { "error": "A path that is not valid is an error, even if the import is optional" }
+    },
+    {
+        "name": "@import with a boolean instead of options",
+        "spec": "builtins.md#import-options",
+        "setup": { "files": { "base.bconf": "port = 8080" } },
+        "input": "$base = @import \"./base.bconf\" true",
+        "expected": { "error": "The options must be a block" }
+    },
+    {
+        "name": "@import with an unknown option",
+        "spec": "builtins.md#import-options",
+        "setup": { "files": { "base.bconf": "port = 8080" } },
+        "input": "$base = @import \"./base.bconf\" { required = true }",
+        "expected": { "error": "`required` is not an option" }
+    }
+]

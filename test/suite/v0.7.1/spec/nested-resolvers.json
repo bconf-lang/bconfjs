@@ -1,0 +1,22 @@
+[
+    {
+        "name": "A nested resolver can be the value of a branch",
+        "spec": "spec.md#nested-resolvers",
+        "input": "$env = \"prod\"\n$region = \"eu\"\nhost = (\n    | eq($env, \"prod\") => (\n        | eq($region, \"us\") => \"us.example.com\"\n        | eq($region, \"eu\") => \"eu.example.com\"\n    )\n    | \"localhost\"\n)",
+        "expected": {
+            "output": { "type": "block", "value": { "host": { "type": "string", "value": "eu.example.com" } } }
+        }
+    },
+    {
+        "name": "A nested resolver without a result as a condition",
+        "spec": "spec.md#nested-resolvers",
+        "input": "host = ((false => true) => \"example.com\" | \"localhost\")",
+        "expected": { "error": "If a nested resolver fails, its parent fails too" }
+    },
+    {
+        "name": "A nested resolver without a result as a value, although its parent has a fallback",
+        "spec": "spec.md#nested-resolvers",
+        "input": "$region = \"asia\"\nhost = (\n    | true => (eq($region, \"us\") => \"us.example.com\")\n    | \"localhost\"\n)",
+        "expected": { "error": "If a nested resolver fails, its parent fails too" }
+    }
+]

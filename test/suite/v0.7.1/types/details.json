@@ -1,0 +1,199 @@
+[
+    {
+        "name": "The details that every type has",
+        "spec": "types.md#details",
+        "input": "port = @type int : {\n    desc = \"The port\"\n    default = 8080\n    examples = [80, 443]\n    deprecated\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "desc": { "type": "string", "value": "The port" },
+                            "default": { "type": "int", "value": "8080" },
+                            "examples": {
+                                "type": "array",
+                                "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "443" }]
+                            },
+                            "deprecated": { "type": "boolean", "value": true }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A default can be null if the type matches it",
+        "spec": "types.md#details",
+        "input": "any = @type any : { default = null }\nunion = @type (@type int | null) : { default = null }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "any": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "any" },
+                            "default": { "type": "null", "value": null }
+                        }
+                    },
+                    "union": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "union" },
+                            "types": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "null", "value": null }
+                                        }
+                                    }
+                                ]
+                            },
+                            "default": { "type": "null", "value": null }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A default is not checked against `self` without a block type around it",
+        "spec": "types.md#details",
+        "input": "tree = @type array : { default = [1] } : self",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "tree": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "self" } } },
+                            "default": { "type": "array", "value": [{ "type": "int", "value": "1" }] }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Details can use variables, spreads and expressions like any other block",
+        "spec": "types.md#details",
+        "input": "$limits = { min = 1; max = 10 }\n$details = { desc = \"From a variable\" }\nspread = @type int : { ...$limits; max = 5; $x = 2; default = $x }\nvariable = @type int : $details\nmodifier = @type int : coalesce(null, $limits)\nresolver = @type int : (false => {} | $limits)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "spread": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" },
+                            "max": { "type": "int", "value": "5" },
+                            "default": { "type": "int", "value": "2" }
+                        }
+                    },
+                    "variable": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "desc": { "type": "string", "value": "From a variable" }
+                        }
+                    },
+                    "modifier": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" },
+                            "max": { "type": "int", "value": "10" }
+                        }
+                    },
+                    "resolver": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" },
+                            "max": { "type": "int", "value": "10" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A deprecated key can still be used",
+        "spec": "types.md#details",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int : { deprecated } }\nport = 80",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } } }
+    },
+    {
+        "name": "A default of another type",
+        "spec": "types.md#details",
+        "input": "port = @type int : { default = \"8080\" }",
+        "expected": { "error": "The default must match the type" }
+    },
+    {
+        "name": "A default of null for an integer",
+        "spec": "types.md#details",
+        "input": "port = @type int : { default = null }",
+        "expected": { "error": "The default must match the type, and `int` does not match `null`" }
+    },
+    {
+        "name": "A default outside the limits of the type",
+        "spec": "types.md#details",
+        "input": "port = @type int : { min = 1; default = 0 }",
+        "expected": { "error": "The default must match the other details of the type" }
+    },
+    {
+        "name": "A default that does not match `self` in a nested block",
+        "spec": "types.md#details",
+        "input": "tree = @type { value = @type int; child ?= @type self } : { default = { value = 1; child = { value = \"2\" } } }",
+        "expected": {
+            "error": "`self` has a block type around it, so the default is checked, and the value of its child is a string"
+        }
+    },
+    {
+        "name": "A number as `desc`",
+        "spec": "types.md#details",
+        "input": "port = @type int : { desc = 1 }",
+        "expected": { "error": "`desc` must be a string or `null`" }
+    },
+    {
+        "name": "An example of another type",
+        "spec": "types.md#details",
+        "input": "port = @type int : { examples = [80, 1.5] }",
+        "expected": { "error": "Every example must match the type" }
+    },
+    {
+        "name": "An example outside the limits of the type",
+        "spec": "types.md#details",
+        "input": "port = @type int : { max = 100; examples = [80, 443] }",
+        "expected": { "error": "Every example must match the other details of the type" }
+    },
+    {
+        "name": "A number as `examples`",
+        "spec": "types.md#details",
+        "input": "port = @type int : { examples = 80 }",
+        "expected": { "error": "`examples` must be an array" }
+    },
+    {
+        "name": "A number as the details",
+        "spec": "types.md#details",
+        "input": "port = @type int : 1",
+        "expected": { "error": "The details must be a block" }
+    },
+    {
+        "name": "An unknown detail",
+        "spec": "types.md#details",
+        "input": "port = @type int : { minimum = 1 }",
+        "expected": { "error": "There is no detail named `minimum`" }
+    }
+]

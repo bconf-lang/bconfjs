@@ -11,6 +11,16 @@ pnpm format
 
 `pnpm test:browser` runs the tests in Chromium.
 
+## Spec tests
+
+`test/suite/` has a copy of the [shared bconf test suite](https://bconf-lang.org/en/specs/v0.7.1/tests)
+for each supported version of the spec, and `pnpm test` runs every one. Don't edit the files in it. To
+add or update a version, run `pnpm fetch-suite` with its number, such as `pnpm fetch-suite 0.7.1`. To
+drop one, delete its folder.
+
+The tests in `src/` are for what the suite does not cover, such as error messages, syntax trees and
+the JavaScript API.
+
 ## Benchmarks
 
 `pnpm bench` measures parsing and evaluation in Node.js, and `pnpm bench:browser` in Chromium. Pass

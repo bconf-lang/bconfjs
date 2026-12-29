@@ -1,0 +1,134 @@
+[
+    {
+        "name": "An embedded value in a key can span lines and contain comments",
+        "spec": "spec.md#keys",
+        "input": "$name = \"port\"\n\"${\n    $name // The name\n}\" = 8080",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "Quoted keys can have embedded values",
+        "spec": "spec.md#keys",
+        "input": "$prefix = \"app\"\n\"${$prefix}_name\" = \"demo\"\n\"port_${8080}\" = true\n\"${lower(\"HOST\")}\".name = \"localhost\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "app_name": { "type": "string", "value": "demo" },
+                    "port_8080": { "type": "boolean", "value": true },
+                    "host": { "type": "block", "value": { "name": { "type": "string", "value": "localhost" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "The names of literals can be keys and variables",
+        "spec": "spec.md#keys",
+        "input": "null = null\ntrue = false\nfalse.true = 1\n$null = 2\nvalue = $null",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "null": { "type": "null", "value": null },
+                    "true": { "type": "boolean", "value": false },
+                    "false": { "type": "block", "value": { "true": { "type": "int", "value": "1" } } },
+                    "value": { "type": "int", "value": "2" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A quoted key is the same key as a bare one",
+        "spec": "spec.md#keys",
+        "input": "host = 1\n\"host\" = 2\n'port' = 3\nport = 4",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "host": { "type": "int", "value": "2" }, "port": { "type": "int", "value": "4" } }
+            }
+        }
+    },
+    {
+        "name": "Quoted keys can contain characters that identifiers cannot",
+        "spec": "spec.md#keys",
+        "input": "\"example.com\" = 1\n'a b' = 2\n\"#$'(),./:;<=>?@[\\\\]`{|}\" = 3\n\" \" = 4\n\"line\\nbreak\" = 5",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "example.com": { "type": "int", "value": "1" },
+                    "a b": { "type": "int", "value": "2" },
+                    "#$'(),./:;<=>?@[\\]`{|}": { "type": "int", "value": "3" },
+                    " ": { "type": "int", "value": "4" },
+                    "line\nbreak": { "type": "int", "value": "5" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Keys in single quotes have no embedded values or escape sequences",
+        "spec": "spec.md#keys",
+        "input": "'${name}' = 1\n'C:\\temp' = 2",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "${name}": { "type": "int", "value": "1" }, "C:\\temp": { "type": "int", "value": "2" } }
+            }
+        }
+    },
+    {
+        "name": "A quoted key that starts with a dollar sign is not a variable",
+        "spec": "spec.md#keys",
+        "input": "$env = \"prod\"\n\"$env\" = \"staging\"\nvalue = $env",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "$env": { "type": "string", "value": "staging" },
+                    "value": { "type": "string", "value": "prod" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Embedding a block in a key",
+        "spec": "spec.md#keys",
+        "input": "$server = { port = 80 }\n\"${$server}\" = 8080",
+        "expected": { "error": "A block cannot be embedded in a string" }
+    },
+    {
+        "name": "An empty key in double quotes",
+        "spec": "spec.md#keys",
+        "input": "\"\" = 8080",
+        "expected": { "error": "A key cannot be an empty string" }
+    },
+    {
+        "name": "A key with an embedded value that makes it empty",
+        "spec": "spec.md#keys",
+        "input": "$name = \"\"\n\"${$name}\" = 8080",
+        "expected": { "error": "A key cannot resolve to an empty string" }
+    },
+    {
+        "name": "An empty key in a dotted key",
+        "spec": "spec.md#keys",
+        "input": "server.\"\".port = 8080",
+        "expected": { "error": "A key cannot be an empty string" }
+    },
+    {
+        "name": "An empty key in single quotes",
+        "spec": "spec.md#keys",
+        "input": "'' = 8080",
+        "expected": { "error": "A key cannot be an empty string" }
+    },
+    {
+        "name": "A multi-line raw string as a key",
+        "spec": "spec.md#keys",
+        "input": "'''port''' = 8080",
+        "expected": { "error": "A multi-line string cannot be a key" }
+    },
+    {
+        "name": "A multi-line string as a key",
+        "spec": "spec.md#keys",
+        "input": "\"\"\"port\"\"\" = 8080",
+        "expected": { "error": "A multi-line string cannot be a key" }
+    }
+]

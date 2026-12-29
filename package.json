@@ -55,6 +55,7 @@
         "bench": "vitest bench --run --project \"node*\"",
         "bench:browser": "vitest bench --run --project \"browser*\"",
         "size": "node scripts/size.js",
+        "fetch-suite": "node scripts/fetch-suite.js",
         "lint": "oxlint",
         "format": "oxfmt",
         "release": "node scripts/release.js"

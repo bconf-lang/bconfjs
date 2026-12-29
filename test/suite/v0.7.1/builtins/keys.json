@@ -1,0 +1,65 @@
+[
+    {
+        "name": "keys() sorts by code point, and not by UTF-16 code unit",
+        "spec": "builtins.md#keys",
+        "input": "sorted = keys({ b = 1; 👍 = 2; ab = 3; ﬁ = 4; a = 5; B = 6; 10 = 7; 9 = 8; é = 9; \" \" = 10 })",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "sorted": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": " " },
+                            { "type": "string", "value": "10" },
+                            { "type": "string", "value": "9" },
+                            { "type": "string", "value": "B" },
+                            { "type": "string", "value": "a" },
+                            { "type": "string", "value": "ab" },
+                            { "type": "string", "value": "b" },
+                            { "type": "string", "value": "é" },
+                            { "type": "string", "value": "ﬁ" },
+                            { "type": "string", "value": "👍" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "keys() returns the keys of the block itself, without variables",
+        "spec": "builtins.md#keys",
+        "input": "$cfg = { port = 80; $secret = \"abc\"; tls = { enabled }; host = null }\nkeys = keys($cfg)\nempty = [keys({}), keys({ $a = 1 })]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "keys": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "host" },
+                            { "type": "string", "value": "port" },
+                            { "type": "string", "value": "tls" }
+                        ]
+                    },
+                    "empty": {
+                        "type": "array",
+                        "value": [{ "type": "array", "value": [] }, { "type": "array", "value": [] }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "keys() with an array",
+        "spec": "builtins.md#keys",
+        "input": "value = keys([\"a\"])",
+        "expected": { "error": "The argument must be a block" }
+    },
+    {
+        "name": "keys() with null",
+        "spec": "builtins.md#keys",
+        "input": "value = keys(null)",
+        "expected": { "error": "The argument must be a block" }
+    }
+]

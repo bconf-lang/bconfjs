@@ -1,0 +1,106 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#float",
+        "input": "type = @type float",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "float" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches a float, including a whole one",
+        "spec": "types.md#float",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { scale = @type float; whole = @type float }\nscale = 1.5\nwhole = 1.0",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "scale": { "type": "float", "value": "1.5" }, "whole": { "type": "float", "value": "1.0" } }
+            }
+        }
+    },
+    {
+        "name": "Limits are inclusive, and can be integers",
+        "spec": "types.md#float",
+        "setup": { "checkSchemas": true },
+        "input": "$Scale = @type float : { min = 0; max = 1 }\n@schema { scales = [$Scale, $Scale] }\nscales = [0.0, 1.0]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "scales": {
+                        "type": "array",
+                        "value": [{ "type": "float", "value": "0.0" }, { "type": "float", "value": "1.0" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Limits and allowed values",
+        "spec": "types.md#float",
+        "input": "scale = @type float : { min = 0.5; values = [0.5, 1.0] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "scale": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "float" },
+                            "min": { "type": "float", "value": "0.5" },
+                            "values": {
+                                "type": "array",
+                                "value": [{ "type": "float", "value": "0.5" }, { "type": "float", "value": "1.0" }]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A value that is one of the allowed values",
+        "spec": "types.md#float",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { scale = @type float : { values = [0.5, 1.0] } }\nscale = 0.5",
+        "expected": { "output": { "type": "block", "value": { "scale": { "type": "float", "value": "0.5" } } } }
+    },
+    {
+        "name": "A float below `min`",
+        "spec": "types.md#float",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { scale = @type float : { min = 0.5 } }\nscale = 0.25",
+        "expected": { "error": "The float is less than `min`" }
+    },
+    {
+        "name": "A float above `max`",
+        "spec": "types.md#float",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { scale = @type float : { max = 1 } }\nscale = 1.5",
+        "expected": { "error": "The float is greater than `max`" }
+    },
+    {
+        "name": "A value that is not one of the allowed values",
+        "spec": "types.md#float",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { scale = @type float : { values = [0.5, 1.0] } }\nscale = 0.75",
+        "expected": { "error": "0.75 is not in `values`" }
+    },
+    {
+        "name": "An integer as an allowed value",
+        "spec": "types.md#float",
+        "input": "scale = @type float : { values = [1] }",
+        "expected": { "error": "Each value must match the type, and 1 is not a float" }
+    },
+    {
+        "name": "An integer for a float type",
+        "spec": "types.md#float",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { scale = @type float }\nscale = 1",
+        "expected": { "error": "1 is an integer, and never a float" }
+    }
+]

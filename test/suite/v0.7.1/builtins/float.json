@@ -1,0 +1,112 @@
+[
+    {
+        "name": "float() converts numbers, booleans and strings",
+        "spec": "builtins.md#float",
+        "input": "numbers = [float(5), float(2.71), float(true), float(false)]\nstrings = [float(\"3.14\"), float(\"5\"), float(\"-1e3\"), float(\"+1_000.5\")]\ntypes = [string(float(5)), string(float(\"5\")), string(float(true)), string(float(\"-0\"))]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "numbers": {
+                        "type": "array",
+                        "value": [
+                            { "type": "float", "value": "5.0" },
+                            { "type": "float", "value": "2.71" },
+                            { "type": "float", "value": "1.0" },
+                            { "type": "float", "value": "0.0" }
+                        ]
+                    },
+                    "strings": {
+                        "type": "array",
+                        "value": [
+                            { "type": "float", "value": "3.14" },
+                            { "type": "float", "value": "5.0" },
+                            { "type": "float", "value": "-1000.0" },
+                            { "type": "float", "value": "1000.5" }
+                        ]
+                    },
+                    "types": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "5.0" },
+                            { "type": "string", "value": "5.0" },
+                            { "type": "string", "value": "1.0" },
+                            { "type": "string", "value": "0.0" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "float() converts the text of an integer that is out of range",
+        "spec": "builtins.md#float",
+        "input": "value = float(\"9223372036854775808\")\nlarge = float(\"100000000000000000000\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "value": { "type": "float", "value": "9223372036854775808.0" },
+                    "large": { "type": "float", "value": "100000000000000000000.0" }
+                }
+            }
+        }
+    },
+    {
+        "name": "float() rounds to the nearest double",
+        "spec": "spec.md#range-and-precision",
+        "input": "integer = string(float(9007199254740993))\ntext = string(float(\"9007199254740993\"))\nunderflow = string(float(\"1e-400\"))",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "integer": { "type": "string", "value": "9007199254740992.0" },
+                    "text": { "type": "string", "value": "9007199254740992.0" },
+                    "underflow": { "type": "string", "value": "0.0" }
+                }
+            }
+        }
+    },
+    {
+        "name": "float() with an empty string",
+        "spec": "builtins.md#float",
+        "input": "value = float(\"\")",
+        "expected": { "error": "An empty string is not a number" }
+    },
+    {
+        "name": "float() with letters after the number",
+        "spec": "builtins.md#float",
+        "input": "value = float(\"3.14abc\")",
+        "expected": { "error": "Every character of the string must be part of the number" }
+    },
+    {
+        "name": "float() with \"NaN\"",
+        "spec": "builtins.md#float",
+        "input": "value = float(\"NaN\")",
+        "expected": { "error": "`NaN` is not supported" }
+    },
+    {
+        "name": "float() with text that ends with a decimal point",
+        "spec": "builtins.md#float",
+        "input": "value = float(\"4.\")",
+        "expected": { "error": "A float needs a digit after the decimal point" }
+    },
+    {
+        "name": "float() with null",
+        "spec": "builtins.md#float",
+        "input": "value = float(null)",
+        "expected": { "error": "`null` cannot be converted to a float" }
+    },
+    {
+        "name": "float() with text that is out of range",
+        "spec": "spec.md#range-and-precision",
+        "input": "value = float(\"1e400\")",
+        "expected": { "error": "The float is too large to represent" }
+    },
+    {
+        "name": "float() with two arguments",
+        "spec": "builtins.md#float",
+        "input": "value = float(1, 2)",
+        "expected": { "error": "`float()` takes one argument" }
+    }
+]

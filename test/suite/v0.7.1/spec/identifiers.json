@@ -1,0 +1,218 @@
+[
+    {
+        "name": "Identifiers can contain and start with certain punctuation",
+        "spec": "spec.md#identifiers",
+        "input": "a!%&*+-^_~z = \"all\"\n-dash = \"start\"\n_ = \"alone\"\n!important = \"exclamation mark\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "a!%&*+-^_~z": { "type": "string", "value": "all" },
+                    "-dash": { "type": "string", "value": "start" },
+                    "_": { "type": "string", "value": "alone" },
+                    "!important": { "type": "string", "value": "exclamation mark" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Variables have the same names as other identifiers",
+        "spec": "spec.md#identifiers",
+        "input": "$サーバー = \"a\"\n$1 = \"b\"\n$-_- = \"c\"\n$true = \"d\"\nvalues = [$サーバー, $1, $-_-, $true]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "a" },
+                            { "type": "string", "value": "b" },
+                            { "type": "string", "value": "c" },
+                            { "type": "string", "value": "d" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Identifiers can look like numbers",
+        "spec": "spec.md#identifiers",
+        "input": "1234 = \"integer\"\n007 = \"leading zeros\"\n-1 = \"sign\"\n1.5 = \"dotted key\"\n1e5 = \"exponent\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "1234": { "type": "string", "value": "integer" },
+                    "007": { "type": "string", "value": "leading zeros" },
+                    "-1": { "type": "string", "value": "sign" },
+                    "1": { "type": "block", "value": { "5": { "type": "string", "value": "dotted key" } } },
+                    "1e5": { "type": "string", "value": "exponent" }
+                }
+            }
+        }
+    },
+    {
+        "name": "The names of built-ins can be keys and variables",
+        "spec": "spec.md#identifiers",
+        "input": "ref = \"ref\"\ntype = \"type\"\nbconf = \"bconf\"\n$import = \"import\"\nimport = $import",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ref": { "type": "string", "value": "ref" },
+                    "type": { "type": "string", "value": "type" },
+                    "bconf": { "type": "string", "value": "bconf" },
+                    "import": { "type": "string", "value": "import" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Names with a meaning in programming languages, such as `__proto__`, are ordinary keys",
+        "spec": "spec.md#identifiers",
+        "input": "__proto__ = 1\nconstructor = 2\ntoString = 3\nhasOwnProperty = 4\n__class__ = 5\nnested = { __proto__ = { port = 80 } }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "__proto__": { "type": "int", "value": "1" },
+                    "constructor": { "type": "int", "value": "2" },
+                    "toString": { "type": "int", "value": "3" },
+                    "hasOwnProperty": { "type": "int", "value": "4" },
+                    "__class__": { "type": "int", "value": "5" },
+                    "nested": {
+                        "type": "block",
+                        "value": {
+                            "__proto__": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Identifiers can contain letters of any script and emoji",
+        "spec": "spec.md#identifiers",
+        "input": "サーバー設定 = 1\ngröße = 2\n👍 = 3",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "サーバー設定": { "type": "int", "value": "1" },
+                    "größe": { "type": "int", "value": "2" },
+                    "👍": { "type": "int", "value": "3" }
+                }
+            }
+        }
+    },
+    {
+        "name": "An identifier with an angle bracket",
+        "spec": "spec.md#identifiers",
+        "input": "app<port = 8080",
+        "expected": { "error": "`<` is a reserved character" }
+    },
+    {
+        "name": "An identifier with an at sign",
+        "spec": "spec.md#identifiers",
+        "input": "app@port = 8080",
+        "expected": { "error": "`@` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a backslash",
+        "spec": "spec.md#identifiers",
+        "input": "app\\port = 8080",
+        "expected": { "error": "`\\` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a backtick",
+        "spec": "spec.md#identifiers",
+        "input": "app`port = 8080",
+        "expected": { "error": "A backtick is a reserved character" }
+    },
+    {
+        "name": "An identifier with a colon",
+        "spec": "spec.md#identifiers",
+        "input": "app:port = 8080",
+        "expected": { "error": "`:` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a comma",
+        "spec": "spec.md#identifiers",
+        "input": "app,port = 8080",
+        "expected": { "error": "`,` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a dollar sign after the start",
+        "spec": "spec.md#identifiers",
+        "input": "app$port = 8080",
+        "expected": { "error": "`$` is only allowed at the start of a variable" }
+    },
+    {
+        "name": "An identifier with an ideographic space (U+3000)",
+        "spec": "spec.md#identifiers",
+        "input": "app\u3000port = 8080",
+        "expected": { "error": "U+3000 has the White_Space property, which no character of an identifier can have" }
+    },
+    {
+        "name": "An identifier with a number sign",
+        "spec": "spec.md#identifiers",
+        "input": "port#1 = 8080",
+        "expected": { "error": "`#` is a reserved character" }
+    },
+    {
+        "name": "An identifier that starts with a number sign",
+        "spec": "spec.md#identifiers",
+        "input": "#port = 8080",
+        "expected": { "error": "`#` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a pipe",
+        "spec": "spec.md#identifiers",
+        "input": "app|port = 8080",
+        "expected": { "error": "`|` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a question mark",
+        "spec": "spec.md#identifiers",
+        "input": "app?port = 8080",
+        "expected": { "error": "`?` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a single quote",
+        "spec": "spec.md#identifiers",
+        "input": "app'port = 8080",
+        "expected": { "error": "`'` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a slash",
+        "spec": "spec.md#identifiers",
+        "input": "app/port = 8080",
+        "expected": { "error": "`/` is a reserved character" }
+    },
+    {
+        "name": "An identifier with a soft hyphen (U+00AD)",
+        "spec": "spec.md#identifiers",
+        "input": "app\u00adport = 8080",
+        "expected": { "error": "U+00AD is an invisible character, which an identifier cannot contain" }
+    },
+    {
+        "name": "A dollar sign without a name",
+        "spec": "spec.md#identifiers",
+        "input": "$ = 8080",
+        "expected": { "error": "A variable needs a name after the `$`" }
+    },
+    {
+        "name": "An identifier with a variation selector (U+FE0F)",
+        "spec": "spec.md#identifiers",
+        "input": "app\ufe0f = 8080",
+        "expected": { "error": "U+FE0F is an invisible character, which an identifier cannot contain" }
+    },
+    {
+        "name": "An identifier with a zero-width space (U+200B)",
+        "spec": "spec.md#identifiers",
+        "input": "app\u200bport = 8080",
+        "expected": { "error": "U+200B is an invisible character, which an identifier cannot contain" }
+    }
+]

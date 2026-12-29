@@ -1,0 +1,88 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#type-1",
+        "input": "type = @type type",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "type" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches any valid type",
+        "spec": "types.md#type-1",
+        "setup": { "checkSchemas": true },
+        "input": "$Written = { kind = \"int\"; min = 1 }\n@schema { types = @type array :: type }\ntypes = [$Written, @type array :: string, { kind = \"string\"; min = null }]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "types": {
+                        "type": "array",
+                        "value": [
+                            {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "int" },
+                                    "min": { "type": "int", "value": "1" }
+                                }
+                            },
+                            {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "array" },
+                                    "contents": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    }
+                                }
+                            },
+                            {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "string" },
+                                    "min": { "type": "null", "value": null }
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A whole file can be checked to be a valid type",
+        "spec": "type-structure.md#valid-types",
+        "setup": { "checkSchemas": true },
+        "input": "@schema type\nkind = \"int\"\nmin = 1",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "kind": { "type": "string", "value": "int" }, "min": { "type": "int", "value": "1" } }
+            }
+        }
+    },
+    {
+        "name": "A block that is not a valid type",
+        "spec": "types.md#type-1",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { type = @type type }\ntype = { kind = \"integer\" }",
+        "expected": { "error": "There is no kind of type named `integer`" }
+    },
+    {
+        "name": "A string with the name of a type",
+        "spec": "types.md#type-1",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { type = @type type }\ntype = \"int\"",
+        "expected": { "error": "A type is a block, and never a string" }
+    },
+    {
+        "name": "A file that is not a valid type",
+        "spec": "type-structure.md#valid-types",
+        "setup": { "checkSchemas": true },
+        "input": "@schema type\nkind = \"int\"\nminimum = 1",
+        "expected": { "error": "The document is not a valid type, because `int` has no entry named `minimum`" }
+    }
+]

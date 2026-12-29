@@ -1,0 +1,143 @@
+[
+    {
+        "name": "Blocks can read the variables of the blocks around them",
+        "spec": "spec.md#scopes",
+        "input": "$env = \"prod\"\na = { b = { env = $env; list = [{ env = $env }] } }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "a": {
+                        "type": "block",
+                        "value": {
+                            "b": {
+                                "type": "block",
+                                "value": {
+                                    "env": { "type": "string", "value": "prod" },
+                                    "list": {
+                                        "type": "array",
+                                        "value": [
+                                            {
+                                                "type": "block",
+                                                "value": { "env": { "type": "string", "value": "prod" } }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Keys are not looked up in the blocks around them",
+        "spec": "spec.md#scopes",
+        "input": "port = 80\ninner = {\n    port ?= 443\n    has_name = defined(\"name\")\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "80" },
+                    "inner": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "443" },
+                            "has_name": { "type": "boolean", "value": false }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Assigning to a variable of an outer block declares a new variable",
+        "spec": "spec.md#scopes",
+        "input": "$ports = [80]\ninner = {\n    before = $ports\n    $ports = [...$ports, 443]\n    after = $ports\n    deeper = { ports = $ports }\n}\nouter = $ports",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "inner": {
+                        "type": "block",
+                        "value": {
+                            "before": { "type": "array", "value": [{ "type": "int", "value": "80" }] },
+                            "after": {
+                                "type": "array",
+                                "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "443" }]
+                            },
+                            "deeper": {
+                                "type": "block",
+                                "value": {
+                                    "ports": {
+                                        "type": "array",
+                                        "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "443" }]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "outer": { "type": "array", "value": [{ "type": "int", "value": "80" }] }
+                }
+            }
+        }
+    },
+    {
+        "name": "Conditional assignment does not see the value of a variable that it shadows",
+        "spec": "spec.md#scopes",
+        "input": "$port = 80\ninner = {\n    $port ?= 443\n    port = $port\n}\nport = $port",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "inner": { "type": "block", "value": { "port": { "type": "int", "value": "443" } } },
+                    "port": { "type": "int", "value": "80" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A path on a variable of an outer block declares a new variable",
+        "spec": "spec.md#scopes",
+        "input": "$server = { host = \"localhost\" }\ninner = {\n    $server.port = 80\n    server = $server\n}\nserver = $server",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "inner": {
+                        "type": "block",
+                        "value": {
+                            "server": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } }
+                        }
+                    },
+                    "server": { "type": "block", "value": { "host": { "type": "string", "value": "localhost" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "A variable of another block",
+        "spec": "spec.md#scopes",
+        "input": "a = { $timeout = 30 }\nb = { timeout = $timeout }",
+        "expected": { "error": "`$timeout` is declared in another block" }
+    },
+    {
+        "name": "A variable outside of the block that declares it",
+        "spec": "spec.md#scopes",
+        "input": "server = { $timeout = 30 }\ntimeout = $timeout",
+        "expected": { "error": "`$timeout` is declared in the block, so it is not visible outside" }
+    },
+    {
+        "name": "A variable of another block in the same array",
+        "spec": "spec.md#scopes",
+        "input": "list = [{ $timeout = 30 }, { timeout = $timeout }]",
+        "expected": { "error": "`$timeout` is declared in the first block of the array" }
+    },
+    {
+        "name": "An index on a variable of an outer block",
+        "spec": "spec.md#scopes",
+        "input": "$ports = [80, 443]\ninner = { $ports[0] = 8080 }",
+        "expected": { "error": "`$ports` is a new variable in the inner block, and has no items" }
+    }
+]

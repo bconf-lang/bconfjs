@@ -1,0 +1,80 @@
+[
+    {
+        "name": "clamp() returns the value or the nearest limit, and keeps its type",
+        "spec": "builtins.md#clamp",
+        "input": "values = [clamp(5, 1, 10), clamp(-5, 1, 10), clamp(25, 1, 10), clamp(0.5, 0, 1), clamp(3, 2, 2)]\ntypes = [string(clamp(5, 1.0, 10.0)), string(clamp(25, 1, 10.0)), string(clamp(0, 1.0, 10))]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "5" },
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "10" },
+                            { "type": "float", "value": "0.5" },
+                            { "type": "int", "value": "2" }
+                        ]
+                    },
+                    "types": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "5" },
+                            { "type": "string", "value": "10.0" },
+                            { "type": "string", "value": "1.0" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "clamp() returns the value itself if it is equal to a limit of the other number type",
+        "spec": "builtins.md#clamp",
+        "input": "types = [string(clamp(1, 1.0, 10)), string(clamp(10.0, 1, 10))]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "types": {
+                        "type": "array",
+                        "value": [{ "type": "string", "value": "1" }, { "type": "string", "value": "10.0" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "clamp() compares integers and floats exactly",
+        "spec": "builtins.md#notation",
+        "input": "value = string(clamp(9007199254740993, 0, 9007199254740992.0))",
+        "expected": {
+            "output": { "type": "block", "value": { "value": { "type": "string", "value": "9007199254740992.0" } } }
+        }
+    },
+    {
+        "name": "clamp() with a `min` that is only greater than `max` when compared exactly",
+        "spec": "builtins.md#notation",
+        "input": "value = clamp(0, 9007199254740993, 9007199254740992.0)",
+        "expected": { "error": "The exact value of `min` is greater than `max`" }
+    },
+    {
+        "name": "clamp() with a `min` that is greater than `max`",
+        "spec": "builtins.md#clamp",
+        "input": "value = clamp(5, 10, 1)",
+        "expected": { "error": "`min` is greater than `max`" }
+    },
+    {
+        "name": "clamp() with a string",
+        "spec": "builtins.md#clamp",
+        "input": "value = clamp(\"5\", 1, 10)",
+        "expected": { "error": "Every argument must be a number" }
+    },
+    {
+        "name": "clamp() with two arguments",
+        "spec": "builtins.md#clamp",
+        "input": "value = clamp(5, 1)",
+        "expected": { "error": "`clamp()` takes three arguments" }
+    }
+]

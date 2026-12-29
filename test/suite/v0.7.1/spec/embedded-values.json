@@ -1,0 +1,100 @@
+[
+    {
+        "name": "Embedded values are converted to strings like with `string()`",
+        "spec": "spec.md#embedded-values",
+        "input": "$text = \"a\"\ntext = \"[${$text}]\"\nint = \"[${42}]\"\nfloat = \"[${5.0}]\"\nexponent = \"[${1e21}]\"\nboolean = \"[${true}]\"\nnull = \"[${null}]\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "text": { "type": "string", "value": "[a]" },
+                    "int": { "type": "string", "value": "[42]" },
+                    "float": { "type": "string", "value": "[5.0]" },
+                    "exponent": { "type": "string", "value": "[1000000000000000000000.0]" },
+                    "boolean": { "type": "string", "value": "[true]" },
+                    "null": { "type": "string", "value": "[null]" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Braces are ordinary characters outside of an embedded value",
+        "spec": "spec.md#embedded-values",
+        "input": "$name = \"world\"\ntext = \"{}} {${$name}} }\"",
+        "expected": {
+            "output": { "type": "block", "value": { "text": { "type": "string", "value": "{}} {world} }" } } }
+        }
+    },
+    {
+        "name": "A dollar sign is an ordinary character unless a brace follows it",
+        "spec": "spec.md#embedded-values",
+        "input": "$name = \"world\"\nprice = \"$10.99\"\nend = \"$\"\ntwo = \"$$\"\nvariable = \"$name\"\nbefore_value = \"$${$name}\"\nbefore_brace = \"$ {$name}\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "price": { "type": "string", "value": "$10.99" },
+                    "end": { "type": "string", "value": "$" },
+                    "two": { "type": "string", "value": "$$" },
+                    "variable": { "type": "string", "value": "$name" },
+                    "before_value": { "type": "string", "value": "$world" },
+                    "before_brace": { "type": "string", "value": "$ {$name}" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Paths, modifiers and resolvers can be embedded",
+        "spec": "spec.md#embedded-values",
+        "input": "$server = { host = \"localhost\"; ports = [80] }\nurl = \"http://${$server.host}:${$server.ports[0]}/\"\nmodifier = \"${upper(\"a\")}${lower(\"B\")}\"\nresolver = \"${(false => \"a\" | \"b\")}\"\nnested = \"a${\"b${\"c\"}d\"}e\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "url": { "type": "string", "value": "http://localhost:80/" },
+                    "modifier": { "type": "string", "value": "Ab" },
+                    "resolver": { "type": "string", "value": "b" },
+                    "nested": { "type": "string", "value": "abcde" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Embedded values can span lines and contain comments",
+        "spec": "spec.md#embedded-values",
+        "input": "$name = \"world\"\ntext = \"\"\"\n    Hello, ${\n        $name // The name\n    }!\n    \"\"\"",
+        "expected": {
+            "output": { "type": "block", "value": { "text": { "type": "string", "value": "Hello, world!" } } }
+        }
+    },
+    {
+        "name": "Embedding an array in a string",
+        "spec": "spec.md#embedded-values",
+        "input": "text = \"${[1, 2]}\"",
+        "expected": { "error": "An array cannot be embedded in a string" }
+    },
+    {
+        "name": "Embedding a block in a string",
+        "spec": "spec.md#embedded-values",
+        "input": "$server = { port = 80 }\ntext = \"${$server}\"",
+        "expected": { "error": "A block cannot be embedded in a string" }
+    },
+    {
+        "name": "An embedded value without a value",
+        "spec": "spec.md#embedded-values",
+        "input": "text = \"${}\"",
+        "expected": { "error": "There is no value between the braces" }
+    },
+    {
+        "name": "An embedded value that is not closed",
+        "spec": "spec.md#embedded-values",
+        "input": "text = \"${1\"",
+        "expected": { "error": "The embedded value is not closed" }
+    },
+    {
+        "name": "Embedding a variable that is not declared",
+        "spec": "spec.md#embedded-values",
+        "input": "text = \"${$name}\"",
+        "expected": { "error": "`$name` is not declared" }
+    }
+]

@@ -1,0 +1,149 @@
+[
+    {
+        "name": "A variable of a copied block can be assigned again",
+        "spec": "spec.md#variables",
+        "input": "$base = { $name = \"base\"; host = \"localhost\" }\n$copy = $base\n$copy.$name = $base.$name\nname = $copy.$name\ncopy = $copy",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "name": { "type": "string", "value": "base" },
+                    "copy": { "type": "block", "value": { "host": { "type": "string", "value": "localhost" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "Changing a copy does not change the original",
+        "spec": "spec.md#variables",
+        "input": "$base = { tags = [\"a\"]; tls = { port = 443 } }\ncopy = $base\ncopy.tls.port = 8443\ncopy.tags[0] = \"b\"\n$base.tls.port = 1\nnested = [$base]\n$base.tags[0] = \"c\"\nbase = $base",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "copy": {
+                        "type": "block",
+                        "value": {
+                            "tags": { "type": "array", "value": [{ "type": "string", "value": "b" }] },
+                            "tls": { "type": "block", "value": { "port": { "type": "int", "value": "8443" } } }
+                        }
+                    },
+                    "nested": {
+                        "type": "array",
+                        "value": [
+                            {
+                                "type": "block",
+                                "value": {
+                                    "tags": { "type": "array", "value": [{ "type": "string", "value": "a" }] },
+                                    "tls": { "type": "block", "value": { "port": { "type": "int", "value": "1" } } }
+                                }
+                            }
+                        ]
+                    },
+                    "base": {
+                        "type": "block",
+                        "value": {
+                            "tags": { "type": "array", "value": [{ "type": "string", "value": "c" }] },
+                            "tls": { "type": "block", "value": { "port": { "type": "int", "value": "1" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Changing a copied item does not change the original array",
+        "spec": "spec.md#variables",
+        "input": "$list = [{ port = 80 }]\nitem = $list[0]\nitem.port = 443\nlist = $list",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "item": { "type": "block", "value": { "port": { "type": "int", "value": "443" } } },
+                    "list": {
+                        "type": "array",
+                        "value": [{ "type": "block", "value": { "port": { "type": "int", "value": "80" } } }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Variables are not in the output",
+        "spec": "spec.md#variables",
+        "input": "$a = 1\n$b.c = 2\nserver = { $d = 3; e = 4 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "server": { "type": "block", "value": { "e": { "type": "int", "value": "4" } } } }
+            }
+        }
+    },
+    {
+        "name": "Variables of blocks can be read directly",
+        "spec": "spec.md#variables",
+        "input": "$base = { $name = \"base\"; tls = { $port = 443 } }\nname = $base.$name\nport = $base.tls.$port",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "name": { "type": "string", "value": "base" }, "port": { "type": "int", "value": "443" } }
+            }
+        }
+    },
+    {
+        "name": "Reassigning a variable does not change the values that were read before",
+        "spec": "spec.md#variables",
+        "input": "$domain = \"localhost\"\nfirst = $domain\n$domain = \"example.com\"\nsecond = $domain",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "first": { "type": "string", "value": "localhost" },
+                    "second": { "type": "string", "value": "example.com" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Reading a variable of a nested block after copying the outer block",
+        "spec": "spec.md#variables",
+        "input": "$base = { tls = { $port = 443 } }\n$copy = $base\nport = $copy.tls.$port",
+        "expected": { "error": "Copying a block leaves out the variables of the blocks inside it" }
+    },
+    {
+        "name": "Reading a variable after copying its block",
+        "spec": "spec.md#variables",
+        "input": "$base = { $name = \"base\"; host = \"localhost\" }\n$copy = $base\nname = $copy.$name",
+        "expected": { "error": "Copying a block leaves out its variables" }
+    },
+    {
+        "name": "Reading a variable of a block after copying the array that it is in",
+        "spec": "spec.md#variables",
+        "input": "$list = [{ $port = 443 }]\n$copy = $list\nport = $copy[0].$port",
+        "expected": { "error": "Copying a block leaves out its variables, also when it is an item" }
+    },
+    {
+        "name": "Reading a variable after copying a nested block",
+        "spec": "spec.md#variables",
+        "input": "$base = { tls = { $port = 443 } }\n$tls = $base.tls\nport = $tls.$port",
+        "expected": { "error": "A path copies the block that it leads to, which leaves out its variables" }
+    },
+    {
+        "name": "Reading a variable after copying its block with `ref()`",
+        "spec": "spec.md#variables",
+        "input": "base = { $name = \"base\"; host = \"localhost\" }\n$copy = ref(\"base\")\nname = $copy.$name",
+        "expected": { "error": "`ref()` copies the block, which leaves out its variables" }
+    },
+    {
+        "name": "Reading a variable that is not declared",
+        "spec": "spec.md#variables",
+        "input": "host = $host",
+        "expected": { "error": "`$host` is not declared" }
+    },
+    {
+        "name": "Reading a variable before it is declared",
+        "spec": "spec.md#variables",
+        "input": "host = $host\n$host = \"localhost\"",
+        "expected": { "error": "`$host` is declared after it is used" }
+    }
+]

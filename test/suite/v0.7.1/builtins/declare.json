@@ -1,0 +1,25 @@
+[
+    {
+        "name": "@declare has no effect on the output",
+        "spec": "types.md#declare",
+        "input": "@declare modifier secret : {\n    desc = \"Reads a secret from the vault.\"\n    params = [\n        { name = \"path\"; type = @type string },\n        { name = \"version\"; type = @type int; optional },\n    ]\n    returns = @type string\n}\n@declare directive deny : { returns = @type void } : word\n@declare modifier now\nport = 8080\nresult = @declare modifier now",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "port": { "type": "int", "value": "8080" }, "result": { "type": "null", "value": null } }
+            }
+        }
+    },
+    {
+        "name": "Declaring a directive does not create it",
+        "spec": "types.md#ambient-declarations",
+        "input": "@declare directive notADirective : { returns = @type void }\n@notADirective",
+        "expected": { "error": "A declaration does not create the directive" }
+    },
+    {
+        "name": "Declaring a modifier does not create it",
+        "spec": "types.md#ambient-declarations",
+        "input": "@declare modifier notAModifier : { returns = @type string }\nvalue = notAModifier()",
+        "expected": { "error": "A declaration does not create the modifier" }
+    }
+]

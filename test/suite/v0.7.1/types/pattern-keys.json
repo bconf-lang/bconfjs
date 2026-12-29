@@ -1,0 +1,360 @@
+[
+    {
+        "name": "A pattern that is listed again replaces the earlier one",
+        "spec": "types.md#pattern-keys",
+        "input": "$Text = @type string\n$Long = @type string : { min = 5 }\nheaders = @type {\n    \"a-${$Text}\" = @type int\n    \"b-${$Text}\" = @type int\n    \"a-${$Long}\" = @type int\n    \"a-${@type string}\" = @type float\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "headers": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "patterns": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    { "type": "string", "value": "a-" },
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "float" } }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    { "type": "string", "value": "b-" },
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "int" } }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    { "type": "string", "value": "a-" },
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "string" },
+                                                            "min": { "type": "int", "value": "5" }
+                                                        }
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "int" } }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Pattern keys can have several texts, primitives and types",
+        "spec": "types.md#pattern-keys",
+        "input": "$prefix = \"x\"\n$Region = @type (\"eu\" | \"us\")\nheaders = @type {\n    \"${$prefix}-${@type string}\" = @type string\n    \"${$Region}-port\" = @type int\n    \"${@type string : { min = 1 }}\" = null\n    \"${1}${@type \"a\"}${@type \"b\"}_\" = true\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "headers": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "patterns": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    { "type": "string", "value": "x-" },
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "string" } }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "union" },
+                                                            "types": {
+                                                                "type": "array",
+                                                                "value": [
+                                                                    {
+                                                                        "type": "block",
+                                                                        "value": {
+                                                                            "kind": {
+                                                                                "type": "string",
+                                                                                "value": "literal"
+                                                                            },
+                                                                            "value": {
+                                                                                "type": "string",
+                                                                                "value": "eu"
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    {
+                                                                        "type": "block",
+                                                                        "value": {
+                                                                            "kind": {
+                                                                                "type": "string",
+                                                                                "value": "literal"
+                                                                            },
+                                                                            "value": {
+                                                                                "type": "string",
+                                                                                "value": "us"
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                ]
+                                                            }
+                                                        }
+                                                    },
+                                                    { "type": "string", "value": "-port" }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "int" } }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "string" },
+                                                            "min": { "type": "int", "value": "1" }
+                                                        }
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": {
+                                                    "kind": { "type": "string", "value": "literal" },
+                                                    "value": { "type": "null", "value": null }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    { "type": "string", "value": "1" },
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "literal" },
+                                                            "value": { "type": "string", "value": "a" }
+                                                        }
+                                                    },
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "literal" },
+                                                            "value": { "type": "string", "value": "b" }
+                                                        }
+                                                    },
+                                                    { "type": "string", "value": "_" }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": {
+                                                    "kind": { "type": "string", "value": "literal" },
+                                                    "value": { "type": "boolean", "value": true }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A quoted key with only primitives embedded is not a pattern",
+        "spec": "types.md#pattern-keys",
+        "input": "$name = \"port\"\nserver = @type { \"${$name}\" ?= @type int; \"${$name}_2\" = @type int }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    },
+                                    "port_2": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "port" }] }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A pattern key describes every key that matches it, except those that are listed",
+        "spec": "types.md#pattern-keys",
+        "setup": { "checkSchemas": true },
+        "input": "$Text = @type string\n$Some = @type string : { min = 1 }\n@schema { a = {\n    \"x-${$Text}\" = @type int\n    x-name = @type string\n    \"${@type (\"eu\" | \"us\")}-port\" = @type int\n}; b = @type {\n    \"${$Some}-${$Some}\" = @type int\n} :: string }\na = { x- = 1; x-a = 2; x-name = \"listed by name\"; eu-port = 80; asia-port = \"not described\" }\nb = { a-b-c = 1; -a = \"no first part\"; a- = \"no second part\"; --- = 2; a = \"no dash\" }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "a": {
+                        "type": "block",
+                        "value": {
+                            "x-": { "type": "int", "value": "1" },
+                            "x-a": { "type": "int", "value": "2" },
+                            "x-name": { "type": "string", "value": "listed by name" },
+                            "eu-port": { "type": "int", "value": "80" },
+                            "asia-port": { "type": "string", "value": "not described" }
+                        }
+                    },
+                    "b": {
+                        "type": "block",
+                        "value": {
+                            "a-b-c": { "type": "int", "value": "1" },
+                            "-a": { "type": "string", "value": "no first part" },
+                            "a-": { "type": "string", "value": "no second part" },
+                            "---": { "type": "int", "value": "2" },
+                            "a": { "type": "string", "value": "no dash" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "The type `any` in a pattern key",
+        "spec": "types.md#pattern-keys",
+        "input": "headers = @type { \"x-${@type any}\" = @type string }",
+        "expected": { "error": "Only types that only match strings can be embedded in a key" }
+    },
+    {
+        "name": "A block that is not a type in a pattern key",
+        "spec": "types.md#pattern-keys",
+        "input": "$server = { port = 80 }\nheaders = @type { \"x-${$server}\" = @type string }",
+        "expected": { "error": "A block that is embedded in a key must be a type" }
+    },
+    {
+        "name": "A pattern key with the conditional assignment operator",
+        "spec": "types.md#pattern-keys",
+        "input": "headers = @type { \"x-${@type string}\" ?= @type string }",
+        "expected": { "error": "A pattern key is always written with `=`" }
+    },
+    {
+        "name": "An integer type in a pattern key",
+        "spec": "types.md#pattern-keys",
+        "input": "headers = @type { \"x-${@type int}\" = @type string }",
+        "expected": { "error": "Only types that match strings can be embedded in a key" }
+    },
+    {
+        "name": "A literal number type in a pattern key",
+        "spec": "types.md#pattern-keys",
+        "input": "$One = @type 1\nheaders = @type { \"x-${$One}\" = @type string }",
+        "expected": { "error": "A literal type in a key must be one with a string" }
+    },
+    {
+        "name": "A union with an integer type in a pattern key",
+        "spec": "types.md#pattern-keys",
+        "input": "$Id = @type (@type string | @type int)\nheaders = @type { \"x-${$Id}\" = @type string }",
+        "expected": { "error": "Every branch of a union in a key must only match strings" }
+    },
+    {
+        "name": "A key that matches a pattern but has a value of another type",
+        "spec": "types.md#pattern-keys",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { \"x-${@type string}\" = @type string }\nx-count = 1",
+        "expected": { "error": "The key matches the pattern, so its value must be a string" }
+    },
+    {
+        "name": "A key that matches two patterns but only one of their types",
+        "spec": "types.md#pattern-keys",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { \"x-${@type string}\" = @type number; \"${@type string}-id\" = @type number : { max = 10 } }\nx-a = 100\nb-id = 1\nx-id = 11",
+        "expected": { "error": "`x-id` matches both patterns, so its value must match both types" }
+    },
+    {
+        "name": "A key that a strict pattern key does not match",
+        "spec": "types.md#pattern-keys",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { \"x-${@type string : { min = 1 }}\" = @type int } : { strict }\nx- = 1",
+        "expected": {
+            "error": "The part after `x-` needs at least one character, so the type does not describe this key"
+        }
+    }
+]

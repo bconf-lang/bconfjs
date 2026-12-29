@@ -1,0 +1,56 @@
+[
+    {
+        "name": "upper() uses the Unicode mapping, for every locale",
+        "spec": "builtins.md#upper",
+        "input": "values = [upper(\"\"), upper(\"Hello, world 1\"), upper(\"größe\"), upper(\"привет\"), upper(\"日本\"), upper(\"ςσ\")]\nnot_turkish = [upper(\"i\"), upper(\"ı\")]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "" },
+                            { "type": "string", "value": "HELLO, WORLD 1" },
+                            { "type": "string", "value": "GRÖSSE" },
+                            { "type": "string", "value": "ПРИВЕТ" },
+                            { "type": "string", "value": "日本" },
+                            { "type": "string", "value": "ΣΣ" }
+                        ]
+                    },
+                    "not_turkish": {
+                        "type": "array",
+                        "value": [{ "type": "string", "value": "I" }, { "type": "string", "value": "I" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "upper() can replace one character with several",
+        "spec": "builtins.md#upper",
+        "input": "values = [upper(\"straße\"), upper(\"ﬁ\"), upper(\"ŉ\"), upper(\"ΐ\")]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "STRASSE" },
+                            { "type": "string", "value": "FI" },
+                            { "type": "string", "value": "ʼN" },
+                            { "type": "string", "value": "Ϊ́" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "upper() with null",
+        "spec": "builtins.md#upper",
+        "input": "value = upper(null)",
+        "expected": { "error": "The argument must be a string" }
+    }
+]

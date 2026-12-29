@@ -1,0 +1,140 @@
+[
+    {
+        "name": "A comment can contain tabs and any printable character",
+        "spec": "spec.md#comments",
+        "input": "// Tabs\tand \"any\" printable character: ${ } ' \\ ü 日本 👍\nport = 8080",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "Comments can be on their own line, after a statement, or directly after a value",
+        "spec": "spec.md#comments",
+        "input": "// Before everything\nhost = \"localhost\" // After a statement\n//Without a space\nport = 8080//Directly after a value\nenabled// Directly after a key\n// At the end",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "host": { "type": "string", "value": "localhost" },
+                    "port": { "type": "int", "value": "8080" },
+                    "enabled": { "type": "boolean", "value": true }
+                }
+            }
+        }
+    },
+    {
+        "name": "Two slashes inside a string do not start a comment",
+        "spec": "spec.md#comments",
+        "input": "url = \"https://example.com\" // A comment\nraw = '// Not a comment'\ntext = \"\"\"\n    // Not a comment\n    \"\"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "url": { "type": "string", "value": "https://example.com" },
+                    "raw": { "type": "string", "value": "// Not a comment" },
+                    "text": { "type": "string", "value": "// Not a comment" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Newlines and comments between the statements of a block",
+        "spec": "spec.md#trivia",
+        "input": "server = { // First\n\n    host = \"localhost\" // After a statement\n\n    // On its own line\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": { "type": "block", "value": { "host": { "type": "string", "value": "localhost" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "Newlines and comments between the items of an array",
+        "spec": "spec.md#trivia",
+        "input": "ports = [ // First\n\n    80 // Before a comma\n    , // After a comma\n    443\n\n]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "443" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Newlines and comments in an embedded value",
+        "spec": "spec.md#trivia",
+        "input": "$name = \"world\"\ngreeting = \"Hello, ${ // The name\n\n    $name // After the value\n}!\"",
+        "expected": {
+            "output": { "type": "block", "value": { "greeting": { "type": "string", "value": "Hello, world!" } } }
+        }
+    },
+    {
+        "name": "Newlines and comments in an index",
+        "spec": "spec.md#trivia",
+        "input": "ports = [80, 443]\nports[ // The first port\n    0\n\n    // A comment on its own line\n] = 8080\n$copy = ref(\"ports\")\nfirst = $copy[\n    0\n]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "8080" }, { "type": "int", "value": "443" }]
+                    },
+                    "first": { "type": "int", "value": "8080" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Newlines and comments between the arguments of a modifier",
+        "spec": "spec.md#trivia",
+        "input": "port = max( // First\n\n    80 // Before a comma\n    , // After a comma\n    443\n    ,\n)",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "443" } } } }
+    },
+    {
+        "name": "Newlines and comments between the parts of a resolver",
+        "spec": "spec.md#trivia",
+        "input": "port = ( // First\n\n    | // After a pipe\n    false // Before an arrow\n    => // After an arrow\n    80 // Before a pipe\n\n    | 443\n)",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "443" } } } }
+    },
+    {
+        "name": "A block comment",
+        "spec": "spec.md#comments",
+        "input": "/* Not supported */\nport = 8080",
+        "expected": { "error": "Block comments are not supported" }
+    },
+    {
+        "name": "A comment with a C1 control character (U+0085)",
+        "spec": "spec.md#comments",
+        "input": "// Next line: \u0085\nport = 8080",
+        "expected": { "error": "U+0085 is a control character, which a comment cannot contain" }
+    },
+    {
+        "name": "A comment with a carriage return that is not part of a newline",
+        "spec": "spec.md#comments",
+        "input": "// One\rtwo\nport = 8080",
+        "expected": { "error": "A carriage return that is not part of a newline cannot be in a comment" }
+    },
+    {
+        "name": "A comment with a control character (U+0007)",
+        "spec": "spec.md#comments",
+        "input": "// Bell: \u0007\nport = 8080",
+        "expected": { "error": "A comment cannot contain a control character other than a tab" }
+    },
+    {
+        "name": "A comment with the delete character (U+007F)",
+        "spec": "spec.md#comments",
+        "input": "// Delete: \u007f\nport = 8080",
+        "expected": { "error": "U+007F is a control character, which a comment cannot contain" }
+    },
+    {
+        "name": "A comment with a single slash",
+        "spec": "spec.md#comments",
+        "input": "/ Not a comment\nport = 8080",
+        "expected": { "error": "A comment begins with two slashes" }
+    }
+]

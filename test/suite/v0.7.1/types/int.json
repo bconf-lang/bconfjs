@@ -1,0 +1,136 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#int",
+        "input": "type = @type int",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches an integer, including the largest one",
+        "spec": "types.md#int",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int; largest = @type int }\nport = 8080\nlargest = 9223372036854775807",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "8080" },
+                    "largest": { "type": "int", "value": "9223372036854775807" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Limits are inclusive",
+        "spec": "types.md#int",
+        "setup": { "checkSchemas": true },
+        "input": "$Level = @type int : { min = 1; max = 3 }\n@schema { levels = [$Level, $Level] }\nlevels = [1, 3]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "levels": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "1" }, { "type": "int", "value": "3" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Limits can be negative, and equal to an allowed value",
+        "spec": "types.md#int",
+        "input": "level = @type int : { min = -1; max = 3; values = [-1, 3] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "level": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "-1" },
+                            "max": { "type": "int", "value": "3" },
+                            "values": {
+                                "type": "array",
+                                "value": [{ "type": "int", "value": "-1" }, { "type": "int", "value": "3" }]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A value that is one of the allowed values",
+        "spec": "types.md#int",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { level = @type int : { values = [1, 2] } }\nlevel = 2",
+        "expected": { "output": { "type": "block", "value": { "level": { "type": "int", "value": "2" } } } }
+    },
+    {
+        "name": "An integer below `min`",
+        "spec": "types.md#int",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int : { min = 1 } }\nport = 0",
+        "expected": { "error": "The integer is less than `min`" }
+    },
+    {
+        "name": "A value that is not one of the allowed values",
+        "spec": "types.md#int",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { level = @type int : { values = [1, 2] } }\nlevel = 3",
+        "expected": { "error": "3 is not in `values`" }
+    },
+    {
+        "name": "A whole float for an integer type",
+        "spec": "types.md#int",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int }\nport = 1.0",
+        "expected": { "error": "1.0 is a float, and never an integer" }
+    },
+    {
+        "name": "An integer above `max`",
+        "spec": "types.md#int",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int : { max = 65535 } }\nport = 65536",
+        "expected": { "error": "The number is greater than `max`" }
+    },
+    {
+        "name": "An integer that is only above `max` when compared exactly",
+        "spec": "builtins.md#notation",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { id = @type int : { max = 9007199254740992.0 } }\nid = 9007199254740993",
+        "expected": { "error": "The exact value of the integer is greater than `max`" }
+    },
+    {
+        "name": "A float that is equal to an allowed value",
+        "spec": "types.md#int",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { level = @type int : { values = [1, 2] } }\nlevel = 1.0",
+        "expected": { "error": "1.0 is equal to one of the `values`, but it is not an integer" }
+    },
+    {
+        "name": "A float as an allowed value",
+        "spec": "types.md#built-in-types",
+        "input": "level = @type int : { values = [1, 2.0] }",
+        "expected": { "error": "Each value must match the type, and 2.0 is not an integer" }
+    },
+    {
+        "name": "A string as `min`",
+        "spec": "types.md#built-in-types",
+        "input": "port = @type int : { min = \"1\" }",
+        "expected": { "error": "`min` must be a number or `null`" }
+    },
+    {
+        "name": "A `min` above `max`",
+        "spec": "types.md#built-in-types",
+        "input": "port = @type int : { min = 2; max = 1 }",
+        "expected": { "error": "`min` is greater than `max`" }
+    }
+]

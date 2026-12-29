@@ -1,0 +1,615 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#block",
+        "input": "type = @type block",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "block" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches a block with any keys",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { server = @type block; empty = @type block }\nserver = { port = 80; host = \"localhost\" }\nempty = {}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "80" },
+                            "host": { "type": "string", "value": "localhost" }
+                        }
+                    },
+                    "empty": { "type": "block", "value": {} }
+                }
+            }
+        }
+    },
+    {
+        "name": "Limits are inclusive, and count keys but not variables",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { server = @type block : { min = 1; max = 1 } }\nserver = { $secret = 1; port = 80 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "server": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } } }
+            }
+        }
+    },
+    {
+        "name": "`max` for a block type without keys",
+        "spec": "types.md#block",
+        "input": "server = @type block : { max = 5 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "max": { "type": "int", "value": "5" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A strict type does not apply to the blocks inside it",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { server = @type { tls = @type block } : { strict } }\nserver = { tls = { enabled = true } }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A block type lists required and optional keys, of every kind",
+        "spec": "types.md#block",
+        "input": "server = @type {\n    // A comment, and an empty statement\n    ;\n    host = @type string\n    \"log path\" ?= @type string\n    'port' ?= 8080\n    tls = { cert = @type string; key ?= @type string }\n}\nempty = @type {}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "host": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    },
+                                    "log path": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    },
+                                    "port": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "int", "value": "8080" }
+                                        }
+                                    },
+                                    "tls": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "block" },
+                                            "keys": {
+                                                "type": "block",
+                                                "value": {
+                                                    "cert": {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    },
+                                                    "key": {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                }
+                                            },
+                                            "optional": {
+                                                "type": "array",
+                                                "value": [{ "type": "string", "value": "key" }]
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "optional": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "string", "value": "log path" },
+                                    { "type": "string", "value": "port" }
+                                ]
+                            }
+                        }
+                    },
+                    "empty": { "type": "block", "value": { "kind": { "type": "string", "value": "block" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "Variables in a block type are not part of the type",
+        "spec": "types.md#block",
+        "input": "$Port = @type int\nserver = @type {\n    $Text = @type string\n    $Text = @type $Text : { min = 1 }\n    $Port ?= @type float\n    $port = 80\n    host = $Text\n    port = $Port\n    default_port = $port\n    nested = { host = $Text }\n}\nafter = @type { port = $Port }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "host": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "string" },
+                                            "min": { "type": "int", "value": "1" }
+                                        }
+                                    },
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "float" } }
+                                    },
+                                    "default_port": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "int", "value": "80" }
+                                        }
+                                    },
+                                    "nested": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "block" },
+                                            "keys": {
+                                                "type": "block",
+                                                "value": {
+                                                    "host": {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "string" },
+                                                            "min": { "type": "int", "value": "1" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "after": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Listing a key again replaces its type and whether it is optional",
+        "spec": "types.md#block",
+        "input": "now_required = @type { port ?= @type int; port = @type string }\nnow_optional = @type { port = @type int; \"port\" ?= @type string }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "now_required": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "now_optional": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "port" }] }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "`max` can be equal to the number of required keys",
+        "spec": "types.md#block",
+        "input": "server = @type { host = @type string; port ?= @type int } : { max = 1 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "host": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    },
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "port" }] },
+                            "max": { "type": "int", "value": "1" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Contents come from the last spread that has them",
+        "spec": "types.md#block",
+        "input": "$Labels = @type block :: string\n$Counts = @type block :: int\nadded = @type { name = @type string; ...$Labels }\nlast = @type { ...$Labels; ...$Counts }\ngiven = @type { ...$Labels } :: boolean",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "added": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "name": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    }
+                                }
+                            },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "last": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                        }
+                    },
+                    "given": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "boolean" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A spread adds keys and pattern keys, but not details",
+        "spec": "types.md#block",
+        "input": "$Server = @type { host = @type string; port ?= @type int; \"x-${@type string}\" = @type string } : { strict; desc = \"A server\"; min = 1 }\nnamed = @type {\n    ...$Server\n    name = @type string\n    port = @type $Server.keys.port : { min = 1 }\n}\nreplaced = @type { host ?= @type int; ...$Server }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "named": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "host": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    },
+                                    "port": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "int" },
+                                            "min": { "type": "int", "value": "1" }
+                                        }
+                                    },
+                                    "name": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    }
+                                }
+                            },
+                            "patterns": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    { "type": "string", "value": "x-" },
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "string" } }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "replaced": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "host": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    },
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "port" }] },
+                            "patterns": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    { "type": "string", "value": "x-" },
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "string" } }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Required and optional keys match, and other keys are allowed",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema {\n    host = @type string\n    port ?= @type int\n    any ?= @type any\n}\nhost = \"localhost\"\nany = null\nnot_described = true",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "host": { "type": "string", "value": "localhost" },
+                    "any": { "type": "null", "value": null },
+                    "not_described": { "type": "boolean", "value": true }
+                }
+            }
+        }
+    },
+    {
+        "name": "Contents and pattern keys describe the keys of a strict type",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema {\n    contents = @type { a = @type int } : { strict } : string\n    pattern = @type { \"x-${@type string}\" = @type int } : { strict }\n}\ncontents = { a = 1; b = \"text\" }\npattern = { x-a = 1 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "contents": {
+                        "type": "block",
+                        "value": { "a": { "type": "int", "value": "1" }, "b": { "type": "string", "value": "text" } }
+                    },
+                    "pattern": { "type": "block", "value": { "x-a": { "type": "int", "value": "1" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "A directive as a statement in a block type",
+        "spec": "types.md#block",
+        "input": "server = @type {\n    host = @type string\n    @schema { host = @type string }\n}",
+        "expected": { "error": "A directive cannot be a statement in a block type" }
+    },
+    {
+        "name": "A dotted key in a block type",
+        "spec": "types.md#block",
+        "input": "server = @type { tls.port = @type int }",
+        "expected": { "error": "A key in a block type cannot have dots" }
+    },
+    {
+        "name": "A key with an index in a block type",
+        "spec": "types.md#block",
+        "input": "server = @type { ports[0] = @type int }",
+        "expected": { "error": "A key in a block type cannot have an array index" }
+    },
+    {
+        "name": "A `max` below the number of required keys",
+        "spec": "types.md#block",
+        "input": "server = @type { host = @type string; port = @type int } : { max = 1 }",
+        "expected": { "error": "More keys are required than `max` allows" }
+    },
+    {
+        "name": "Spreading an array type into a block type",
+        "spec": "types.md#block",
+        "input": "$Tags = @type array\nserver = @type { ...$Tags }",
+        "expected": { "error": "Only a block type can be spread into a block type" }
+    },
+    {
+        "name": "Spreading an integer type into a block type",
+        "spec": "types.md#block",
+        "input": "server = @type { ...@type int }",
+        "expected": { "error": "Only a block type can be spread into a block type" }
+    },
+    {
+        "name": "Spreading the keys of a type into a block type",
+        "spec": "types.md#block",
+        "input": "$Server = @type { host = @type string }\nserver = @type { ...$Server.keys }",
+        "expected": { "error": "The keys of a type are not a type themselves" }
+    },
+    {
+        "name": "A key on its own in a block type",
+        "spec": "types.md#block",
+        "input": "server = @type { debug }",
+        "expected": { "error": "Every key needs a type, so there is no shorthand for `true`" }
+    },
+    {
+        "name": "An empty array for a block type",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { server = @type block }\nserver = []",
+        "expected": { "error": "An array is not a block" }
+    },
+    {
+        "name": "A missing required key",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { host = @type string; port ?= @type int }\nport = 80",
+        "expected": { "error": "`host` is required" }
+    },
+    {
+        "name": "A missing key of type `any`",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { host = @type any }",
+        "expected": { "error": "`host` is required, even if it can have any value" }
+    },
+    {
+        "name": "A missing key that has a default",
+        "spec": "types.md#details",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int : { default = 80 } }",
+        "expected": { "error": "`port` is required, because a default does not make a key optional" }
+    },
+    {
+        "name": "Null for an optional key of another type",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port ?= @type int }\nport = null",
+        "expected": { "error": "`null` is a value, and not the same as leaving out the key" }
+    },
+    {
+        "name": "A nested key of another type",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { app = { server = { port = @type int } } }\napp.server.port = \"80\"",
+        "expected": { "error": "The nested port must be an integer" }
+    },
+    {
+        "name": "A key that does not match the contents of the block type",
+        "spec": "types.md#contents",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { labels = @type { count = @type int } :: string }\nlabels = { count = 1; name = 2 }",
+        "expected": { "error": "Every key that is not listed must be a string" }
+    },
+    {
+        "name": "A key that a strict type does not describe",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { server = @type { host = @type string } : { strict } }\nserver = { host = \"localhost\"; prot = 80 }",
+        "expected": { "error": "The type is strict, and does not describe `prot`" }
+    },
+    {
+        "name": "Fewer keys than `min`, where variables do not count",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { labels = @type block : { min = 1 } }\nlabels = { $a = 1 }",
+        "expected": { "error": "The block has no keys, and `min` is 1" }
+    },
+    {
+        "name": "More keys than `max`",
+        "spec": "types.md#block",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { labels = @type block : { max = 1 } }\nlabels = { a = 1; b = 2 }",
+        "expected": { "error": "The block has more keys than `max`" }
+    },
+    {
+        "name": "A negative `max`",
+        "spec": "types.md#built-in-types",
+        "input": "labels = @type block : { max = -1 }",
+        "expected": { "error": "A number of keys cannot be negative" }
+    }
+]

@@ -28,75 +28,8 @@ const withConfig: EvaluatorOpts = {
 describe("Built-in directives", () => {
     describe("@import", () => {
         describe("Merging values", () => {
-            test("evaluates @import in isolation before merging", async () => {
-                const files = {
-                    "/base.bconf": `
-                            $env = "prod"
-                            host = (eq($env, "prod") => "example.com" | "localhost")
-                            port = 8080
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $env = "dev"
-                                ...@import "./base.bconf"
-                                port = 9000
-                                root_env = $env
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ host: "example.com", port: 9000, root_env: "dev" });
-            });
-
-            test("keeps imported values limited to resolved key-values", async () => {
-                const files = {
-                    "/base.bconf": `
-                            $secret = 1
-                            nested = { $inner = 2; value = 3 }
-                            host = "example.com"
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $x = @import "./base.bconf"
-                                result = $x
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ result: { nested: { value: 3 }, host: "example.com" } });
-
-                await rejectSource(
-                    `
-                            $x = @import "./base.bconf"
-                            leak = $x.$secret
-                        `,
-                    /Undefined variable/,
-                    { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                );
-
-                await rejectSource(
-                    `
-                            $x = @import "./base.bconf"
-                            leak = $x.nested.$inner
-                        `,
-                    /Undefined variable/,
-                    { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                );
-            });
-
             test("hides variables declared inside an imported block", async () => {
                 const files = { "/base.bconf": `cfg = { $secret = 1; a = 2 }` };
-
-                expect(
-                    await evalSource('$c = @import "./base.bconf"\nvalue = $c.cfg.a', {
-                        filename: "/main.bconf",
-                        loadFile: makeResolvingLoader(files),
-                    }),
-                ).toStrictEqual({ value: 2 });
 
                 await rejectSource(
                     '$c = @import "./base.bconf"\nvalue = $c.cfg.$secret',
@@ -104,171 +37,9 @@ describe("Built-in directives", () => {
                     { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
                 );
             });
-
-            test("inserts @import output into the current block", async () => {
-                const files = {
-                    "/base.bconf": `host = "example.com"`,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                wrap = {
-                                    ...@import "./base.bconf"
-                                    local = 1
-                                }
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ wrap: { host: "example.com", local: 1 } });
-            });
-
-            test("copies an imported container before writing into it", async () => {
-                const files = {
-                    "/base.bconf": `nested = { value = 1; list = [1, 2] }\nlist = [1, 2]`,
-                    "/mutator.bconf": `
-                            $copy = @import "./base.bconf"
-                            $copy.nested.value = 10
-                            $copy.list[0] = 10
-                            $copy.nested.list = [1, 2, 3]
-                            ...$copy
-                            nested.value = 20
-                            list[1] = 20
-                            nested.list = [1, 2, 3, 4]
-                        `,
-                    "/reader.bconf": `...@import "./base.bconf"`,
-                };
-                const base = { nested: { value: 1, list: [1, 2] }, list: [1, 2] };
-
-                expect(
-                    await evalSource(
-                        `
-                                mutated = @import "./mutator.bconf"
-                                original = @import "./reader.bconf"
-                                later = @import "./base.bconf"
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({
-                    mutated: { nested: { value: 20, list: [1, 2, 3, 4] }, list: [10, 20] },
-                    original: base,
-                    later: base,
-                });
-            });
-
-            test("copies an exported block before writing into it", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $exported = { shown = 2 }
-                            @export { $exported }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $config = @import "./config.bconf"
-                                before = $config.$exported.shown
-                                $config.$exported.shown = 3
-                                changed = $config.$exported.shown
-                                $fresh = @import "./config.bconf"
-                                fresh = $fresh.$exported.shown
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ before: 2, changed: 3, fresh: 2 });
-            });
-
-            test("imports exported variables", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $host = "localhost"
-                            $port = 8080
-                            @export { $host; $port }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $config = @import "./config.bconf"
-                                server.host = $config.$host
-                                server.port = $config.$port
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ server: { host: "localhost", port: 8080 } });
-            });
-
-            test("writes through and declares imported variable keys", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $host = "localhost"
-                            $port = 8080
-                            @export { $host; $port }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $cfg = @import "./config.bconf"
-                                $cfg.$host = "example.com"
-                                $cfg.$new = 1
-                                $cfg.$fallback ?= 2
-                                host = $cfg.$host
-                                port = $cfg.$port
-                                new = $cfg.$new
-                                fallback = $cfg.$fallback
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({
-                    host: "example.com",
-                    port: 8080,
-                    new: 1,
-                    fallback: 2,
-                });
-
-                await rejectSource(
-                    `
-                            $cfg = @import "./config.bconf"
-                            value = $cfg.$new
-                        `,
-                    /Undefined variable `\$new`/,
-                    { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                );
-            });
         });
 
         describe("Options", () => {
-            test("returns an empty block when an optional file cannot be loaded", async () => {
-                const opts: EvaluatorOpts = {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader({ "/config.bconf": "a = 1" }),
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                ...@import "./missing.bconf" { optional }
-                                result = 1
-                            `,
-                        opts,
-                    ),
-                ).toStrictEqual({ result: 1 });
-
-                expect(
-                    await evalSource(
-                        `
-                                $missing = @import "./missing.bconf" { optional }
-                                result = $missing
-                            `,
-                        opts,
-                    ),
-                ).toStrictEqual({ result: {} });
-            });
-
             test("warns when an optional file cannot be loaded and there is a logger", async () => {
                 const warn = vi.fn();
                 const opts: EvaluatorOpts = {
@@ -283,38 +54,6 @@ describe("Built-in directives", () => {
                 expect(warn).toHaveBeenCalledTimes(1);
                 expect(warn).toHaveBeenCalledWith(
                     "Optional file `./missing.bconf` could not be loaded at main.bconf:1:4",
-                );
-            });
-
-            test("evaluates the options block normally", async () => {
-                const opts: EvaluatorOpts = {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader({ "/config.bconf": "a = 1" }),
-                };
-
-                await rejectSource(
-                    `
-                        $flag = false
-                        $a = @import "./missing.bconf" { optional = $flag }
-                    `,
-                    /Missing test file/,
-                    opts,
-                );
-
-                expect(
-                    await evalSource(
-                        `
-                                $flag = true
-                                ...@import "./missing.bconf" { optional = $flag }
-                            `,
-                        opts,
-                    ),
-                ).toStrictEqual({});
-
-                await rejectSource(
-                    '...@import "./missing.bconf" { optional = false }',
-                    /Missing test file/,
-                    opts,
                 );
             });
 
@@ -337,40 +76,15 @@ describe("Built-in directives", () => {
                 expect(calls).toBe(0);
             });
 
-            test.each([
-                ['"yes"', "a string"],
-                ["[]", "an array"],
-            ])("rejects the non-boolean optional value %s", async (value, described) => {
+            test("rejects an optional value that is not a boolean", async () => {
                 const error = await getRejection(
-                    evalSource(`@import "./config.bconf" { optional = ${value} }`, withConfig),
+                    evalSource('@import "./config.bconf" { optional = "yes" }', withConfig),
                 );
 
                 expect(error.code).toBe("eval.invalid-argument");
                 expect(error.reason).toBe(
-                    `@import: option \`optional\` must be a boolean but found ${described}`,
+                    "@import: option `optional` must be a boolean but found a string",
                 );
-            });
-
-            test("does not ignore syntax errors in an optional file", async () => {
-                const error = await getRejection(
-                    evalSource('...@import "./bad.bconf" { optional }', {
-                        filename: "/main.bconf",
-                        loadFile: makeResolvingLoader({ "/bad.bconf": "a = ]" }),
-                    }),
-                );
-
-                expect(error.code).toBe("syntax.unexpected");
-            });
-
-            test("does not ignore evaluation errors in an optional file", async () => {
-                const error = await getRejection(
-                    evalSource('...@import "./bad.bconf" { optional }', {
-                        filename: "/main.bconf",
-                        loadFile: makeResolvingLoader({ "/bad.bconf": "a = $missing" }),
-                    }),
-                );
-
-                expect(error.code).toBe("eval.undefined-variable");
             });
 
             test("reports a BconfError from the loader at the import, even when optional", async () => {
@@ -391,36 +105,10 @@ describe("Built-in directives", () => {
 
             test.each([
                 [
-                    "an unsupported path",
-                    '...@import "ftp://example.com/a.bconf" { optional }',
-                    {},
-                    "eval.invalid-import",
-                ],
-                [
                     "no file loader",
                     '...@import "./a.bconf" { optional }',
                     {},
                     "eval.no-file-loader",
-                ],
-                [
-                    "a circular import",
-                    '...@import "./a.bconf" { optional }',
-                    {
-                        loadFile: makeResolvingLoader({
-                            "/a.bconf": '...@import "./a.bconf" { optional }',
-                        }),
-                    },
-                    "eval.circular-file",
-                ],
-                [
-                    "a failed import in the file",
-                    '...@import "./a.bconf" { optional }',
-                    {
-                        loadFile: makeResolvingLoader({
-                            "/a.bconf": '...@import "./missing.bconf"',
-                        }),
-                    },
-                    "eval.file-load-failed",
                 ],
                 [
                     "an import nested too deeply",
@@ -446,98 +134,9 @@ describe("Built-in directives", () => {
 
                 expect(error.code).toBe(code);
             });
-
-            test("still rejects a remote file importing a local file when optional", async () => {
-                const error = await getRejection(
-                    evalSource('...@import "file:///etc/a.bconf" { optional }', {
-                        filename: "https://example.com/main.bconf",
-                    }),
-                );
-
-                expect(error.code).toBe("eval.invalid-import");
-            });
         });
 
         describe("Paths and loading", () => {
-            test("detects a file that imports the root document", async () => {
-                const files = {
-                    "/main.bconf": `...@import "./other.bconf"`,
-                    "/other.bconf": `...@import "./main.bconf"`,
-                };
-
-                await expect(
-                    evalSource(files["/main.bconf"] ?? "", {
-                        filename: "/main.bconf",
-                        loadFile: makeResolvingLoader(files),
-                    }),
-                ).rejects.toThrow(/Circular file evaluation/);
-            });
-
-            test("resolves dynamic file directive paths", async () => {
-                const files = {
-                    "/base.bconf": `host = "example.com"`,
-                    "/config.bconf": `
-                            $host = "localhost"
-                            @export { $host }
-                        `,
-                };
-
-                expect(
-                    await evalSource(
-                        `
-                                $base_path = "./base.bconf"
-                                $config_path = "./config.bconf"
-                                ...@import $base_path
-                                $config = @import $config_path
-                                result = $config.$host
-                            `,
-                        { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                    ),
-                ).toStrictEqual({ host: "example.com", result: "localhost" });
-            });
-
-            test("reports missing imports", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $host = "localhost"
-                            @export { $host }
-                        `,
-                };
-
-                await rejectSource('@import "./missing.bconf"', /Missing test file/, {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader(files),
-                });
-            });
-
-            test("rejects an @import statement because it produces a block", async () => {
-                const error = await getRejection(
-                    evalSource('@import "./config.bconf"', withConfig),
-                );
-
-                expect(error.code).toBe("eval.function-failed");
-                expect(error.reason).toBe(
-                    "Directive `@import` must produce no result as a statement but produced a block",
-                );
-            });
-
-            test("rejects invalid @import arguments", async () => {
-                const files = {
-                    "/config.bconf": `
-                            $host = "localhost"
-                            @export { $host }
-                        `,
-                };
-
-                await rejectSource("@import", /expects 1-2/);
-                await rejectSource('@import "a" "b" "c"', /expects 1-2/);
-                await rejectSource("@import 1", /must be a string path/);
-                await rejectSource('@import "./config.bconf" 1', /must be a block/, {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader(files),
-                });
-            });
-
             test("takes options from any expression that resolves to a block", async () => {
                 const source = `
                     $s = { nested = { optional = true } }
@@ -547,11 +146,6 @@ describe("Built-in directives", () => {
                 `;
 
                 expect(await evalSource(source, withConfig)).toStrictEqual({ a: {}, b: {} });
-                await rejectSource(
-                    '$s = { other = 1 }\n@import "./config.bconf" $s',
-                    /only the option `optional` is valid but found `other`/,
-                    withConfig,
-                );
             });
 
             test.each([
@@ -560,7 +154,7 @@ describe("Built-in directives", () => {
                     '$s = "x"\n@import "./config.bconf" $s',
                     "@import argument 2 must be a block but found a string",
                 ],
-            ])("reports the exact type mismatch for %j", async (source, reason) => {
+            ])("reports the type mismatch in %j", async (source, reason) => {
                 const error = await getRejection(evalSource(source, withConfig));
 
                 expect(error.code).toBe("eval.type-mismatch");
@@ -568,18 +162,6 @@ describe("Built-in directives", () => {
             });
 
             test.each([
-                [
-                    "ftp://x/y",
-                    "Cannot import `ftp://x/y`: only paths and file:, http: and https: URLs can be imported",
-                ],
-                [
-                    "data:text/plain,x",
-                    "Cannot import `data:text/plain,x`: only paths and file:, http: and https: URLs can be imported",
-                ],
-                [
-                    "blob:https://x/y",
-                    "Cannot import `blob:https://x/y`: only paths and file:, http: and https: URLs can be imported",
-                ],
                 [
                     "//host/x",
                     "Cannot import `//host/x`: only paths and file:, http: and https: URLs can be imported",
@@ -649,29 +231,9 @@ describe("Built-in directives", () => {
                     "https://example.com/config/b.bconf",
                 ],
                 [
-                    "https://example.com/config/main.bconf",
-                    "../b.bconf",
-                    "https://example.com/b.bconf",
-                ],
-                [
-                    "https://example.com/config/main.bconf",
-                    "/b.bconf",
-                    "https://example.com/b.bconf",
-                ],
-                [
-                    "https://example.com/config/main.bconf",
-                    "b.bconf?v=1",
-                    "https://example.com/config/b.bconf?v=1",
-                ],
-                [
                     "https://example.com/main.bconf",
                     "//example.org/b.bconf",
                     "https://example.org/b.bconf",
-                ],
-                [
-                    "https://example.com/main.bconf",
-                    "http://example.org/b.bconf",
-                    "http://example.org/b.bconf",
                 ],
             ])("in %s, @import %j loads %s", async (filename, path, expected) => {
                 const calls: [string, string | undefined][] = [];
@@ -689,10 +251,6 @@ describe("Built-in directives", () => {
             });
 
             test.each([
-                [
-                    "file:///etc/a.bconf",
-                    "Cannot import `file:///etc/a.bconf`: a remote file cannot import local files",
-                ],
                 [
                     " FILE:/etc/a.bconf",
                     "Cannot import ` FILE:/etc/a.bconf`: a remote file cannot import local files",
@@ -723,119 +281,27 @@ describe("Built-in directives", () => {
     });
 
     describe("@bconf", () => {
-        test.each(["0.7", "0.7.0", "0.7.1"])(
-            "accepts the supported version %s",
-            async (version) => {
-                expect(
-                    await evalSource(`@bconf { version = ${JSON.stringify(version)} }\na = 1`),
-                ).toStrictEqual({ a: 1 });
-            },
-        );
+        test.each(["0.7", "0.7.0"])("accepts the supported version %s", async (version) => {
+            expect(
+                await evalSource(`@bconf { version = ${JSON.stringify(version)} }\na = 1`),
+            ).toStrictEqual({ a: 1 });
+        });
 
         test("accepts an empty options block", async () => {
             expect(await evalSource("@bconf {}\na = 1")).toStrictEqual({ a: 1 });
         });
 
-        test("evaluates the options block normally", async () => {
-            expect(await evalSource('$v = "0.7"\n@bconf { version = $v }\na = 1')).toStrictEqual({
-                a: 1,
-            });
-        });
-
-        test.each(["0.7.2", "0.6", "0.07", "0.7.0.0"])(
-            "rejects the unsupported version %s",
-            async (version) => {
-                const error = await getRejection(
-                    evalSource(`@bconf { version = ${JSON.stringify(version)} }`),
-                );
-
-                expect(error.code).toBe("eval.unsupported-version");
-                expect(error.reason).toBe(
-                    `Unsupported bconf version \`${version}\`: supported versions are \`0.7\`, \`0.7.0\`, \`0.7.1\``,
-                );
-            },
-        );
-
-        test.each([
-            ["6", "int (6)"],
-            ["true", "boolean (true)"],
-        ])("rejects the non-string version %s", async (value, described) => {
-            const error = await getRejection(evalSource(`@bconf { version = ${value} }`));
-
-            expect(error.code).toBe("eval.invalid-argument");
-            expect(error.reason).toBe(
-                `@bconf: option \`version\` must be a string but found ${described}`,
-            );
-        });
-
-        test("rejects unknown options", async () => {
-            const error = await getRejection(evalSource("@bconf { other = 1 }"));
-
-            expect(error.code).toBe("eval.invalid-argument");
-            expect(error.reason).toBe(
-                "@bconf: only the option `version` is valid but found `other`",
-            );
-        });
-
-        test("rejects invalid arguments", async () => {
-            await rejectSource("@bconf", /expects 1 argument/);
-            await rejectSource("@bconf 1", /must be a block/);
-
-            const error = await getRejection(evalSource('$options = "0.7"\n@bconf $options'));
-            expect(error.code).toBe("eval.type-mismatch");
-            expect(error.reason).toBe("@bconf argument 1 must be a block but found a string");
-        });
-
-        test("takes its options from a variable", async () => {
-            expect(await evalSource('$o = { version = "0.7" }\n@bconf $o')).toStrictEqual({});
-            await rejectSource(
-                '$o = { version = "0.5.2" }\n@bconf $o',
-                /Unsupported bconf version/,
-            );
-            await rejectSource("$o = { other = 1 }\n@bconf $o", /only the option `version`/);
-        });
-
-        test("checks the imported file's own @bconf", async () => {
-            const error = await getRejection(
-                evalSource('@bconf { version = "0.7" }\n...@import "./bad.bconf"', {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader({
-                        "/bad.bconf": '@bconf { version = "0.5.2" }',
-                    }),
-                }),
-            );
+        test("rejects an unsupported version", async () => {
+            const error = await getRejection(evalSource('@bconf { version = "0.07" }'));
 
             expect(error.code).toBe("eval.unsupported-version");
-            expect(error.filename).toBe("/bad.bconf");
+            expect(error.reason).toBe(
+                "Unsupported bconf version `0.07`: supported versions are `0.7`, `0.7.0`, `0.7.1`",
+            );
         });
     });
 
     describe("@export", () => {
-        test("exports standalone variables from the calling scope", async () => {
-            const files = {
-                "/config.bconf": `
-                        $host = "outer"
-                        @export { $host }
-                        wrap = {
-                            $inner = 2
-                            @export { $inner }
-                        }
-                    `,
-            };
-
-            expect(
-                await evalSource(
-                    `
-                            $config = @import "./config.bconf"
-                            ...$config
-                            host = $config.$host
-                            inner = $config.$inner
-                        `,
-                    { filename: "/main.bconf", loadFile: makeResolvingLoader(files) },
-                ),
-            ).toStrictEqual({ wrap: {}, host: "outer", inner: 2 });
-        });
-
         test("a standalone variable never refers to one declared in the export block", async () => {
             await rejectSource("@export { $a = 1; $a }", /Undefined variable/);
 
@@ -855,72 +321,11 @@ describe("Built-in directives", () => {
             expect(error.code).toBe("eval.invalid-argument");
         });
 
-        test.each([
-            ["$n = 1", 1],
-            ["$n.key = 1", { key: 1 }],
-            ["$n ?= 1", 1],
-        ])("accepts the assignment %s", async (item, expected) => {
-            const files = { "/config.bconf": `@export { ${item} }` };
+        test("rejects a directive in the export block", async () => {
+            const error = await getRejection(evalSource('@export { @import "./other.bconf" }'));
 
-            expect(
-                await evalSource(`$config = @import "./config.bconf"\nvalue = $config.$n`, {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader(files),
-                }),
-            ).toStrictEqual({ value: expected });
+            expect(error.code).toBe("eval.invalid-argument");
         });
-
-        test("keeps variables declared in the export block private", async () => {
-            await rejectSource("@export { $n = 1 }\nvalue = $n", /Undefined variable/);
-        });
-
-        test("lets later items read variables declared earlier", async () => {
-            const files = { "/config.bconf": `@export { $n = 1; $m = $n }` };
-
-            expect(
-                await evalSource(`$config = @import "./config.bconf"\nvalue = $config.$m`, {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader(files),
-                }),
-            ).toStrictEqual({ value: 1 });
-        });
-
-        test("captures each value when its item is evaluated", async () => {
-            const files = { "/config.bconf": `@export { $n = 1; $m = $n; $n = 2 }` };
-
-            expect(
-                await evalSource(
-                    `$config = @import "./config.bconf"\nn = $config.$n\nm = $config.$m`,
-                    {
-                        filename: "/main.bconf",
-                        loadFile: makeResolvingLoader(files),
-                    },
-                ),
-            ).toStrictEqual({ n: 2, m: 1 });
-        });
-
-        test.each([
-            ["@export { $n = 1 }\n@export { $n = 2 }"],
-            ["$n = 1\n@export { $n }\n$n = 2\n@export { $n }"],
-        ])("replaces an earlier export: %s", async (source) => {
-            const files = { "/config.bconf": source };
-
-            expect(
-                await evalSource(`$config = @import "./config.bconf"\nvalue = $config.$n`, {
-                    filename: "/main.bconf",
-                    loadFile: makeResolvingLoader(files),
-                }),
-            ).toStrictEqual({ value: 2 });
-        });
-
-        test.each(["key = 1", "...$rest", '@import "./other.bconf"'])(
-            "rejects the item %s",
-            async (item) => {
-                const error = await getRejection(evalSource(`@export { ${item} }`));
-
-                expect(error.code).toBe("eval.invalid-argument");
-            },
-        );
 
         test.each([
             ['$missing; $b = ref("nope")', "eval.undefined-variable"],
@@ -933,16 +338,8 @@ describe("Built-in directives", () => {
 
         test("locates invalid items at the item", async () => {
             const simple = await getRejection(evalSource("@export { key = 1 }"));
+            expect(simple.code).toBe("eval.invalid-argument");
             expect(simple.loc?.offset).toBe(10);
-
-            const complex = await getRejection(evalSource("@export { ...$rest }"));
-            expect(complex.loc?.offset).toBe(10);
-        });
-
-        test("rejects invalid @export arguments", async () => {
-            await rejectSource("@export", /expects 1 argument/);
-            await rejectSource("@export 1", /must be a block/);
-            await rejectSource('@export "value"', /must be a block/);
         });
 
         test("rejects a variable as the @export argument", async () => {

@@ -1,0 +1,88 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#boolean",
+        "input": "type = @type boolean",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "boolean" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches `true` and `false`",
+        "spec": "types.md#boolean",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { debug = @type boolean; verbose = @type boolean }\ndebug\nverbose = false",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "debug": { "type": "boolean", "value": true },
+                    "verbose": { "type": "boolean", "value": false }
+                }
+            }
+        }
+    },
+    {
+        "name": "A value that is one of the allowed values",
+        "spec": "types.md#boolean",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { debug = @type boolean : { values = [true] } }\ndebug = true",
+        "expected": { "output": { "type": "block", "value": { "debug": { "type": "boolean", "value": true } } } }
+    },
+    {
+        "name": "Allowed values",
+        "spec": "types.md#boolean",
+        "input": "debug = @type boolean : { values = [true] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "debug": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "boolean" },
+                            "values": { "type": "array", "value": [{ "type": "boolean", "value": true }] }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A value that is not one of the allowed values",
+        "spec": "types.md#boolean",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { debug = @type boolean : { values = [true] } }\ndebug = false",
+        "expected": { "error": "`false` is not in `values`" }
+    },
+    {
+        "name": "Null for a boolean type",
+        "spec": "types.md#boolean",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { debug = @type boolean }\ndebug = null",
+        "expected": { "error": "`null` is not a boolean" }
+    },
+    {
+        "name": "An integer for a boolean type",
+        "spec": "types.md#boolean",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { debug = @type boolean }\ndebug = 1",
+        "expected": { "error": "An integer is not a boolean" }
+    },
+    {
+        "name": "A string for a boolean type",
+        "spec": "types.md#boolean",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { debug = @type boolean }\ndebug = \"true\"",
+        "expected": { "error": "A string is not a boolean" }
+    },
+    {
+        "name": "`min` for a boolean",
+        "spec": "types.md#details",
+        "input": "debug = @type boolean : { min = 1 }",
+        "expected": { "error": "`boolean` has no `min`" }
+    }
+]

@@ -1,0 +1,147 @@
+[
+    {
+        "name": "The largest and smallest floats",
+        "spec": "spec.md#range-and-precision",
+        "input": "largest = 1.7976931348623157e308\nsmallest = 5e-324\nlarge = 9223372036854775808.0",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "largest": { "type": "float", "value": "1.7976931348623157e+308" },
+                    "smallest": { "type": "float", "value": "5.0e-324" },
+                    "large": { "type": "float", "value": "9223372036854775808.0" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Floats are rounded to the nearest double, and to the even one if they are exactly between two",
+        "spec": "spec.md#range-and-precision",
+        "input": "tie_down = string(9007199254740993.0)\ntie_up = string(9007199254740995.0)\nnearest = string(0.1000000000000000055511151231257827)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "tie_down": { "type": "string", "value": "9007199254740992.0" },
+                    "tie_up": { "type": "string", "value": "9007199254740996.0" },
+                    "nearest": { "type": "string", "value": "0.1" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Integers that a float cannot represent are not rounded",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = 9007199254740993\nnegative = -9007199254740993\ntext = string(1234567890123456789)\n$number = 9007199254740993\ncopied = [$number]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "number": { "type": "int", "value": "9007199254740993" },
+                    "negative": { "type": "int", "value": "-9007199254740993" },
+                    "text": { "type": "string", "value": "1234567890123456789" },
+                    "copied": { "type": "array", "value": [{ "type": "int", "value": "9007199254740993" }] }
+                }
+            }
+        }
+    },
+    {
+        "name": "The largest and smallest integers",
+        "spec": "spec.md#range-and-precision",
+        "input": "largest = 9223372036854775807\nsmallest = -9223372036854775808\nlargest_text = string(9223372036854775807)\nsmallest_text = string(-9223372036854775808)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "largest": { "type": "int", "value": "9223372036854775807" },
+                    "smallest": { "type": "int", "value": "-9223372036854775808" },
+                    "largest_text": { "type": "string", "value": "9223372036854775807" },
+                    "smallest_text": { "type": "string", "value": "-9223372036854775808" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A float that is too small to represent becomes zero without a sign",
+        "spec": "spec.md#range-and-precision",
+        "input": "positive = 1e-400\nnegative = -1e-400\ntext = string(-1e-400)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "positive": { "type": "float", "value": "0.0" },
+                    "negative": { "type": "float", "value": "0.0" },
+                    "text": { "type": "string", "value": "0.0" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Zero never has a sign",
+        "spec": "spec.md#range-and-precision",
+        "input": "integers = [-0, +0]\nfloats = [-0.0, +0.0, -0e5]\ntexts = [string(-0), string(-0.0), \"${-0.0}\"]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "integers": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "0" }, { "type": "int", "value": "0" }]
+                    },
+                    "floats": {
+                        "type": "array",
+                        "value": [
+                            { "type": "float", "value": "0.0" },
+                            { "type": "float", "value": "0.0" },
+                            { "type": "float", "value": "0.0" }
+                        ]
+                    },
+                    "texts": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "0" },
+                            { "type": "string", "value": "0.0" },
+                            { "type": "string", "value": "0.0" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "The first power of ten that is too large for a float",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = 1e309",
+        "expected": { "error": "The float is too large to represent" }
+    },
+    {
+        "name": "A float that is far too large",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = 1e400",
+        "expected": { "error": "The float is too large to represent" }
+    },
+    {
+        "name": "An integer above the largest one",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = 9223372036854775808",
+        "expected": { "error": "The largest integer is 9223372036854775807" }
+    },
+    {
+        "name": "An integer below the smallest one",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = -9223372036854775809",
+        "expected": { "error": "The smallest integer is -9223372036854775808" }
+    },
+    {
+        "name": "An integer with many digits",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = 100000000000000000000000000000000000000000",
+        "expected": { "error": "The largest integer is 9223372036854775807" }
+    },
+    {
+        "name": "A negative float that is too large",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = -1e400",
+        "expected": { "error": "The float is too large to represent" }
+    }
+]

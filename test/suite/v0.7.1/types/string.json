@@ -1,0 +1,139 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#string",
+        "input": "type = @type string",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "string" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches a string, including an empty one",
+        "spec": "types.md#string",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { name = @type string; empty = @type string }\nname = \"demo\"\nempty = \"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "name": { "type": "string", "value": "demo" }, "empty": { "type": "string", "value": "" } }
+            }
+        }
+    },
+    {
+        "name": "Limits are inclusive, and count code points",
+        "spec": "types.md#string",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { region = @type string : { min = 2; max = 2 }; icon = @type string : { max = 1 } }\nregion = \"eu\"\nicon = \"👍\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "region": { "type": "string", "value": "eu" }, "icon": { "type": "string", "value": "👍" } }
+            }
+        }
+    },
+    {
+        "name": "Limits can be equal to each other, and to the length of an allowed value",
+        "spec": "types.md#string",
+        "input": "region = @type string : { min = 2; max = 2; values = [\"us\", \"eu\"] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "region": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "string" },
+                            "min": { "type": "int", "value": "2" },
+                            "max": { "type": "int", "value": "2" },
+                            "values": {
+                                "type": "array",
+                                "value": [{ "type": "string", "value": "us" }, { "type": "string", "value": "eu" }]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A value that is one of the allowed values",
+        "spec": "types.md#string",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { region = @type string : { values = [\"us\", \"eu\"] } }\nregion = \"eu\"",
+        "expected": { "output": { "type": "block", "value": { "region": { "type": "string", "value": "eu" } } } }
+    },
+    {
+        "name": "A value that is not one of the allowed values",
+        "spec": "types.md#string",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { region = @type string : { values = [\"us\", \"eu\"] } }\nregion = \"EU\"",
+        "expected": { "error": "\"EU\" is not in `values`" }
+    },
+    {
+        "name": "An integer for a string type",
+        "spec": "types.md#string",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { host = @type string }\nhost = 1",
+        "expected": { "error": "1 is not a string" }
+    },
+    {
+        "name": "Null for a string type",
+        "spec": "types.md#string",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { host = @type string }\nhost = null",
+        "expected": { "error": "`null` is not a string" }
+    },
+    {
+        "name": "A string longer than `max`",
+        "spec": "types.md#string",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { name = @type string : { max = 2 } }\nname = \"abc\"",
+        "expected": { "error": "The string has more characters than `max`" }
+    },
+    {
+        "name": "A string shorter than `min`, counted in code points",
+        "spec": "types.md#string",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { name = @type string : { min = 2 } }\nname = \"👍\"",
+        "expected": { "error": "The string has one character, and `min` is 2" }
+    },
+    {
+        "name": "A float as `max`",
+        "spec": "types.md#built-in-types",
+        "input": "name = @type string : { max = 5.0 }",
+        "expected": { "error": "A number of characters must be an integer" }
+    },
+    {
+        "name": "A negative `min`",
+        "spec": "types.md#built-in-types",
+        "input": "name = @type string : { min = -1 }",
+        "expected": { "error": "A number of characters cannot be negative" }
+    },
+    {
+        "name": "An allowed value of another type",
+        "spec": "types.md#built-in-types",
+        "input": "mode = @type string : { values = [\"dev\", 1] }",
+        "expected": { "error": "Each value must match the type" }
+    },
+    {
+        "name": "An allowed value outside the limits",
+        "spec": "types.md#built-in-types",
+        "input": "region = @type string : { min = 2; values = [\"a\", \"eu\"] }",
+        "expected": { "error": "Each value must match the other details, and \"a\" is too short" }
+    },
+    {
+        "name": "A string as `values`",
+        "spec": "types.md#built-in-types",
+        "input": "mode = @type string : { values = \"dev\" }",
+        "expected": { "error": "`values` must be an array or `null`" }
+    },
+    {
+        "name": "`unique` for a string",
+        "spec": "types.md#details",
+        "input": "name = @type string : { unique }",
+        "expected": { "error": "`string` has no `unique`" }
+    }
+]

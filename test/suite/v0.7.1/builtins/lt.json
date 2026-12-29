@@ -1,0 +1,64 @@
+[
+    {
+        "name": "lt() is true if the first number is less",
+        "spec": "builtins.md#lt",
+        "input": "values = [lt(1, 2), lt(2, 1), lt(1, 1), lt(-1.5, 1.5), lt(1, 1.5), lt(2, 2.0), lt(2.0, 2)]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "lt() compares integers and floats exactly",
+        "spec": "builtins.md#notation",
+        "input": "values = [lt(9007199254740992.0, 9007199254740993), lt(9007199254740993, 9007199254740992.0), lt(9223372036854775807, 9223372036854775808.0)]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": true }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "lt() with null",
+        "spec": "builtins.md#lt",
+        "input": "value = lt(1, null)",
+        "expected": { "error": "Both arguments must be numbers" }
+    },
+    {
+        "name": "lt() with a string",
+        "spec": "builtins.md#lt",
+        "input": "value = lt(\"1\", 2)",
+        "expected": { "error": "Both arguments must be numbers" }
+    },
+    {
+        "name": "lt() with one argument",
+        "spec": "builtins.md#lt",
+        "input": "value = lt(1)",
+        "expected": { "error": "`lt()` takes two arguments" }
+    }
+]

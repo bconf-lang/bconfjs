@@ -1,0 +1,96 @@
+[
+    {
+        "name": "Conditional assignment only assigns to a key without a value",
+        "spec": "spec.md#assignment-operators",
+        "input": "mode ?= \"default\"\nmode ?= \"ignored\"\nport = 80\nport ?= 443",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "mode": { "type": "string", "value": "default" }, "port": { "type": "int", "value": "80" } }
+            }
+        }
+    },
+    {
+        "name": "Conditional assignment works with dotted keys and indexes",
+        "spec": "spec.md#assignment-operators",
+        "input": "server.port ?= 80\nserver.port ?= 443\nserver.tls.enabled ?= true\nports = [80]\nports[0] ?= 443",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "80" },
+                            "tls": { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } }
+                        }
+                    },
+                    "ports": { "type": "array", "value": [{ "type": "int", "value": "80" }] }
+                }
+            }
+        }
+    },
+    {
+        "name": "Conditional assignment to variables, where `null` counts as a value",
+        "spec": "spec.md#assignment-operators",
+        "input": "$port ?= 80\n$port ?= $undeclared\n$none = null\n$none ?= 443\nvalues = [$port, $none]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "80" }, { "type": "null", "value": null }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Conditional assignment keeps null, false, zero and empty values",
+        "spec": "spec.md#assignment-operators",
+        "input": "null_value = null\nnull_value ?= 1\nfalse_value = false\nfalse_value ?= 1\nempty_string = \"\"\nempty_string ?= 1\nempty_block = {}\nempty_block ?= 1\nzero = 0\nzero ?= 1",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "null_value": { "type": "null", "value": null },
+                    "false_value": { "type": "boolean", "value": false },
+                    "empty_string": { "type": "string", "value": "" },
+                    "empty_block": { "type": "block", "value": {} },
+                    "zero": { "type": "int", "value": "0" }
+                }
+            }
+        }
+    },
+    {
+        "name": "The value of a skipped conditional assignment is not evaluated",
+        "spec": "spec.md#assignment-operators",
+        "input": "port = 80\nport ?= int(env(\"BCONF_TEST_UNSET\"))\nport ?= $undeclared",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } } }
+    },
+    {
+        "name": "The operator `<<` does not exist",
+        "spec": "spec.md#assignment-operators",
+        "input": "ports = [80]\nports << 443",
+        "expected": { "error": "`<<` is not an operator" }
+    },
+    {
+        "name": "Conditional assignment to a path through a string",
+        "spec": "spec.md#dotted-keys",
+        "input": "name = \"demo\"\nname.first ?= \"value\"",
+        "expected": { "error": "`name` holds a string, not a block" }
+    },
+    {
+        "name": "Invalid syntax in the value of a skipped conditional assignment",
+        "spec": "spec.md#assignment-operators",
+        "input": "port = 80\nport ?= 07",
+        "expected": { "error": "The whole document must have valid syntax, including a value that is not evaluated" }
+    },
+    {
+        "name": "Whitespace inside the conditional assignment operator",
+        "spec": "spec.md#assignment-operators",
+        "input": "port ? = 80",
+        "expected": { "error": "`?=` is a single operator" }
+    }
+]

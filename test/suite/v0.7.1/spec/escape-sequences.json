@@ -1,0 +1,112 @@
+[
+    {
+        "name": "Every escape sequence with a single character",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\\"\\$\\\\\\b\\f\\n\\r\\t\"\nmulti_line = \"\"\"|\\\"\\$\\\\\\b\\f\\n\\r\\t|\"\"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "text": { "type": "string", "value": "\"$\\\b\f\n\r\t" },
+                    "multi_line": { "type": "string", "value": "|\"$\\\b\f\n\r\t|" }
+                }
+            }
+        }
+    },
+    {
+        "name": "An escaped dollar sign does not start an embedded value",
+        "spec": "spec.md#escape-sequences",
+        "input": "$name = \"world\"\ntext = \"\\${$name}\"\nbackslash = \"\\\\${$name}\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "text": { "type": "string", "value": "${$name}" },
+                    "backslash": { "type": "string", "value": "\\world" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Short and long Unicode escape sequences",
+        "spec": "spec.md#escape-sequences",
+        "input": "short = \"\\u0041\\u00E9\\u65E5\"\nlong = \"\\U00000041\\U0001F44D\\U0010FFFF\"\nnull = \"\\u0000\"\nnext_to_digits = \"\\u00411\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "short": { "type": "string", "value": "Aé日" },
+                    "long": { "type": "string", "value": "A👍􏿿" },
+                    "null": { "type": "string", "value": "\u0000" },
+                    "next_to_digits": { "type": "string", "value": "A1" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A Unicode escape sequence above U+10FFFF",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\U00110000\"",
+        "expected": { "error": "U+110000 is not a Unicode scalar value" }
+    },
+    {
+        "name": "The escape sequence `\\x`",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\x41\"",
+        "expected": { "error": "`\\x` is not an escape sequence" }
+    },
+    {
+        "name": "A backslash before a newline in a multi-line string",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\"\"a\\\nb\"\"\"",
+        "expected": { "error": "A backslash before a newline is not an escape sequence" }
+    },
+    {
+        "name": "A Unicode escape sequence with a character that is not hexadecimal",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\u00G1\"",
+        "expected": { "error": "`\\u` is followed by four hexadecimal digits" }
+    },
+    {
+        "name": "An escaped single quote",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\'\"",
+        "expected": { "error": "`\\'` is not an escape sequence" }
+    },
+    {
+        "name": "An escaped slash",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\/\"",
+        "expected": { "error": "`\\/` is not an escape sequence" }
+    },
+    {
+        "name": "A surrogate as a Unicode escape sequence",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\uD83D\"",
+        "expected": { "error": "A surrogate is not a Unicode scalar value" }
+    },
+    {
+        "name": "A surrogate pair as two Unicode escape sequences",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\uD83D\\uDC4D\"",
+        "expected": { "error": "A surrogate is not a Unicode scalar value, even as part of a pair" }
+    },
+    {
+        "name": "A short Unicode escape sequence with three digits",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\u041\"",
+        "expected": { "error": "`\\u` is followed by four hexadecimal digits" }
+    },
+    {
+        "name": "A long Unicode escape sequence with seven digits",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\U0001F44\"",
+        "expected": { "error": "`\\U` is followed by eight hexadecimal digits" }
+    },
+    {
+        "name": "An unknown escape sequence",
+        "spec": "spec.md#escape-sequences",
+        "input": "text = \"\\q\"",
+        "expected": { "error": "`\\q` is not an escape sequence" }
+    }
+]

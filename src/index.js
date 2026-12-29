@@ -6,6 +6,8 @@
 import core from "./core.js";
 import * as directives from "./eval/directives.js";
 import * as modifiers from "./eval/modifiers.js";
+import packageJson from "../package.json" with { type: "json" };
+export const version = packageJson.version;
 
 export { BconfError, BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./core.js";
 

@@ -45,6 +45,7 @@ describe("subpath exports", () => {
             "fromPlain",
             "toPlain",
             "typeOf",
+            "version",
         ]);
         expect(Object.keys(await import("bconfjs/browser"))).toStrictEqual(["loadUrl"]);
         const names = Object.keys(await import("bconfjs/core"));

@@ -5,6 +5,7 @@
  * } from "./eval/types.d.ts"
  */
 
+import { declare, schema, type } from "./eval/directives.js";
 import { Evaluator } from "./eval/evaluator.js";
 import { parseDocument } from "./parser/parser.js";
 
@@ -19,6 +20,9 @@ export {
 } from "./eval/directives.js";
 export * from "./eval/modifiers.js";
 export { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./eval/values.js";
+
+/** What the type system needs, to spread into the `directives` option. */
+export const allTypeDirectives = { type, schema, declare };
 
 /**
  * @template {object} [T=ResolvedObject]

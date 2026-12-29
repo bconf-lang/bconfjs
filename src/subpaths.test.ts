@@ -29,7 +29,7 @@ import {
     type TokenizeResult,
     type TokenType,
 } from "bconfjs/tooling";
-import core, { env, importDirective, ref } from "bconfjs/core";
+import core, { allTypeDirectives, env, importDirective, ref } from "bconfjs/core";
 
 const start = 0;
 const errorLoc: SourceLocation = { offset: 0, row: 1, col: 1 };
@@ -56,8 +56,8 @@ describe("subpath exports", () => {
             "schemaDirective",
             "typeDirective",
         ]);
-        // The rest is what the root has, and 26 modifiers.
-        expect(names).toHaveLength(6 + 7 + 26);
+        // The rest is what the root has, `allTypeDirectives`, and 26 modifiers.
+        expect(names).toHaveLength(6 + 7 + 1 + 26);
         expect(Object.keys(await import("bconfjs/tooling"))).toStrictEqual([
             "Evaluator",
             "Lexer",
@@ -79,6 +79,14 @@ describe("subpath exports", () => {
         ).toStrictEqual({ a: "1", b: 2, c: "1" });
         await expect(core.parse('a = int("1")', opts)).rejects.toThrow("Unknown modifier `int`");
         await expect(core.parse("@export {}", opts)).rejects.toThrow("Unknown directive `@export`");
+    });
+
+    test("allTypeDirectives adds the type directives to core", async () => {
+        const source = "@declare modifier m\n@schema { port = @type int }\nport = ";
+        const opts = { directives: { ...allTypeDirectives } };
+
+        expect(await core.parse(`${source}1`, opts)).toStrictEqual({ port: 1 });
+        await expect(core.parse(`${source}"1"`, opts)).rejects.toThrow("Expected an integer");
     });
 
     test("the root has the built-in functions, and options can replace them", async () => {

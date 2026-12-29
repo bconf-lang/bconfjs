@@ -187,14 +187,16 @@ export function freeze(value) {
     }
 
     if (value instanceof BlockValue && !isFrozen(value)) {
-        const block = new BlockValue();
-        let isSame = value.variables === null;
+        // Most blocks don't change, so a copy is only made for one that does.
+        let block = value.variables === null ? value : new BlockValue(value);
         for (const [name, entry] of value) {
             const frozen = freeze(entry);
-            isSame &&= frozen === entry;
-            block.set(name, frozen);
+            if (frozen !== entry) {
+                block = block === value ? new BlockValue(value) : block;
+                block.set(name, frozen);
+            }
         }
-        return markFrozen(isSame ? value : block);
+        return markFrozen(block);
     }
 
     return value;

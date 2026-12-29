@@ -19,7 +19,7 @@ import { TYPE_NAMES, expectCount, invalidArgument, wrongType } from "./arguments
 import { BlockValue, describeValue } from "./values.js";
 
 /** Every way to write a bconf version that this implementation supports. */
-const SUPPORTED_VERSIONS = ["0.6", "0.6.0"];
+const SUPPORTED_VERSIONS = ["0.7", "0.7.0", "0.7.1"];
 
 /**
  * @param {FunctionContext} ctx

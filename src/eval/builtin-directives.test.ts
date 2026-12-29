@@ -723,23 +723,26 @@ describe("Built-in directives", () => {
     });
 
     describe("@bconf", () => {
-        test.each(["0.6", "0.6.0"])("accepts the supported version %s", async (version) => {
-            expect(
-                await evalSource(`@bconf { version = ${JSON.stringify(version)} }\na = 1`),
-            ).toStrictEqual({ a: 1 });
-        });
+        test.each(["0.7", "0.7.0", "0.7.1"])(
+            "accepts the supported version %s",
+            async (version) => {
+                expect(
+                    await evalSource(`@bconf { version = ${JSON.stringify(version)} }\na = 1`),
+                ).toStrictEqual({ a: 1 });
+            },
+        );
 
         test("accepts an empty options block", async () => {
             expect(await evalSource("@bconf {}\na = 1")).toStrictEqual({ a: 1 });
         });
 
         test("evaluates the options block normally", async () => {
-            expect(await evalSource('$v = "0.6"\n@bconf { version = $v }\na = 1')).toStrictEqual({
+            expect(await evalSource('$v = "0.7"\n@bconf { version = $v }\na = 1')).toStrictEqual({
                 a: 1,
             });
         });
 
-        test.each(["0.6.1", "0.7", "0.06", "0.6.0.0"])(
+        test.each(["0.7.2", "0.6", "0.07", "0.7.0.0"])(
             "rejects the unsupported version %s",
             async (version) => {
                 const error = await getRejection(
@@ -748,7 +751,7 @@ describe("Built-in directives", () => {
 
                 expect(error.code).toBe("eval.unsupported-version");
                 expect(error.reason).toBe(
-                    `Unsupported bconf version \`${version}\`: supported versions are \`0.6\`, \`0.6.0\``,
+                    `Unsupported bconf version \`${version}\`: supported versions are \`0.7\`, \`0.7.0\`, \`0.7.1\``,
                 );
             },
         );
@@ -778,13 +781,13 @@ describe("Built-in directives", () => {
             await rejectSource("@bconf", /expects 1 argument/);
             await rejectSource("@bconf 1", /must be a block/);
 
-            const error = await getRejection(evalSource('$options = "0.6"\n@bconf $options'));
+            const error = await getRejection(evalSource('$options = "0.7"\n@bconf $options'));
             expect(error.code).toBe("eval.type-mismatch");
             expect(error.reason).toBe("@bconf argument 1 must be a block but found a string");
         });
 
         test("takes its options from a variable", async () => {
-            expect(await evalSource('$o = { version = "0.6" }\n@bconf $o')).toStrictEqual({});
+            expect(await evalSource('$o = { version = "0.7" }\n@bconf $o')).toStrictEqual({});
             await rejectSource(
                 '$o = { version = "0.5.2" }\n@bconf $o',
                 /Unsupported bconf version/,
@@ -794,7 +797,7 @@ describe("Built-in directives", () => {
 
         test("checks the imported file's own @bconf", async () => {
             const error = await getRejection(
-                evalSource('@bconf { version = "0.6" }\n...@import "./bad.bconf"', {
+                evalSource('@bconf { version = "0.7" }\n...@import "./bad.bconf"', {
                     filename: "/main.bconf",
                     loadFile: makeResolvingLoader({
                         "/bad.bconf": '@bconf { version = "0.5.2" }',

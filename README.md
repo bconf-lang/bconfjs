@@ -1,7 +1,8 @@
 # bconfjs
 
 A JavaScript implementation of [bconf](https://bconf-lang.org), a configuration language made for
-composing large or complex configurations. It implements version 0.6.0 of the spec.
+composing large or complex configurations. It implements version 0.7.1 of the spec and
+also accepts files written for 0.7.0.
 
 ## Install
 
@@ -58,6 +59,15 @@ Integers that a JavaScript number cannot hold exactly are returned as a `bigint`
 | `loadFile`       | Loads the files for `load` and `@import`. Both fail without it.                     |
 | `maxImportDepth` | How deep imports can nest. 20 by default.                                           |
 | `logger`         | An object such as `console` that receives warnings. Nothing is logged by default.   |
+
+### Schemas
+
+Schemas are always checked, including in imported files. This differs from the spec, where checking
+is off until the application turns it on. To skip them, replace the directive:
+
+```js
+await bconf.parse(text, { directives: { schema: () => undefined } });
+```
 
 ### Smaller bundles
 

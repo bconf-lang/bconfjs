@@ -26,6 +26,7 @@ import {
     compareCodePoints,
     constrainedEqual,
     describeValue,
+    freeze,
     primitiveToString,
     showValue,
     unwrapFloat,
@@ -269,10 +270,12 @@ export const len = modifier(["list"], ([value]) =>
 export const keys = modifier(["block"], ([block]) => sortedEntries(block).map(([name]) => name));
 
 export const values = modifier(["block"], ([block]) =>
-    sortedEntries(block).map(([, value]) => value),
+    sortedEntries(block).map(([, value]) => freeze(value)),
 );
 
-export const entries = modifier(["block"], ([block]) => sortedEntries(block));
+export const entries = modifier(["block"], ([block]) =>
+    sortedEntries(block).map(([name, value]) => [name, freeze(value)]),
+);
 
 export const trim = modifier(
     ["string", "string"],

@@ -585,6 +585,8 @@ describe("Variables", () => {
             ["ref()", '$copy = ref("doc")', "$copy.$name"],
             ["ref() to a variable", '$copy = ref("$base")', "$copy.inner.$port"],
             ["a modifier", "$copy = coalesce(null, $base)", "$copy.$name"],
+            ["values()", "$copy = values({ a = { $b = 1 } })", "$copy[0].$b"],
+            ["entries()", "$copy = entries({ a = { $b = 1 } })", "$copy[0][1].$b"],
         ])("are left out when copied through %s", async (_how, copy, read) => {
             await expect(evalSource(`${base}\n${copy}`)).resolves.toBeDefined();
             await expect(evalSource(`${base}\n${copy}\nvalue = ${read}`)).rejects.toThrow(

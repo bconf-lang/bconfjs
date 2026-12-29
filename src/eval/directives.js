@@ -1,7 +1,6 @@
 /* oxlint-disable no-await-in-loop -- the statements of a block are evaluated in order */
 /**
  * @import {
- *   BlockLiteralNode,
  *   Expression,
  *   WordNode
  * } from "../parser/ast.d.ts"
@@ -23,18 +22,6 @@ import { BlockValue, describeValue } from "./values.js";
 const SUPPORTED_VERSIONS = ["0.6", "0.6.0"];
 
 /**
- * Checks that a directive's argument is a block.
- *
- * @param {FunctionContext} ctx
- * @param {number} index
- * @param {Expression | WordNode | undefined} node
- * @returns {BlockLiteralNode}
- */
-function expectBlock(ctx, index, node) {
-    return node?.type === "block" ? node : wrongNode(ctx, index, TYPE_NAMES.block, node);
-}
-
-/**
  * @param {FunctionContext} ctx
  * @param {number} index
  * @param {string} expected
@@ -49,13 +36,23 @@ function wrongNode(ctx, index, expected, node) {
  * Evaluates an options block that allows only one option, and returns its value.
  *
  * @param {FunctionContext} ctx
- * @param {BlockLiteralNode} node
+ * @param {number} index
+ * @param {Expression | WordNode | undefined} node
  * @param {string} option
  * @param {"string" | "boolean"} type
  * @returns {Promise<Value | undefined>}
  */
-async function readOption(ctx, node, option, type) {
-    const values = /** @type {BlockValue} */ (await ctx.resolve(node));
+async function readOption(ctx, index, node, option, type) {
+    // No word is a block, and resolving one that is not a value fails with a less exact error.
+    if (node === undefined || node.type === "word") {
+        return wrongNode(ctx, index, TYPE_NAMES.block, node);
+    }
+
+    const values = await ctx.resolve(node);
+    if (!(values instanceof BlockValue)) {
+        return wrongType(ctx, index, TYPE_NAMES.block, describeValue(values));
+    }
+
     for (const [name, value] of values) {
         if (name !== option) {
             invalidArgument(
@@ -80,13 +77,13 @@ async function readOption(ctx, node, option, type) {
 /** @type {DirectiveFn} */
 export const bconf = async (args, ctx) => {
     expectCount(ctx, args, 1);
-    const options = expectBlock(ctx, 0, args[0]);
-    const version = await readOption(ctx, options, "version", "string");
+    const [options] = args;
+    const version = await readOption(ctx, 0, options, "version", "string");
     return typeof version !== "string" || SUPPORTED_VERSIONS.includes(version)
         ? undefined
         : ctx.fail(
               `Unsupported bconf version ${quoteLiteral(version)}: supported versions are ${SUPPORTED_VERSIONS.map(quoteLiteral).join(", ")}`,
-              { code: "eval.unsupported-version", at: options },
+              { code: "eval.unsupported-version", at: options ?? ctx.node },
           );
 };
 
@@ -125,7 +122,7 @@ const importDirective = async (args, ctx) => {
 
     const optional =
         options !== undefined &&
-        (await readOption(ctx, expectBlock(ctx, 1, options), "optional", "boolean")) === true;
+        (await readOption(ctx, 1, options, "optional", "boolean")) === true;
     const file = await ctx.load(specifier, { optional });
     if (file === undefined) {
         ctx.warn(`Optional file ${quoteLiteral(specifier)} could not be loaded`);
@@ -142,7 +139,13 @@ const exportDirective = async (args, ctx) => {
     expectCount(ctx, args, 1);
     const scoped = ctx.scoped();
 
-    for (const statement of expectBlock(ctx, 0, args[0]).body) {
+    // The spec requires a literal block here.
+    const [block] = args;
+    if (block?.type !== "block") {
+        return wrongNode(ctx, 0, TYPE_NAMES.block, block);
+    }
+
+    for (const statement of block.body) {
         const segments = statement.type === "keyValue" ? statement.path.segments : [];
         const [first] = segments;
         if (statement.type !== "keyValue" || first?.type !== "variableKey") {

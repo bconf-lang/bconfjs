@@ -538,11 +538,27 @@ describe("Built-in directives", () => {
                 });
             });
 
+            test("takes options from any expression that resolves to a block", async () => {
+                const source = `
+                    $s = { nested = { optional = true } }
+                    $none = null
+                    a = @import "./missing.bconf" $s.nested
+                    b = @import "./missing.bconf" coalesce($none, { optional = true })
+                `;
+
+                expect(await evalSource(source, withConfig)).toStrictEqual({ a: {}, b: {} });
+                await rejectSource(
+                    '$s = { other = 1 }\n@import "./config.bconf" $s',
+                    /only the option `optional` is valid but found `other`/,
+                    withConfig,
+                );
+            });
+
             test.each([
                 ["@import foo", "@import argument 1 must be a string path but found word `foo`"],
                 [
-                    '$s = { $host }\n@import "./config.bconf" $s',
-                    "@import argument 2 must be a block but found a variable",
+                    '$s = "x"\n@import "./config.bconf" $s',
+                    "@import argument 2 must be a block but found a string",
                 ],
             ])("reports the exact type mismatch for %j", async (source, reason) => {
                 const error = await getRejection(evalSource(source, withConfig));
@@ -762,11 +778,18 @@ describe("Built-in directives", () => {
             await rejectSource("@bconf", /expects 1 argument/);
             await rejectSource("@bconf 1", /must be a block/);
 
-            const error = await getRejection(
-                evalSource('$options = { version = "0.6" }\n@bconf $options'),
-            );
+            const error = await getRejection(evalSource('$options = "0.6"\n@bconf $options'));
             expect(error.code).toBe("eval.type-mismatch");
-            expect(error.reason).toBe("@bconf argument 1 must be a block but found a variable");
+            expect(error.reason).toBe("@bconf argument 1 must be a block but found a string");
+        });
+
+        test("takes its options from a variable", async () => {
+            expect(await evalSource('$o = { version = "0.6" }\n@bconf $o')).toStrictEqual({});
+            await rejectSource(
+                '$o = { version = "0.5.2" }\n@bconf $o',
+                /Unsupported bconf version/,
+            );
+            await rejectSource("$o = { other = 1 }\n@bconf $o", /only the option `version`/);
         });
 
         test("checks the imported file's own @bconf", async () => {

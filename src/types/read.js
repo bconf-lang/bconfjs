@@ -14,7 +14,6 @@
  *   StringLiteralNode,
  *   WordNode
  * } from "../parser/ast.d.ts"
- * @import {Shape} from "./internal.d.ts"
  * @import {TypeValue} from "./structure.js"
  */
 
@@ -46,30 +45,26 @@ export async function readType([node, ...rest], ctx) {
     }
 
     const type = await readExpression(node, ctx);
-    return rest.length === 0
-        ? type
-        : readDetails(type, SHAPES.get(type.kind) ?? new Map(), rest, toType, node, ctx);
+    return rest.length === 0 ? type : readDetails(type, rest, node, ctx);
 }
 
 /**
- * Adds the details and contents in the last arguments of a directive to a copy of a block.
+ * Adds the details and contents in the last arguments to a copy of a type.
  *
- * @template T
- * @param {BlockValue} base
- * @param {Shape} shape The entries that `base` can have
+ * @param {TypeValue} base
  * @param {(WordNode | Expression)[]} args
- * @param {(value: BlockValue) => T} convert Checks the result
  * @param {WordNode | Expression} at What to report if the result is not valid
  * @param {FunctionContext} ctx
- * @returns {Promise<T>}
+ * @returns {Promise<TypeValue>}
  */
-export async function readDetails(base, shape, args, convert, at, ctx) {
+async function readDetails(base, args, at, ctx) {
     const [first, second] = args;
     const hasDetails = isWord(first, ":");
     if (!hasDetails && !isWord(first, "::")) {
         return wrongArgument("`:` or `::` after the type", first, ctx);
     }
 
+    const shape = SHAPES.get(base.kind);
     const result = new BlockValue(base);
     if (hasDetails) {
         // Most likely contents, which need `::` when there are no details.
@@ -83,8 +78,8 @@ export async function readDetails(base, shape, args, convert, at, ctx) {
             return invalidType(reason, second, ctx);
         }
         for (const [name, value] of details) {
-            if (!shape.get(name)?.isDetail) {
-                const kind = quoteLiteral(base.get("kind"));
+            if (!shape?.get(name)?.isDetail) {
+                const kind = quoteLiteral(base.kind);
                 const reason = `Expected a detail of ${kind} but found ${quoteLiteral(name)}`;
                 return invalidType(reason, findEntry(second, name), ctx);
             }
@@ -99,13 +94,13 @@ export async function readDetails(base, shape, args, convert, at, ctx) {
         }
 
         const contents = await readType(args.slice(hasDetails ? 3 : 1), ctx);
-        if (!shape.has("contents")) {
-            const kind = quoteLiteral(base.get("kind"));
+        if (!shape?.has("contents")) {
+            const kind = quoteLiteral(base.kind);
             return invalidType(`Expected no contents for ${kind} but found some`, separator, ctx);
         }
         result.set("contents", contents);
     }
-    return convertAt(convert, result, second !== undefined && hasDetails ? second : at, ctx);
+    return convertAt(toType, result, second !== undefined && hasDetails ? second : at, ctx);
 }
 
 /**
@@ -181,7 +176,7 @@ export function invalidType(reason, at, ctx) {
  * @param {FunctionContext} ctx
  * @returns {never}
  */
-export function wrongArgument(expected, found, ctx) {
+function wrongArgument(expected, found, ctx) {
     const actual = found === undefined ? "nothing" : describeNode(found);
     return ctx.fail(`${ctx.node.name}: expected ${expected} but found ${actual}`, {
         code: "eval.invalid-argument",

@@ -454,7 +454,7 @@ function readEntries(block, shape) {
  * @param {Value} right
  * @returns {boolean}
  */
-export function isSame(left, right) {
+function isSame(left, right) {
     if (left === right) {
         return true;
     }

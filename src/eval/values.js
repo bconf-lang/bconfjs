@@ -398,12 +398,12 @@ export function showValue(value) {
 }
 
 /**
- * Returns what `===` can compare. A whole float becomes the integer it is equal to.
+ * Returns what `===` and `Set` can compare. A whole float becomes the integer it is equal to.
  *
  * @param {Value} value
  * @returns {Exclude<Value, import("./values.js").FloatValue>}
  */
-function comparable(value) {
+export function comparable(value) {
     const plain = unwrapFloat(value);
     return typeof plain === "number" ? (toInteger(plain) ?? plain) : plain;
 }

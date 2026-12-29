@@ -1,6 +1,6 @@
 {
     "name": "bconfjs",
-    "version": "0.4.1",
+    "version": "0.4.2",
     "description": "bconf configuration language implementation for JavaScript",
     "keywords": [
         "bconf",

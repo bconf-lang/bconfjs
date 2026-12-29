@@ -1,0 +1,138 @@
+// The bconf meta-schema: the structure of types and declarations, described with bconf types.
+//
+// type-structure.md and types.md define both, and take precedence over this file. Rules that a type cannot
+// describe, such as that `min` is not greater than `max`, are only in those files.
+//
+// An optional entry that is left out has its `default`. Only the entry `default` itself has none.
+
+$Primitive = @type (@type string | @type number | @type boolean | null)
+$Length = @type (@type int : { min = 0 } | null) : { default = null }
+$Limit = @type (@type number | null) : { default = null }
+
+// Another type, or `null` if there is none.
+$Contents = @type (@type type | null) : { default = null }
+
+// The entries that every type has.
+$Details = @type {
+    desc ?= @type (@type string | null) : { default = null; desc = "A description for people" }
+    default ?= @type any : { desc = "The value that the application uses if there is none" }
+    examples ?= @type array : { default = []; desc = "Example values" }
+    deprecated ?= @type boolean : { default = false; desc = "Whether values of this type should no longer be used" }
+}
+
+// --- Types without contents
+
+$Any = @type {
+    kind = "any"
+    values ?= @type (@type array :: $Primitive | null) : { default = null; desc = "The allowed values" }
+    ...$Details
+} : { strict; desc = "Any value" }
+
+$String = @type {
+    kind = "string"
+    min ?= @type $Length : { desc = "The lowest number of characters" }
+    max ?= @type $Length : { desc = "The highest number of characters" }
+    values ?= @type (@type array :: string | null) : { default = null; desc = "The allowed values" }
+    ...$Details
+} : { strict; desc = "A string" }
+
+$Number = @type {
+    kind = ("number" | "int" | "float")
+    min ?= @type $Limit : { desc = "The lowest value" }
+    max ?= @type $Limit : { desc = "The highest value" }
+    values ?= @type (@type array :: number | null) : { default = null; desc = "The allowed values" }
+    ...$Details
+} : { strict; desc = "An integer, a float, or either of them" }
+
+$Boolean = @type {
+    kind = "boolean"
+    values ?= @type (@type array :: boolean | null) : { default = null; desc = "The allowed values" }
+    ...$Details
+} : { strict; desc = "A boolean" }
+
+$Literal = @type {
+    kind = "literal"
+    value = @type $Primitive : { desc = "The only value that matches" }
+    ...$Details
+} : { strict; desc = "One exact value" }
+
+$Union = @type {
+    kind = "union"
+    types = @type array : { desc = "The type of each branch" } : type
+    ...$Details
+} : { strict; desc = "A value that matches at least one of several types" }
+
+$Special = @type {
+    kind = ("type" | "self" | "word" | "void")
+    ...$Details
+} : { strict; desc = "A type with no entries of its own" }
+
+// --- Types with contents
+
+$Array = @type {
+    kind = "array"
+    items ?= @type array : { default = []; desc = "The type of each listed item, in order" } : type
+    contents ?= @type $Contents : { default = @type any; desc = "The type of every item after those" }
+    min ?= @type $Length : { desc = "The lowest number of items" }
+    max ?= @type $Length : { desc = "The highest number of items" }
+    unique ?= @type boolean : { default = false; desc = "Whether no two items can be equal" }
+    ...$Details
+} : { strict; desc = "An array" }
+
+$Pattern = @type {
+    key = @type array : { min = 1; desc = "The texts and types that make up the key, in order" } : (@type string | @type type)
+    type = @type type : { desc = "The type of the keys that match" }
+} : { strict; desc = "A pattern key" }
+
+$Block = @type {
+    kind = "block"
+    keys ?= @type block : { default = {}; desc = "The type of each key that is listed by name" } : type
+    optional ?= @type array : { unique; default = []; desc = "The names of the optional keys" } : string
+    patterns ?= @type array : { default = []; desc = "The pattern keys, in order" } : $Pattern
+    contents ?= @type $Contents : { desc = "The type of every other key" }
+    min ?= @type $Length : { desc = "The lowest number of keys" }
+    max ?= @type $Length : { desc = "The highest number of keys" }
+    strict ?= @type boolean : { default = false; desc = "Whether keys that are not described are rejected" }
+    ...$Details
+} : { strict; desc = "A block" }
+
+$Type = @type (
+    | $Any
+    | $String
+    | $Number
+    | $Boolean
+    | $Literal
+    | $Union
+    | $Special
+    | $Array
+    | $Block
+) : { desc = "A type" }
+
+// --- Declarations
+
+$Parameter = @type {
+    name ?= @type (@type string | null) : { default = null; desc = "The name of the parameter, for people" }
+    type ?= @type type : { default = @type any; desc = "The type of the argument" }
+    optional ?= @type boolean : { default = false; desc = "Whether the argument can be left out" }
+} : { strict; desc = "A parameter" }
+
+$Callable = @type {
+    name = @type string : { min = 1; desc = "The name it is called by" }
+    desc ?= @type (@type string | null) : { default = null; desc = "A description for people" }
+    deprecated ?= @type boolean : { default = false; desc = "Whether it should no longer be used" }
+    params ?= @type array : { default = []; desc = "The parameters, in order" } : $Parameter
+    returns ?= @type type : { default = @type any; desc = "The type of what it produces" }
+    contents ?= @type $Contents : { desc = "The type of every argument after the parameters" }
+}
+
+$Modifier = @type { kind = "modifier"; ...$Callable } : { strict; desc = "A modifier" }
+
+$Directive = @type {
+    kind = "directive"
+    discardable ?= @type boolean : { default = false; desc = "Whether its result can be dropped" }
+    ...$Callable
+} : { strict; desc = "A directive" }
+
+$Declaration = @type ($Modifier | $Directive) : { desc = "A declaration" }
+
+@export { $Type; $Declaration }

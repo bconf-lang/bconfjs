@@ -1,4 +1,4 @@
-/* oxlint-disable no-await-in-loop -- a layout is evaluated in order, like any other block */
+/* oxlint-disable no-await-in-loop -- a type is evaluated in order, like any other block */
 /**
  * @import {
  *   FunctionContext,
@@ -8,626 +8,485 @@
  *   ArrayLiteralNode,
  *   BlockLiteralNode,
  *   Expression,
+ *   Node,
  *   ResolverNode,
+ *   StringChunk,
  *   StringLiteralNode,
  *   WordNode
  * } from "../parser/ast.d.ts"
- * @import {
- *   Shape,
- *   TypeKind,
- *   TypePosition
- * } from "./internal.d.ts"
+ * @import {TypeValue} from "./structure.js"
  */
 
-// Reads the types written in a document. `toType` in data.js checks what is read here.
+// Reads the types written in a document into the data that structure.js describes.
 
 import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import { toInteger } from "../lexer/literals.js";
-import {
-    BlockValue,
-    compareCodePoints,
-    describeValue,
-    freeze,
-    unwrapFloat,
-} from "../eval/values.js";
+import { BlockValue, describeValue, primitiveToString } from "../eval/values.js";
+import { literalType } from "../lexer/literals.js";
+import { describeMismatch } from "./check.js";
 import {
     BUILTIN_TYPES,
-    PARAM,
-    REST_PARAM,
-    VOID,
-    blockDetail,
-    blocksDetail,
-    describeKind,
-    invalidType,
-    isNumeric,
-    isScalar,
-    kindOf,
-    limitsOf,
-    optionalKeys,
-    setEntryNodes,
-    shapeOf,
-    toPatternPart,
+    InvalidType,
+    SHAPES,
+    findPattern,
+    onlyMatchesStrings,
     toType,
-    valuesOf,
-} from "./data.js";
+} from "./structure.js";
 
 /**
- * Reads the type at the start of a directive's arguments: a built-in type or a variable, then maybe
- * a colon and a layout.
+ * Reads arguments such as `array : { min = 1 } : string`: a type, then maybe details and contents.
  *
  * @param {(WordNode | Expression)[]} args
  * @param {FunctionContext} ctx
- * @returns {Promise<{ type: BlockValue; rest: (WordNode | Expression)[] }>} The type and the
- *   arguments after it
+ * @returns {Promise<TypeValue>}
  */
-export async function readType(args, ctx) {
-    const [base, colon, layout, ...rest] = args;
-    const named = base?.type === "word" ? BUILTIN_TYPES.get(base.text) : undefined;
-    const type =
-        named ??
-        (base?.type === "variable"
-            ? toType(await ctx.resolve(base), "type", ctx, base)
-            : invalidType(
-                  ctx,
-                  `Expected the name of a built-in type or a variable but found ${describeArgument(base)}`,
-                  base,
-              ));
-    if (colon?.type !== "word" || colon.text !== ":") {
-        return { type, rest: args.slice(1) };
+export async function readType([node, ...rest], ctx) {
+    if (node === undefined) {
+        return wrongArgument("a type", node, ctx);
     }
 
-    const at = layout ?? colon;
-    return { type: toType(await readLayout(type, layout, at, ctx), "type", ctx, at), rest };
+    const type = await readExpression(node, ctx);
+    return rest.length === 0 ? type : readDetails(type, rest, node, ctx);
 }
 
 /**
- * @param {BlockValue} base
- * @param {WordNode | Expression | undefined} layout
+ * Adds the details and contents in the last arguments to a copy of a type.
+ *
+ * @param {TypeValue} base
+ * @param {(WordNode | Expression)[]} args
+ * @param {WordNode | Expression} at What to report if the result is not valid
+ * @param {FunctionContext} ctx
+ * @returns {Promise<TypeValue>}
+ */
+async function readDetails(base, args, at, ctx) {
+    const [first, second] = args;
+    const hasDetails = isWord(first, ":");
+    if (!hasDetails && !isWord(first, "::")) {
+        return wrongArgument("`:` or `::` after the type", first, ctx);
+    }
+
+    const shape = SHAPES.get(base.kind);
+    const result = new BlockValue(base);
+    if (hasDetails) {
+        // Most likely contents, which need `::` when there are no details.
+        if (second === undefined || (second.type === "word" && second.value === null)) {
+            return wrongArgument("a block of details after `:`", second, ctx);
+        }
+
+        const details = await ctx.resolve(second);
+        if (!(details instanceof BlockValue)) {
+            const reason = `Expected a block of details but found ${describeValue(details)}`;
+            return invalidType(reason, second, ctx);
+        }
+        for (const [name, value] of details) {
+            if (!shape?.get(name)?.isDetail) {
+                const kind = quoteLiteral(base.kind);
+                const reason = `Expected a detail of ${kind} but found ${quoteLiteral(name)}`;
+                return invalidType(reason, findEntry(second, name), ctx);
+            }
+            result.set(name, value);
+        }
+    }
+
+    const separator = hasDetails ? args[2] : first;
+    if (separator !== undefined) {
+        if (hasDetails && !isWord(separator, ":")) {
+            return wrongArgument("`:` after the details", separator, ctx);
+        }
+
+        const contents = await readType(args.slice(hasDetails ? 3 : 1), ctx);
+        if (!shape?.has("contents")) {
+            const kind = quoteLiteral(base.kind);
+            return invalidType(`Expected no contents for ${kind} but found some`, separator, ctx);
+        }
+        result.set("contents", contents);
+    }
+    return convertAt(toType, result, second !== undefined && hasDetails ? second : at, ctx);
+}
+
+/**
+ * @param {WordNode | Expression | undefined} node
+ * @param {string} text
+ * @returns {boolean}
+ */
+function isWord(node, text) {
+    return node?.type === "word" && node.text === text;
+}
+
+/**
+ * Finds where a detail is written. One that comes from a variable or spread has no place of its
+ * own.
+ *
+ * @param {Node | StringChunk} details
+ * @param {string | number | undefined} name
+ * @returns {{ start: number }}
+ */
+function findEntry(details, name) {
+    /** @type {{ start: number }} */
+    let found = details;
+    for (const statement of details.type === "block" ? details.body : []) {
+        const [key, ...rest] = statement.type === "keyValue" ? statement.path.segments : [];
+        if (
+            statement.type === "keyValue" &&
+            key?.type === "identifier" &&
+            key.name === name &&
+            rest.length === 0
+        ) {
+            found = statement.value ?? statement;
+        }
+    }
+    return found;
+}
+
+/**
+ * Converts a value, and reports the error at a node if it is not valid.
+ *
+ * @template {Value} V
+ * @template T
+ * @param {(value: V) => T} convert
+ * @param {V} value
+ * @param {Node | StringChunk} at
+ * @param {FunctionContext} ctx
+ * @returns {T}
+ */
+function convertAt(convert, value, at, ctx) {
+    try {
+        return convert(value);
+    } catch (error) {
+        if (!(error instanceof InvalidType)) {
+            throw error;
+        }
+        const { mismatch } = error;
+        return invalidType(describeMismatch(mismatch), findEntry(at, mismatch.path[0]), ctx);
+    }
+}
+
+/**
+ * @param {string} reason
  * @param {{ start: number }} at
  * @param {FunctionContext} ctx
- * @returns {Promise<BlockValue>}
+ * @returns {never}
  */
-async function readLayout(base, layout, at, ctx) {
-    const kind = kindOf(base);
-    switch (layout?.type) {
-        case "block":
-            return kind === "block"
-                ? readKeys(base, layout, ctx)
-                : readEntries(
-                      layout,
-                      new BlockValue(base),
-                      shapeOf(kind),
-                      ctx,
-                      (name, value, inner) => readDetail(kind, name, value, inner),
-                  );
-        case "resolver":
-            return readValues(base, layout, ctx);
-        case "array":
-            return kind === "array"
-                ? readItems(base, layout, ctx)
-                : invalidType(
-                      ctx,
-                      `Expected a block or resolver as the layout of ${describeKind(kind)} but found an array`,
-                      at,
-                  );
-        default:
-            return invalidType(
-                ctx,
-                `Expected a block, resolver or array as the layout but found ${describeArgument(layout)}`,
-                at,
-            );
-    }
+export function invalidType(reason, at, ctx) {
+    return ctx.fail(reason, { code: "eval.invalid-type", at });
 }
 
 /**
- * Reads a type inside a layout, where literals are types too.
- *
- * @param {Expression} node
- * @param {TypePosition} position
+ * @param {string} expected
+ * @param {WordNode | Expression | undefined} found
  * @param {FunctionContext} ctx
- * @returns {Promise<BlockValue>}
+ * @returns {never}
  */
-async function readNestedType(node, position, ctx) {
-    /** @type {Value} */
-    let type;
-    switch (node.type) {
-        case "string":
-            type = valuesType("string", [plainText(node, ctx)]);
-            break;
-        case "int":
-        case "float":
-        case "boolean":
-            type = valuesType(node.type, [await ctx.resolve(node)]);
-            break;
-        case "null":
-            type = builtin("null");
-            break;
-        case "block":
-            type = await readKeys(builtin("block"), node, ctx);
-            break;
-        case "array":
-            type = await readItems(builtin("array"), node, ctx);
-            break;
-        case "resolver":
-            type = union(await readBranches(node, ctx));
-            break;
-        default:
-            type = await ctx.resolve(node);
-    }
-    return toType(type, position, ctx, node);
+function wrongArgument(expected, found, ctx) {
+    const actual = found === undefined ? "nothing" : describeNode(found);
+    return ctx.fail(`${ctx.node.name}: expected ${expected} but found ${actual}`, {
+        code: "eval.invalid-argument",
+        at: found ?? ctx.node,
+    });
 }
 
 /**
- * @param {TypeKind} kind
- * @returns {BlockValue}
- */
-function builtin(kind) {
-    return shapeOf(kind).defaults;
-}
-
-/**
- * @param {TypeKind} kind
- * @param {Value[]} values
- * @returns {BlockValue}
- */
-function valuesType(kind, values) {
-    return new BlockValue([
-        ["kind", kind],
-        ["values", values],
-    ]);
-}
-
-/**
- * @param {BlockValue} base
- * @param {Record<string, Value>} details
- * @returns {BlockValue} A copy of `base` with other details
- */
-function extend(base, details) {
-    const type = new BlockValue(base);
-    for (const [name, value] of Object.entries(details)) {
-        type.set(name, value);
-    }
-    return type;
-}
-
-/**
- * Combines the types of a resolver's branches. Lists of values of the same kind become one list.
+ * Reads one type, wherever it is written.
  *
- * @param {BlockValue[]} types
- * @returns {BlockValue}
+ * @param {WordNode | Expression} node
+ * @param {FunctionContext} ctx
+ * @returns {Promise<TypeValue>}
  */
-function union(types) {
-    const [first] = types;
-    if (first !== undefined && types.length === 1) {
-        return first;
-    }
-
-    if (first !== undefined && types.every(isValueList)) {
-        const kinds = types.map(kindOf);
-        const kind = kindOf(first);
-        if (kinds.every((other) => other === kind)) {
-            return valuesType(kind, allValues(types));
+async function readExpression(node, ctx) {
+    switch (node.type) {
+        case "word": {
+            const type = BUILTIN_TYPES.get(node.text);
+            if (type === undefined && literalType(node.text) === undefined) {
+                const reason = `Expected the name of a built-in type but found ${describeNode(node)}`;
+                return invalidType(reason, node, ctx);
+            }
+            return type ?? toLiteral(await ctx.resolve(node));
         }
-        if (kinds.every(isNumeric)) {
-            return valuesType("number", allValues(types));
-        }
+        case "block":
+            return readBlock(node, ctx.scoped());
+        case "array":
+            return readArray(node, ctx);
+        case "resolver":
+            return readUnion(node, ctx);
+        default:
+            return convertAt(typeOfValue, await ctx.resolve(node), node, ctx);
     }
-    return valuesType("any", types);
 }
 
 /**
- * @param {BlockValue} type
- * @returns {boolean} Whether the type is only a list of allowed values
+ * Returns the type that a value stands for.
+ *
+ * @param {Value} value
+ * @returns {TypeValue}
  */
-function isValueList(type) {
-    const { min, max } = limitsOf(type);
-    return isScalar(kindOf(type)) && valuesOf(type) !== null && min === null && max === null;
+function typeOfValue(value) {
+    if (Array.isArray(value)) {
+        return toArray(value.map(typeOfValue), null);
+    }
+    return value instanceof BlockValue ? toType(value) : toLiteral(value);
 }
 
 /**
- * @param {BlockValue[]} types
- * @returns {Value[]}
+ * @param {Value} value
+ * @returns {TypeValue}
  */
-function allValues(types) {
-    return types.flatMap((type) => valuesOf(type) ?? []);
+function toLiteral(value) {
+    return toType(
+        new BlockValue([
+            ["kind", "literal"],
+            ["value", value],
+        ]),
+    );
+}
+
+/**
+ * @param {TypeValue[]} items
+ * @param {TypeValue | null} contents
+ * @returns {TypeValue}
+ */
+function toArray(items, contents) {
+    return toType(
+        new BlockValue([
+            ["kind", "array"],
+            ["items", items],
+            ["contents", contents],
+        ]),
+    );
 }
 
 /**
  * @param {ResolverNode} node
  * @param {FunctionContext} ctx
- * @returns {Promise<BlockValue[]>}
+ * @returns {Promise<TypeValue>}
  */
-async function readBranches(node, ctx) {
-    /** @type {BlockValue[]} */
+async function readUnion(node, ctx) {
+    /** @type {TypeValue[]} */
     const types = [];
     for (const { condition, value } of node.branches) {
         if (condition !== undefined) {
-            invalidType(
-                ctx,
-                "Expected a branch without a condition in a type but found one with a condition",
-                condition,
-            );
+            const reason = "Expected a branch without a condition but found one with a condition";
+            return invalidType(reason, condition, ctx);
         }
-        types.push(await readNestedType(value, "value", ctx));
+        types.push(await readExpression(value, ctx));
     }
-    return types;
+
+    const [first] = types;
+    return first !== undefined && types.length === 1
+        ? first
+        : toType(
+              new BlockValue([
+                  ["kind", "union"],
+                  ["types", types],
+              ]),
+          );
 }
 
 /**
- * Reads a layout such as `("dev" | "prod")`.
- *
- * @param {BlockValue} base
- * @param {ResolverNode} node
- * @param {FunctionContext} ctx
- * @returns {Promise<BlockValue>}
- */
-async function readValues(base, node, ctx) {
-    const types = await readBranches(node, ctx);
-    const kind = kindOf(base);
-    if (kind === "any") {
-        return extend(base, { values: types });
-    }
-
-    if (!isScalar(kind)) {
-        invalidType(
-            ctx,
-            `Expected a block as the layout of ${describeKind(kind)} but found a resolver`,
-            node,
-        );
-    }
-
-    const invalid = types.findIndex((type) => !isValueList(type));
-    if (invalid !== -1) {
-        invalidType(
-            ctx,
-            "Expected a value, or a type with a list of values and no `min` or `max`, but found a type without one",
-            node.branches[invalid],
-        );
-    }
-    return extend(base, { values: allValues(types) });
-}
-
-/**
- * Reads a layout such as `[@type int, ...@type string]`.
- *
- * @param {BlockValue} base
  * @param {ArrayLiteralNode} node
  * @param {FunctionContext} ctx
- * @returns {Promise<BlockValue>}
+ * @returns {Promise<TypeValue>}
  */
-async function readItems(base, node, ctx) {
-    /** @type {BlockValue[]} */
+async function readArray(node, ctx) {
+    /** @type {TypeValue[]} */
     const items = [];
-    let rest = VOID;
-    for (const [index, item] of node.values.entries()) {
-        if (item.type !== "spread") {
-            items.push(await readNestedType(item, "value", ctx));
-            continue;
+    /** @type {TypeValue | null} */
+    let contents = null;
+    for (const item of node.values) {
+        if (contents !== null) {
+            const reason = "Expected nothing after a spread of a type with contents but found more";
+            return invalidType(reason, item, ctx);
         }
 
-        if (index !== node.values.length - 1) {
-            invalidType(
-                ctx,
-                "Expected a spread only as the last item of an array type but found one before another item",
-                item,
-            );
-        }
-        rest = await readNestedType(item.source, "rest", ctx);
-    }
-    return extend(base, { items, rest });
-}
-
-/**
- * Reads the layout of a block type, where each statement is a key or pattern key and its type.
- *
- * @param {BlockValue} base
- * @param {BlockLiteralNode} node
- * @param {FunctionContext} ctx
- * @returns {Promise<BlockValue>}
- */
-async function readKeys(base, node, ctx) {
-    const keys = new BlockValue(blockDetail(base, "keys"));
-    const optional = new Set(optionalKeys(base));
-    const patterns = blocksDetail(base, "patterns").slice();
-    for (const statement of node.body) {
-        const segments = statement.type === "keyValue" ? statement.path.segments : [];
-        const [key] = segments;
-        if (
-            statement.type !== "keyValue" ||
-            statement.value === null ||
-            segments.length !== 1 ||
-            (key?.type !== "identifier" && key?.type !== "string")
-        ) {
-            const found = {
-                keyValue:
-                    statement.type === "keyValue" && statement.value === null
-                        ? "a key without a type"
-                        : "a key path",
-                spread: "a spread",
-                directive: "a directive",
-                badStatement: "invalid syntax",
-            }[statement.type];
-            return invalidType(
-                ctx,
-                `Expected a single key and its type in a block layout but found ${found}`,
-                statement,
-            );
-        }
-
-        const isOptional = statement.op === "?=";
-        if (key.type === "string" && key.chunks.some(({ type }) => type === "embeddedValueChunk")) {
-            if (isOptional) {
-                invalidType(ctx, "Expected `=` after a pattern key but found `?=`", statement);
+        if (item.type === "spread") {
+            const source = await readSpread(item.source, "array", ctx);
+            // Passing a long list as arguments runs out of stack.
+            for (const type of source.items) {
+                items.push(type);
             }
-
-            const parts = await readPattern(key, ctx);
-            const pattern = new BlockValue([
-                ["key", parts],
-                ["type", await readNestedType(statement.value, "value", ctx)],
-            ]);
-            const text = typeKey(parts);
-            const index = patterns.findIndex((other) => typeKey(other.get("key") ?? null) === text);
-            patterns[index === -1 ? patterns.length : index] = pattern;
-            continue;
-        }
-
-        const name = key.type === "identifier" ? key.name : plainText(key, ctx);
-        if (name === "") {
-            invalidType(ctx, "Expected a key in a block layout but found an empty one", key);
-        }
-
-        keys.set(name, await readNestedType(statement.value, "value", ctx));
-        if (isOptional) {
-            optional.add(name);
+            ({ contents } = source);
         } else {
-            optional.delete(name);
+            items.push(await readExpression(item, ctx));
         }
     }
-    return extend(base, { keys, optional: [...optional], patterns });
+    return toArray(items, contents);
 }
 
 /**
- * Reads a pattern key such as `"x-${@type string}"`.
+ * @param {Expression} node Source of a spread in a type
+ * @param {"array" | "block"} kind Kind of the type it is in
+ * @param {FunctionContext} ctx
+ * @returns {Promise<TypeValue>}
+ */
+async function readSpread(node, kind, ctx) {
+    const source = await readExpression(node, ctx);
+    if (source.kind !== kind) {
+        const found = quoteLiteral(source.kind);
+        return invalidType(`Expected a type of the kind \`${kind}\` but found ${found}`, node, ctx);
+    }
+    return source;
+}
+
+/**
+ * Reads a block type. Each statement is a key and its type, a spread of another block type, or a
+ * variable, which is private to the block.
+ *
+ * @param {BlockLiteralNode} node
+ * @param {ReturnType<FunctionContext["scoped"]>} ctx Context for the block
+ * @returns {Promise<TypeValue>}
+ */
+async function readBlock(node, ctx) {
+    const keys = new BlockValue();
+    /** @type {Set<string>} */
+    const optional = new Set();
+    /** @type {BlockValue[]} */
+    const patterns = [];
+    /** @type {TypeValue | null} */
+    let contents = null;
+    /**
+     * @param {BlockValue} pattern
+     * @returns {void}
+     */
+    const setPattern = (pattern) => {
+        const index = findPattern(patterns, pattern.get("key") ?? null);
+        patterns[index === -1 ? patterns.length : index] = pattern;
+    };
+
+    for (const statement of node.body) {
+        if (statement.type === "spread") {
+            const source = await readSpread(statement.source, "block", ctx);
+            for (const [name, type] of source.listed) {
+                keys.set(name, type);
+                optional.delete(name);
+            }
+            for (const name of source.optional) {
+                optional.add(name);
+            }
+            source.patterns.forEach(setPattern);
+            contents = source.contents ?? contents;
+            continue;
+        }
+
+        const { path, value, op } =
+            statement.type === "keyValue" ? statement : { path: null, value: null, op: null };
+        const segments = path?.segments ?? [];
+        const [key, ...rest] = segments;
+        if (
+            (key?.type === "variableKey" && value !== null) ||
+            // Evaluating invalid syntax fails with the same error as anywhere else.
+            statement.type === "badStatement" ||
+            segments.some(({ type }) => type === "badExpression")
+        ) {
+            await ctx.run([statement]);
+            continue;
+        }
+        if (
+            value === null ||
+            rest.length > 0 ||
+            !(key?.type === "identifier" || key?.type === "string")
+        ) {
+            const found =
+                path === null
+                    ? `a ${statement.type}`
+                    : value === null
+                      ? "a key without a type"
+                      : "a key path";
+            return invalidType(
+                `Expected a single key and its type but found ${found}`,
+                statement,
+                ctx,
+            );
+        }
+
+        const parts = key.type === "identifier" ? [key.name] : await readKey(key, ctx);
+        const [name] = parts;
+        if (parts.length === 1 && typeof name === "string") {
+            keys.set(name, await readExpression(value, ctx));
+            if (op === "?=") {
+                optional.add(name);
+            } else {
+                optional.delete(name);
+            }
+            continue;
+        }
+
+        if (op === "?=") {
+            invalidType("Expected `=` after a pattern key but found `?=`", statement, ctx);
+        }
+        setPattern(
+            new BlockValue([
+                ["key", parts],
+                ["type", await readExpression(value, ctx)],
+            ]),
+        );
+    }
+
+    return toType(
+        new BlockValue([
+            ["kind", "block"],
+            ["keys", keys],
+            ["optional", [...optional]],
+            ["patterns", patterns],
+            ["contents", contents],
+        ]),
+    );
+}
+
+/**
+ * Reads a quoted key such as `"x-${@type string}"`.
  *
  * @param {StringLiteralNode} node
  * @param {FunctionContext} ctx
- * @returns {Promise<Value[]>} Its texts and types
+ * @returns {Promise<(string | TypeValue)[]>} Its texts and types, or only one text if it is not a
+ *   pattern
  */
-async function readPattern(node, ctx) {
-    /** @type {Value[]} */
+async function readKey(node, ctx) {
+    /** @type {(string | TypeValue)[]} */
     const parts = [];
     for (const chunk of node.chunks) {
-        if (chunk.type === "embeddedValueChunk") {
-            parts.push(toPatternPart(await readNestedType(chunk.value, "value", ctx), ctx, chunk));
+        /** @type {Value} */
+        let part;
+        if (chunk.type === "textChunk") {
+            part = chunk.text;
+        } else if (chunk.type === "escapeSequenceChunk") {
+            part = chunk.value;
+        } else {
+            part = await ctx.resolve(chunk.type === "badExpression" ? chunk : chunk.value);
+        }
+
+        if (part instanceof BlockValue) {
+            const type = convertAt(toType, part, chunk, ctx);
+            if (!onlyMatchesStrings(type)) {
+                const reason =
+                    "Expected a type that only matches strings in a key but found another";
+                return invalidType(reason, chunk, ctx);
+            }
+            parts.push(type);
             continue;
         }
 
-        const text = chunkText(chunk);
-        const previous = parts.at(-1);
+        const text = primitiveToString(part);
         if (text === undefined) {
-            // Fails, because only invalid syntax is left.
-            await ctx.resolve(node);
-        } else if (typeof previous === "string") {
+            return ctx.fail(
+                `Expected a type or primitive in a key but found ${describeValue(part)}`,
+                {
+                    code: "eval.type-mismatch",
+                    at: chunk,
+                },
+            );
+        }
+
+        const previous = parts.at(-1);
+        if (typeof previous === "string") {
             parts[parts.length - 1] = previous + text;
         } else if (text !== "") {
             parts.push(text);
         }
     }
+
+    if (parts.length === 0) {
+        return ctx.fail("Quoted key cannot resolve to an empty string", {
+            code: "eval.invalid-key",
+            at: node,
+        });
+    }
     return parts;
-}
-
-/**
- * Text that is the same for equal values, whatever the order of their entries.
- *
- * @param {Value} value
- * @returns {string}
- */
-function typeKey(value) {
-    if (value instanceof BlockValue) {
-        const entries = Array.from(
-            value,
-            ([name, entry]) => `${JSON.stringify(name)}:${typeKey(entry)}`,
-        );
-        entries.sort(compareCodePoints);
-        return `{${entries.join(",")}}`;
-    }
-
-    if (Array.isArray(value)) {
-        return `[${value.map(typeKey).join(",")}]`;
-    }
-
-    if (typeof value === "string") {
-        return JSON.stringify(value);
-    }
-
-    // A large float equals the integer with the same value, which can be a bigint.
-    const number = unwrapFloat(value);
-    return String(typeof number === "number" ? (toInteger(number) ?? number) : number);
-}
-
-/**
- * Reads a block that sets the entries of a type or parameter. Variables in it are private.
- *
- * @param {BlockLiteralNode} node
- * @param {BlockValue} entries Block to add them to
- * @param {Shape} shape
- * @param {FunctionContext} outer
- * @param {(name: string, value: Expression, ctx: FunctionContext) => Promise<Value>} read
- * @returns {Promise<BlockValue>}
- */
-async function readEntries(node, entries, { defaults, expected }, outer, read) {
-    const ctx = outer.scoped();
-    /** @type {Map<string | number, { start: number }>} */
-    const nodes = new Map();
-    /**
-     * @param {string} name
-     * @param {{ start: number }} at
-     * @returns {void}
-     */
-    const checkName = (name, at) => {
-        if (name === "kind" || !defaults.has(name)) {
-            invalidType(ctx, `${expected} but found ${quoteLiteral(name)}`, at);
-        }
-    };
-
-    for (const statement of node.body) {
-        if (statement.type === "spread") {
-            const value = await ctx.resolve(statement.source);
-            if (!(value instanceof BlockValue)) {
-                return invalidType(
-                    ctx,
-                    `Expected a block to spread into a layout but found ${describeValue(value)}`,
-                    statement,
-                );
-            }
-
-            for (const [name, entry] of freeze(value)) {
-                checkName(name, statement);
-                entries.set(name, entry);
-                nodes.set(name, statement);
-            }
-            continue;
-        }
-
-        const [key, ...path] = statement.type === "keyValue" ? statement.path.segments : [];
-        if (statement.type === "keyValue" && key?.type === "variableKey") {
-            await ctx.run([statement]);
-            continue;
-        }
-
-        if (
-            statement.type !== "keyValue" ||
-            path.length > 0 ||
-            (key?.type !== "identifier" && key?.type !== "string")
-        ) {
-            return invalidType(ctx, `${expected} but found something else`, statement);
-        }
-
-        const name = key.type === "identifier" ? key.name : plainText(key, ctx);
-        checkName(name, key);
-        // `nodes` has the entries set here, and not the ones that the base type had.
-        if (statement.op === "?=" && nodes.has(name)) {
-            continue;
-        }
-
-        const { value } = statement;
-        entries.set(name, value === null ? true : await read(name, value, ctx));
-        nodes.set(name, value ?? statement);
-    }
-
-    setEntryNodes(entries, nodes);
-    return entries;
-}
-
-/**
- * @param {TypeKind} kind
- * @param {string} name
- * @param {Expression} value
- * @param {FunctionContext} ctx
- * @returns {Promise<Value>}
- */
-async function readDetail(kind, name, value, ctx) {
-    if (name === "returns" || (name === "rest" && kind === "array")) {
-        const position = kind === "modifier" ? "value" : name === "rest" ? "rest" : "returns";
-        return readNestedType(value, position, ctx);
-    }
-
-    if (value.type === "array" && (name === "items" || (name === "values" && kind === "any"))) {
-        return readList(name, value, ctx, (item) => readNestedType(item, "value", ctx));
-    }
-
-    if (value.type === "array" && name === "params") {
-        return readList(name, value, ctx, (item) => readParam(kind, item, PARAM, ctx));
-    }
-
-    return name === "rest" ? readParam(kind, value, REST_PARAM, ctx) : ctx.resolve(value);
-}
-
-/**
- * @param {TypeKind} kind Kind of the function
- * @param {Expression} node
- * @param {Shape} shape
- * @param {FunctionContext} ctx
- * @returns {Promise<Value>}
- */
-async function readParam(kind, node, shape, ctx) {
-    return node.type === "block"
-        ? readEntries(node, new BlockValue(), shape, ctx, (name, value, inner) =>
-              name === "type"
-                  ? readNestedType(value, kind === "directive" ? "param" : "value", inner)
-                  : inner.resolve(value),
-          )
-        : ctx.resolve(node);
-}
-
-/**
- * @param {string} name
- * @param {ArrayLiteralNode} node
- * @param {FunctionContext} ctx
- * @param {(item: Expression) => Promise<Value>} read
- * @returns {Promise<Value[]>}
- */
-async function readList(name, node, ctx, read) {
-    /** @type {Value[]} */
-    const list = [];
-    /** @type {Map<string | number, { start: number }>} */
-    const nodes = new Map();
-    for (const item of node.values) {
-        /** @type {Value} */
-        const values = item.type === "spread" ? await ctx.resolve(item.source) : [await read(item)];
-        if (!Array.isArray(values)) {
-            return invalidType(
-                ctx,
-                `Expected an array to spread into \`${name}\` but found ${describeValue(values)}`,
-                item,
-            );
-        }
-
-        for (const value of freeze(values)) {
-            nodes.set(list.length, item);
-            list.push(value);
-        }
-    }
-
-    setEntryNodes(list, nodes);
-    return list;
-}
-
-/**
- * @param {WordNode | Expression | undefined} node
- * @returns {string}
- */
-export function describeArgument(node) {
-    return node === undefined ? "nothing" : describeNode(node);
-}
-
-/**
- * @param {StringLiteralNode["chunks"][number]} chunk
- * @returns {string | undefined} `undefined` for anything that is not text
- */
-function chunkText(chunk) {
-    return chunk.type === "textChunk"
-        ? chunk.text
-        : chunk.type === "escapeSequenceChunk"
-          ? chunk.value
-          : undefined;
-}
-
-/**
- * @param {StringLiteralNode} node
- * @param {FunctionContext} ctx
- * @returns {string}
- */
-function plainText(node, ctx) {
-    return node.chunks
-        .map(
-            (chunk) =>
-                chunkText(chunk) ??
-                invalidType(
-                    ctx,
-                    "Expected a string without embedded values but found one with an embedded value",
-                    chunk,
-                ),
-        )
-        .join("");
 }

@@ -25,7 +25,7 @@ export type ErrorCode =
     | "eval.unsupported-version"
     /** A custom function threw, or returned something that is not allowed. */
     | "eval.function-failed"
-    /** Type data or a layout that does not describe a valid type. */
+    /** A type or declaration that breaks one of their rules. */
     | "eval.invalid-type"
     /** A block that does not match its `@schema`. */
     | "eval.schema-mismatch"

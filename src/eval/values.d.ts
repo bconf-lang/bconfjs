@@ -71,6 +71,9 @@ export declare function describeValue(value: Value): string;
 export declare function showValue(value: Value): string;
 
 /** @internal */
+export declare function comparable(value: Value): Exclude<Value, FloatValue>;
+
+/** @internal */
 export declare function constrainedEqual(left: Value, right: Value): boolean;
 
 /** @internal */

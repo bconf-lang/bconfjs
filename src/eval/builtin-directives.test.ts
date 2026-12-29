@@ -723,11 +723,14 @@ describe("Built-in directives", () => {
     });
 
     describe("@bconf", () => {
-        test.each(["0.7", "0.7.0"])("accepts the supported version %s", async (version) => {
-            expect(
-                await evalSource(`@bconf { version = ${JSON.stringify(version)} }\na = 1`),
-            ).toStrictEqual({ a: 1 });
-        });
+        test.each(["0.7", "0.7.0", "0.7.1"])(
+            "accepts the supported version %s",
+            async (version) => {
+                expect(
+                    await evalSource(`@bconf { version = ${JSON.stringify(version)} }\na = 1`),
+                ).toStrictEqual({ a: 1 });
+            },
+        );
 
         test("accepts an empty options block", async () => {
             expect(await evalSource("@bconf {}\na = 1")).toStrictEqual({ a: 1 });
@@ -739,7 +742,7 @@ describe("Built-in directives", () => {
             });
         });
 
-        test.each(["0.7.1", "0.6", "0.07", "0.7.0.0"])(
+        test.each(["0.7.2", "0.6", "0.07", "0.7.0.0"])(
             "rejects the unsupported version %s",
             async (version) => {
                 const error = await getRejection(
@@ -748,7 +751,7 @@ describe("Built-in directives", () => {
 
                 expect(error.code).toBe("eval.unsupported-version");
                 expect(error.reason).toBe(
-                    `Unsupported bconf version \`${version}\`: supported versions are \`0.7\`, \`0.7.0\``,
+                    `Unsupported bconf version \`${version}\`: supported versions are \`0.7\`, \`0.7.0\`, \`0.7.1\``,
                 );
             },
         );

@@ -1,7 +1,8 @@
 # bconfjs
 
 A JavaScript implementation of [bconf](https://bconf-lang.org), a configuration language made for
-composing large or complex configurations. It implements version 0.7.0 of the spec.
+composing large or complex configurations. It implements version 0.7.1 of the spec and
+also accepts files written for 0.7.0.
 
 ## Install
 
@@ -67,8 +68,6 @@ is off until the application turns it on. To skip them, replace the directive:
 ```js
 await bconf.parse(text, { directives: { schema: () => undefined } });
 ```
-
-`@declare` does nothing here, so a wrong declaration is not an error.
 
 ### Smaller bundles
 

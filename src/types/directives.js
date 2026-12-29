@@ -31,3 +31,13 @@ export async function schemaDirective(args, ctx) {
     });
     return undefined;
 }
+
+/**
+ * Does nothing. Declarations are for tools such as editors, and do not change how a document is
+ * evaluated.
+ *
+ * @returns {undefined}
+ */
+export function declareDirective() {
+    return undefined;
+}

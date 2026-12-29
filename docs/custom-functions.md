@@ -109,8 +109,8 @@ const config = await bconf.parse('host = env("HOST", "localhost")', {
 ```
 
 Calling any other function is an error, so valid bconf documents can fail. Modifiers are exported
-with the name they have in bconf. The directives are `bconfDirective`, `exportDirective`,
-`importDirective`, `schemaDirective` and `typeDirective`.
+with the name they have in bconf. The directives are `bconfDirective`, `declareDirective`,
+`exportDirective`, `importDirective`, `schemaDirective` and `typeDirective`.
 
 ## Context
 

@@ -11,6 +11,7 @@ import { parseDocument } from "./parser/parser.js";
 export { BconfError } from "./diagnostics/errors.js";
 export {
     bconf as bconfDirective,
+    declare as declareDirective,
     export as exportDirective,
     import as importDirective,
     schema as schemaDirective,

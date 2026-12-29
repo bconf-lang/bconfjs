@@ -172,4 +172,8 @@ const exportDirective = async (args, ctx) => {
 };
 
 export { exportDirective as export, importDirective as import };
-export { schemaDirective as schema, typeDirective as type } from "../types/directives.js";
+export {
+    declareDirective as declare,
+    schemaDirective as schema,
+    typeDirective as type,
+} from "../types/directives.js";

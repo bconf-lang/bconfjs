@@ -1475,3 +1475,17 @@ describe("@schema", () => {
         });
     });
 });
+
+describe("@declare", () => {
+    test("does nothing, and its arguments are not evaluated", async () => {
+        await expect(
+            evalSource("x = @declare modifier m : { returns = $missing }"),
+        ).resolves.toStrictEqual({ x: null });
+    });
+
+    test("does not create what it declares", async () => {
+        await expect(evalSource("@declare modifier m\na = m()")).rejects.toMatchObject({
+            code: "eval.unknown-modifier",
+        });
+    });
+});

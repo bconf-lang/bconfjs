@@ -112,6 +112,17 @@ Calling any other function is an error, so valid bconf documents can fail. Modif
 with the name they have in bconf. The directives are `bconfDirective`, `declareDirective`,
 `exportDirective`, `importDirective`, `schemaDirective` and `typeDirective`.
 
+`allTypeDirectives` has `@type`, `@schema` and `@declare`, which are most useful together:
+
+```js
+import bconf, { allTypeDirectives, importDirective } from "bconfjs/core";
+
+const config = await bconf.parse("@schema { port = @type int }\nport = 8080", {
+    directives: { import: importDirective, ...allTypeDirectives },
+});
+// { port: 8080 }
+```
+
 ## Context
 
 Both kinds of function get the same context as their second argument. Call its methods on it, as in `ctx.fail(...)`; they don't work when taken out of it.

@@ -75,6 +75,11 @@ export declare const typeDirective: DirectiveFn;
 export declare const schemaDirective: DirectiveFn;
 export declare const declareDirective: DirectiveFn;
 
+/** `@type`, `@schema` and `@declare`, to spread into the `directives` option. */
+export declare const allTypeDirectives: Readonly<
+    Record<"type" | "schema" | "declare", DirectiveFn>
+>;
+
 /** Has no modifiers or directives other than the ones in the options. */
 declare const bconf: Readonly<Bconf>;
 

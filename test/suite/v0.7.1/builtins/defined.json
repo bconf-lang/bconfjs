@@ -1,0 +1,93 @@
+[
+    {
+        "name": "defined() finds keys, variables, indexes and keys with null",
+        "spec": "builtins.md#defined",
+        "input": "$region = \"us-east\"\nserver = { timeout = null; $id = 1; ports = [80] }\nexists = [defined(\"server\"), defined(\"server.timeout\"), defined(\"$region\"), defined(\"server.$id\"), defined(\"server.ports[0]\")]\nmissing = [defined(\"client\"), defined(\"server.host\"), defined(\"$zone\"), defined(\"server.$name\"), defined(\"server.$timeout\")]\nlater = defined(\"last\")\nlast = defined(\"last\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "timeout": { "type": "null", "value": null },
+                            "ports": { "type": "array", "value": [{ "type": "int", "value": "80" }] }
+                        }
+                    },
+                    "exists": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true }
+                        ]
+                    },
+                    "missing": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false }
+                        ]
+                    },
+                    "later": { "type": "boolean", "value": false },
+                    "last": { "type": "boolean", "value": false }
+                }
+            }
+        }
+    },
+    {
+        "name": "defined() starts at the root and not in the block that contains it",
+        "spec": "builtins.md#defined",
+        "input": "$port = 80\nserver = {\n    $host = \"localhost\"\n    name = \"demo\"\n    values = [defined(\"$port\"), defined(\"$host\"), defined(\"name\")]\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "string", "value": "demo" },
+                            "values": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "boolean", "value": true },
+                                    { "type": "boolean", "value": false },
+                                    { "type": "boolean", "value": false }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "defined() with an empty path",
+        "spec": "builtins.md#defined",
+        "input": "value = defined(\"\")",
+        "expected": { "error": "An empty string is not a valid key path" }
+    },
+    {
+        "name": "defined() with a path that ends with a dot",
+        "spec": "builtins.md#defined",
+        "input": "value = defined(\"server.\")",
+        "expected": { "error": "There is no key after the dot" }
+    },
+    {
+        "name": "defined() with null as the path",
+        "spec": "builtins.md#defined",
+        "input": "value = defined(null)",
+        "expected": { "error": "The path must be a string" }
+    },
+    {
+        "name": "defined() with two arguments",
+        "spec": "builtins.md#defined",
+        "input": "value = defined(\"port\", \"host\")",
+        "expected": { "error": "`defined()` takes one argument" }
+    }
+]

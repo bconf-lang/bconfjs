@@ -1,0 +1,59 @@
+[
+    {
+        "name": "trim() removes whitespace from the start, the end or both",
+        "spec": "builtins.md#trim",
+        "input": "default = trim(\"  a b  \")\nstart = trim(\"  a b  \", \"start\")\nend = trim(\"  a b  \", \"end\")\nboth = trim(\"  a b  \", \"both\")\nempty = [trim(\"\"), trim(\"   \"), trim(\"abc\")]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "default": { "type": "string", "value": "a b" },
+                    "start": { "type": "string", "value": "a b  " },
+                    "end": { "type": "string", "value": "  a b" },
+                    "both": { "type": "string", "value": "a b" },
+                    "empty": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "" },
+                            { "type": "string", "value": "" },
+                            { "type": "string", "value": "abc" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "trim() removes every character with the Unicode property White_Space, and nothing else",
+        "spec": "builtins.md#trim",
+        "input": "ascii = trim(\"\\t\\n\\r\\f\\u000B a \\t\\n\\r\\f\\u000B\")\nother = trim(\"\\u0085\\u00A0\\u1680\\u2003\\u2028\\u2029\\u202F\\u205F\\u3000a\\u3000\")\nnot_whitespace = trim(\"\\u200Ba\\uFEFF\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ascii": { "type": "string", "value": "a" },
+                    "other": { "type": "string", "value": "a" },
+                    "not_whitespace": { "type": "string", "value": "\u200ba\ufeff" }
+                }
+            }
+        }
+    },
+    {
+        "name": "trim() with a number",
+        "spec": "builtins.md#trim",
+        "input": "value = trim(42)",
+        "expected": { "error": "The first argument must be a string" }
+    },
+    {
+        "name": "trim() with null as the side",
+        "spec": "builtins.md#trim",
+        "input": "value = trim(\"  a  \", null)",
+        "expected": { "error": "The side must be a string" }
+    },
+    {
+        "name": "trim() with an unknown side",
+        "spec": "builtins.md#trim",
+        "input": "value = trim(\"  a  \", \"all\")",
+        "expected": { "error": "The side must be \"start\", \"end\", or \"both\"" }
+    }
+]

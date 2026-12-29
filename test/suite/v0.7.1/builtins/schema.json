@@ -1,0 +1,266 @@
+[
+    {
+        "name": "A document that matches its schema",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int }\nport = 8080",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "@schema takes the same arguments as @type",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "$Server = @type { host = @type string }\n$types = { Server = $Server }\nvariable = { @schema $Server; host = \"a\" }\npath = { @schema $types.Server; host = \"a\" }\ndetails = { @schema { host = @type string } : { strict }; host = \"a\" }\ncontents = { @schema block :: int; a = 1; b = 2 }\nboth = { @schema block : { min = 1 } : int; a = 1 }\nbuilt_on = { @schema $Server : { max = 1 }; host = \"a\" }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "variable": { "type": "block", "value": { "host": { "type": "string", "value": "a" } } },
+                    "path": { "type": "block", "value": { "host": { "type": "string", "value": "a" } } },
+                    "details": { "type": "block", "value": { "host": { "type": "string", "value": "a" } } },
+                    "contents": {
+                        "type": "block",
+                        "value": { "a": { "type": "int", "value": "1" }, "b": { "type": "int", "value": "2" } }
+                    },
+                    "both": { "type": "block", "value": { "a": { "type": "int", "value": "1" } } },
+                    "built_on": { "type": "block", "value": { "host": { "type": "string", "value": "a" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "A schema does not add defaults or convert values",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port ?= @type int : { default = 8080 }; ratio = @type number }\nresult = @schema block\nratio = 1",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "result": { "type": "null", "value": null }, "ratio": { "type": "int", "value": "1" } }
+            }
+        }
+    },
+    {
+        "name": "Schemas are checked after the whole document, wherever they are written",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int; server = @type block }\nport = \"8080\"\nserver = {\n    @schema { host = @type string }\n    port = 80\n    host = 1\n}\nport = 8080\nserver.host = \"localhost\"\n@schema { port = @type int }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "8080" },
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "port": { "type": "int", "value": "80" },
+                            "host": { "type": "string", "value": "localhost" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Schemas are neither checked nor evaluated if checking is off",
+        "spec": "types.md#when-schemas-are-checked",
+        "input": "@schema { port = @type int }\n@schema $undeclared\n@schema integer\nport = \"8080\"\nresult = @schema { port = @type int }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "port": { "type": "string", "value": "8080" }, "result": { "type": "null", "value": null } }
+            }
+        }
+    },
+    {
+        "name": "A copied block does not have the schema of the original",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "$server = {\n    @schema { port = @type int }\n    port = 80\n}\nserver = $server\nserver.port = \"http\"\nspread = { ...$server; port = \"https\" }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": { "type": "block", "value": { "port": { "type": "string", "value": "http" } } },
+                    "spread": { "type": "block", "value": { "port": { "type": "string", "value": "https" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "An imported block does not have the schema of its file",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true, "files": { "base.bconf": "@schema { port = @type int }\nport = 8080" } },
+        "input": "$base = @import \"./base.bconf\"\n$base.port = \"http\"\nspread = { ...@import \"./base.bconf\"; port = \"https\" }\nbase = $base",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "spread": { "type": "block", "value": { "port": { "type": "string", "value": "https" } } },
+                    "base": { "type": "block", "value": { "port": { "type": "string", "value": "http" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "A block that replaces another does not have its schema",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "server = {\n    @schema { host = @type string }\n    host = \"localhost\"\n}\nserver = { host = 1 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "server": { "type": "block", "value": { "host": { "type": "int", "value": "1" } } } }
+            }
+        }
+    },
+    {
+        "name": "A block can have several schemas",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int }\n@schema { port = @type number : { max = 100 }; host ?= @type string }\nport = 80",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } } }
+    },
+    {
+        "name": "A schema uses the variables as they are where it is written",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "$Port = @type int\n@schema { port = $Port }\n$Port = @type string\nport = 8080",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "Schemas in branches and blocks that are not reached are not checked",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "result = (true => \"ok\" | @schema { missing = @type string })\nserver = (false => { @schema { port = @type int }; port = \"80\" } | { port = \"443\" })",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "result": { "type": "string", "value": "ok" },
+                    "server": { "type": "block", "value": { "port": { "type": "string", "value": "443" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "Variables are not checked, and are not counted as keys",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int } : { strict; max = 1 }\n$host = 1\n$port = \"text\"\nport = 8080",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "A block in an array that does not match its schema",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "servers = [\n    { @schema { port = @type int }; port = 80 },\n    { @schema { port = @type int }; port = \"443\" },\n]",
+        "expected": { "error": "The second block with a schema does not match it" }
+    },
+    {
+        "name": "A value that does not match the contents of the schema",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "@schema block :: int\nport = \"80\"",
+        "expected": { "error": "Every value in the block must be an integer" }
+    },
+    {
+        "name": "A key that a strict schema does not describe",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { host = @type string } : { strict }\nhost = \"localhost\"\nport = 80",
+        "expected": { "error": "The schema is strict, and does not describe `port`" }
+    },
+    {
+        "name": "A document that does not match its schema",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int }\nport = \"8080\"",
+        "expected": { "error": "The port must be an integer" }
+    },
+    {
+        "name": "A schema with an invalid type",
+        "spec": "types.md#built-in-types",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port ?= @type int : { min = 2; max = 1 } }",
+        "expected": { "error": "The type is not valid, because `min` is greater than `max`" }
+    },
+    {
+        "name": "A nested block that does not match its schema",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "server = {\n    @schema { port = @type int }\n    port = \"8080\"\n}",
+        "expected": { "error": "The block with the schema does not match it" }
+    },
+    {
+        "name": "A schema of type `int`",
+        "spec": "types.md#schema",
+        "setup": { "checkSchemas": true },
+        "input": "@schema int\nport = 8080",
+        "expected": { "error": "The document is a block, and not an integer" }
+    },
+    {
+        "name": "A block in a variable that does not match its schema",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "$server = {\n    @schema { port = @type int }\n    port = \"80\"\n}\nport = 80",
+        "expected": { "error": "The block of the variable does not match its schema" }
+    },
+    {
+        "name": "Values of a spread import that do not match the schema",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true, "files": { "port.bconf": "port = 8080\nhost = 1" } },
+        "input": "@schema { host = @type string }\n...@import \"./port.bconf\"",
+        "expected": { "error": "The values that are added by a spread must match the schema" }
+    },
+    {
+        "name": "A value that is changed from outside so that it does not match the schema",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "server = {\n    @schema { port = @type int }\n    port = 80\n}\nserver.port = \"http\"",
+        "expected": { "error": "The change from outside of the block is checked too" }
+    },
+    {
+        "name": "A replaced block that does not match its own schema",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "server = {\n    @schema { host = @type string }\n    host = 1\n}\nserver = { host = \"localhost\" }",
+        "expected": { "error": "The original block is still checked after it is replaced" }
+    },
+    {
+        "name": "Two schemas where the block only matches one",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int }\n@schema { port = @type int : { max = 100 } }\nport = 8080",
+        "expected": { "error": "The block must match all of its schemas" }
+    },
+    {
+        "name": "A strict schema with a key that only another schema describes",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { host = @type string } : { strict }\n@schema { port = @type int }\nhost = \"localhost\"\nport = 80",
+        "expected": { "error": "A strict schema does not take the keys of other schemas into account" }
+    },
+    {
+        "name": "Invalid syntax in a schema while checking is off",
+        "spec": "spec.md#documents",
+        "input": "@schema { port = @type int : { min = 01 } }\nport = 8080",
+        "expected": {
+            "error": "The whole document must have valid syntax, including arguments that are not evaluated"
+        }
+    },
+    {
+        "name": "A schema that uses a variable before it is declared",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = $Port }\n$Port = @type int\nport = 8080",
+        "expected": { "error": "`$Port` is not declared where the schema is written" }
+    },
+    {
+        "name": "A required key that only exists as a variable",
+        "spec": "types.md#when-schemas-are-checked",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port = @type int }\n$port = 8080",
+        "expected": { "error": "`port` is required, and a variable is not a key" }
+    }
+]

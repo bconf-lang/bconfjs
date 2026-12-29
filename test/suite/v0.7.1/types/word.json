@@ -1,0 +1,20 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#word",
+        "input": "type = @type word",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "word" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches nothing",
+        "spec": "types.md#word",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { name = @type word }\nname = \"word\"",
+        "expected": { "error": "No value matches `word`, because it only describes an argument of a directive" }
+    }
+]

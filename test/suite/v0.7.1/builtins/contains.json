@@ -1,0 +1,83 @@
+[
+    {
+        "name": "contains() finds items of an array, compared like with eq()",
+        "spec": "builtins.md#contains",
+        "input": "$block = { port = 80 }\nfound = [contains([\"a\", \"b\"], \"b\"), contains([1.0, 2.0], 1), contains([null], null)]\nnot_found = [contains([\"hello\"], \"hell\"), contains([1], \"1\"), contains([], null), contains([[1]], 1)]\nnever_found = [contains([$block], $block), contains([[1]], [1])]\nexact = contains([9007199254740992.0], 9007199254740993)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "found": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true }
+                        ]
+                    },
+                    "not_found": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false }
+                        ]
+                    },
+                    "never_found": {
+                        "type": "array",
+                        "value": [{ "type": "boolean", "value": false }, { "type": "boolean", "value": false }]
+                    },
+                    "exact": { "type": "boolean", "value": false }
+                }
+            }
+        }
+    },
+    {
+        "name": "contains() finds text in a string",
+        "spec": "builtins.md#contains",
+        "input": "found = [contains(\"hello world\", \"world\"), contains(\"hello\", \"hello\"), contains(\"hello\", \"\"), contains(\"größe 👍\", \"👍\")]\nnot_found = [contains(\"hello\", \"World\"), contains(\"\", \"a\"), contains(\"lo\", \"hello\")]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "found": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true }
+                        ]
+                    },
+                    "not_found": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "contains() with a block",
+        "spec": "builtins.md#contains",
+        "input": "value = contains({ port = 80 }, \"port\")",
+        "expected": { "error": "The source must be a string or an array" }
+    },
+    {
+        "name": "contains() with a number in a string",
+        "spec": "builtins.md#contains",
+        "input": "value = contains(\"8080\", 80)",
+        "expected": { "error": "Only a string can be searched for in a string" }
+    },
+    {
+        "name": "contains() with one argument",
+        "spec": "builtins.md#contains",
+        "input": "value = contains(\"hello\")",
+        "expected": { "error": "`contains()` takes two arguments" }
+    }
+]

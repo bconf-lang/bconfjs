@@ -1,0 +1,169 @@
+[
+    {
+        "name": "An empty document is an empty block",
+        "spec": "spec.md#documents",
+        "input": "",
+        "expected": { "output": { "type": "block", "value": {} } }
+    },
+    {
+        "name": "A byte order mark at the start of the document is ignored",
+        "spec": "spec.md#documents",
+        "input": "\ufeffport = 8080",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "Strings and comments can contain a byte order mark",
+        "spec": "spec.md#documents",
+        "input": "// The comment \ufeff and the string have a byte order mark.\ntext = \"a\ufeffb\"",
+        "expected": { "output": { "type": "block", "value": { "text": { "type": "string", "value": "a\ufeffb" } } } }
+    },
+    {
+        "name": "Keys that differ in case are different keys",
+        "spec": "spec.md#documents",
+        "input": "key = \"lowercase\"\nKey = \"capitalized\"\nKEY = \"uppercase\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "key": { "type": "string", "value": "lowercase" },
+                    "Key": { "type": "string", "value": "capitalized" },
+                    "KEY": { "type": "string", "value": "uppercase" }
+                }
+            }
+        }
+    },
+    {
+        "name": "CRLF can be used for every newline",
+        "spec": "spec.md#documents",
+        "input": "server = {\r\n    host = \"localhost\"\r\n    ports = [\r\n        80,\r\n        443, // Secure\r\n    ]\r\n}\r\nenabled\r\n",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "ports": {
+                                "type": "array",
+                                "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "443" }]
+                            }
+                        }
+                    },
+                    "enabled": { "type": "boolean", "value": true }
+                }
+            }
+        }
+    },
+    {
+        "name": "Branches that are not reached are not evaluated",
+        "spec": "spec.md#documents",
+        "input": "unknown_modifier = (\"ok\" | notAModifier(1))\nunknown_directive = (\"ok\" | @notADirective)\nundeclared = (\"ok\" | $undeclared)\nwrong_type = (\"ok\" | int(\"text\"))\nskipped = (false => $undeclared | \"ok\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "unknown_modifier": { "type": "string", "value": "ok" },
+                    "unknown_directive": { "type": "string", "value": "ok" },
+                    "undeclared": { "type": "string", "value": "ok" },
+                    "wrong_type": { "type": "string", "value": "ok" },
+                    "skipped": { "type": "string", "value": "ok" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A document can end without a newline",
+        "spec": "spec.md#documents",
+        "input": "port = 8080",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "A document can end in a comment without a newline",
+        "spec": "spec.md#documents",
+        "input": "port = 8080 // The document ends here",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "Tabs are whitespace",
+        "spec": "spec.md#documents",
+        "input": "\tport\t=\t8080\t",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "A byte order mark after the start of the document",
+        "spec": "spec.md#documents",
+        "input": "host = \"localhost\"\n\ufeffport = 8080",
+        "expected": {
+            "error": "A byte order mark is only allowed inside strings and comments after the start of a document"
+        }
+    },
+    {
+        "name": "A float that is out of range in a branch that is not reached",
+        "spec": "spec.md#documents",
+        "input": "result = (\"ok\" | 1e400)",
+        "expected": { "error": "A number literal that is out of range is always an error" }
+    },
+    {
+        "name": "A form feed as whitespace",
+        "spec": "spec.md#documents",
+        "input": "\fport = 8080",
+        "expected": { "error": "Only spaces and tabs are whitespace, and U+000C is neither" }
+    },
+    {
+        "name": "An integer that is out of range in a branch that is not reached",
+        "spec": "spec.md#documents",
+        "input": "result = (\"ok\" | 9223372036854775808)",
+        "expected": { "error": "A number literal that is out of range is always an error" }
+    },
+    {
+        "name": "An invalid escape sequence in a branch that is not reached",
+        "spec": "spec.md#documents",
+        "input": "result = (\"ok\" | \"\\q\")",
+        "expected": { "error": "What a string can contain is part of the syntax, and `\\q` is not an escape sequence" }
+    },
+    {
+        "name": "An invalid number in a branch that is not reached",
+        "spec": "spec.md#documents",
+        "input": "result = (\"ok\" | 07)",
+        "expected": { "error": "The whole document must have valid syntax, and an integer cannot have a leading zero" }
+    },
+    {
+        "name": "A line separator (U+2028) as a newline",
+        "spec": "spec.md#documents",
+        "input": "host = \"localhost\"\u2028port = 8080",
+        "expected": { "error": "U+2028 is not a newline" }
+    },
+    {
+        "name": "A carriage return on its own as a newline",
+        "spec": "spec.md#documents",
+        "input": "host = \"localhost\"\rport = 8080",
+        "expected": { "error": "A carriage return on its own is not a newline" }
+    },
+    {
+        "name": "A no-break space (U+00A0) as whitespace",
+        "spec": "spec.md#documents",
+        "input": "port =\u00a08080",
+        "expected": { "error": "Only spaces and tabs are whitespace, and U+00A0 is neither" }
+    },
+    {
+        "name": "Reading a key before the statement that assigns it",
+        "spec": "spec.md#documents",
+        "input": "first = ref(\"second\")\nsecond = 2",
+        "expected": { "error": "`second` has no value yet when `first` is evaluated" }
+    },
+    {
+        "name": "Invalid syntax in a branch that is not reached",
+        "spec": "spec.md#documents",
+        "input": "result = (\"ok\" | [1 2])",
+        "expected": {
+            "error": "The whole document must have valid syntax, and the items of an array need a comma between them"
+        }
+    },
+    {
+        "name": "Two byte order marks at the start of the document",
+        "spec": "spec.md#documents",
+        "input": "\ufeff\ufeffport = 8080",
+        "expected": { "error": "Only a single byte order mark is discarded at the start of a document" }
+    }
+]

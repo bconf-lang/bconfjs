@@ -1,0 +1,82 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#any",
+        "input": "type = @type any",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches a value of any type",
+        "spec": "types.md#any",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { values = [@type any, @type any, @type any] }\nvalues = [null, 1, { a = 1 }]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "null", "value": null },
+                            { "type": "int", "value": "1" },
+                            { "type": "block", "value": { "a": { "type": "int", "value": "1" } } }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Allowed values can be any primitives",
+        "spec": "types.md#any",
+        "input": "mode = @type any : { values = [\"dev\", 1, null, 1.5, true] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "mode": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "any" },
+                            "values": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "string", "value": "dev" },
+                                    { "type": "int", "value": "1" },
+                                    { "type": "null", "value": null },
+                                    { "type": "float", "value": "1.5" },
+                                    { "type": "boolean", "value": true }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A value that is one of the allowed values",
+        "spec": "types.md#any",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { mode = @type any : { values = [\"dev\", null] } }\nmode = null",
+        "expected": { "output": { "type": "block", "value": { "mode": { "type": "null", "value": null } } } }
+    },
+    {
+        "name": "A value that is not one of the allowed values",
+        "spec": "types.md#built-in-types",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { mode = @type any : { values = [\"dev\", 1] } }\nmode = \"1\"",
+        "expected": { "error": "The value is not in `values`" }
+    },
+    {
+        "name": "An array as an allowed value",
+        "spec": "types.md#built-in-types",
+        "input": "value = @type any : { values = [1, [2]] }",
+        "expected": { "error": "Each value must be a primitive" }
+    }
+]

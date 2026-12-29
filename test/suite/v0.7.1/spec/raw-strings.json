@@ -1,0 +1,78 @@
+[
+    {
+        "name": "Raw strings have no escape sequences or embedded values",
+        "spec": "spec.md#raw-strings",
+        "input": "empty = ''\npath = 'C:\\Users\\me\\'\npattern = '^\"\\d+\"$'\ntemplate = 'Hello, ${name}! \\n // \\u0041'",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "empty": { "type": "string", "value": "" },
+                    "path": { "type": "string", "value": "C:\\Users\\me\\" },
+                    "pattern": { "type": "string", "value": "^\"\\d+\"$" },
+                    "template": { "type": "string", "value": "Hello, ${name}! \\n // \\u0041" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Multi-line raw strings are trimmed, and have no escape sequences or embedded values",
+        "spec": "spec.md#raw-strings",
+        "input": "script = '''\n    #!/bin/sh\n    echo \"It's ${HOME}\"\\n\n\texit\n    '''\nquotes = '''a''b'c\"\"\"d'''\nempty = ''''''\nblank = '''  '''",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "script": { "type": "string", "value": "#!/bin/sh\n    echo \"It's ${HOME}\"\\n\n\texit" },
+                    "quotes": { "type": "string", "value": "a''b'c\"\"\"d" },
+                    "empty": { "type": "string", "value": "" },
+                    "blank": { "type": "string", "value": "" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A multi-line raw string with a control character (U+0007)",
+        "spec": "spec.md#raw-strings",
+        "input": "text = '''a\u0007b'''",
+        "expected": { "error": "A raw string cannot contain a control character other than a newline or tab" }
+    },
+    {
+        "name": "A single-line raw string with a literal newline",
+        "spec": "spec.md#raw-strings",
+        "input": "text = 'a\nb'",
+        "expected": { "error": "A single-line raw string cannot contain a literal newline" }
+    },
+    {
+        "name": "A single-line raw string with a literal tab",
+        "spec": "spec.md#raw-strings",
+        "input": "text = 'a\tb'",
+        "expected": { "error": "A single-line raw string cannot contain a literal tab" }
+    },
+    {
+        "name": "A multi-line raw string with a carriage return that is not part of a newline",
+        "spec": "spec.md#raw-strings",
+        "input": "text = '''a\rb'''",
+        "expected": { "error": "A carriage return that is not part of a newline is a control character" }
+    },
+    {
+        "name": "A raw string that is not closed",
+        "spec": "spec.md#raw-strings",
+        "input": "text = 'abc",
+        "expected": { "error": "The string is not closed" }
+    },
+    {
+        "name": "A single quote before the end of a multi-line raw string",
+        "spec": "spec.md#raw-strings",
+        "input": "text = '''a''''",
+        "expected": {
+            "error": "A multi-line raw string ends at the first three single quotes, so there is a quote left"
+        }
+    },
+    {
+        "name": "A single quote in a single-line raw string",
+        "spec": "spec.md#raw-strings",
+        "input": "text = 'It's'",
+        "expected": { "error": "A single-line raw string ends at the first single quote" }
+    }
+]

@@ -11,5 +11,6 @@
     "sortPackageJson": true,
     "useTabs": false,
     "tabWidth": 4,
-    "trailingComma": "all"
+    "trailingComma": "all",
+    "ignorePatterns": ["test/suite"]
 }

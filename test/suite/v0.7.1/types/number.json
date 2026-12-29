@@ -1,0 +1,136 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#number",
+        "input": "type = @type number",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "number" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches integers and floats",
+        "spec": "types.md#number",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ratios = [@type number, @type number] }\nratios = [1, 1.5]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ratios": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "1" }, { "type": "float", "value": "1.5" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Limits are inclusive, and can be of the other number type",
+        "spec": "types.md#number",
+        "setup": { "checkSchemas": true },
+        "input": "$Ratio = @type number : { min = 1; max = 2.0 }\n@schema { ratios = @type array :: $Ratio }\nratios = [1.0, 2]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ratios": {
+                        "type": "array",
+                        "value": [{ "type": "float", "value": "1.0" }, { "type": "int", "value": "2" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Limits can be negative, and integers or floats",
+        "spec": "types.md#number",
+        "input": "ratio = @type number : { min = -1.5; max = 2 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ratio": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "number" },
+                            "min": { "type": "float", "value": "-1.5" },
+                            "max": { "type": "int", "value": "2" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Allowed values can be integers and floats",
+        "spec": "types.md#number",
+        "input": "ratio = @type number : { values = [1, 2.5] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ratio": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "number" },
+                            "values": {
+                                "type": "array",
+                                "value": [{ "type": "int", "value": "1" }, { "type": "float", "value": "2.5" }]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A float that is equal to an allowed integer",
+        "spec": "types.md#number",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ratio = @type number : { values = [1, 2] } }\nratio = 1.0",
+        "expected": { "output": { "type": "block", "value": { "ratio": { "type": "float", "value": "1.0" } } } }
+    },
+    {
+        "name": "A number above `max`",
+        "spec": "types.md#number",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ratio = @type number : { max = 1 } }\nratio = 1.5",
+        "expected": { "error": "The number is greater than `max`" }
+    },
+    {
+        "name": "A value that is not one of the allowed values",
+        "spec": "types.md#number",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ratio = @type number : { values = [1, 2] } }\nratio = 1.5",
+        "expected": { "error": "1.5 is not in `values`" }
+    },
+    {
+        "name": "A string as an allowed value",
+        "spec": "types.md#number",
+        "input": "ratio = @type number : { values = [1, \"2\"] }",
+        "expected": { "error": "Each value must match the type, and \"2\" is a string" }
+    },
+    {
+        "name": "A string for a number type",
+        "spec": "types.md#number",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ratio = @type number }\nratio = \"1\"",
+        "expected": { "error": "A string is not a number" }
+    },
+    {
+        "name": "A number below `min`",
+        "spec": "types.md#number",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ratio = @type number : { min = 0.5 } }\nratio = 0",
+        "expected": { "error": "The number is less than `min`" }
+    },
+    {
+        "name": "A `min` above `max`, compared as an integer and a float",
+        "spec": "types.md#built-in-types",
+        "input": "ratio = @type number : { min = 1.5; max = 1 }",
+        "expected": { "error": "`min` is greater than `max`" }
+    }
+]

@@ -1,0 +1,20 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#void",
+        "input": "type = @type void",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "void" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches nothing, including null",
+        "spec": "types.md#void",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { result = @type void }\nresult = null",
+        "expected": { "error": "No value matches `void`, including `null`" }
+    }
+]

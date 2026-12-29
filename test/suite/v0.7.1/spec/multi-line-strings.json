@@ -1,0 +1,133 @@
+[
+    {
+        "name": "Whitespace at the start and end of a multi-line string is trimmed",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "message = \"\"\"\n    Hello\n      world\n    \"\"\"\ncompact = \"\"\"Hello\n      world\"\"\"\none_line = \"\"\"  Hello  \"\"\"\nblank_lines = \"\"\"\n\n\n    Hello\n\n\n    \"\"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "message": { "type": "string", "value": "Hello\n      world" },
+                    "compact": { "type": "string", "value": "Hello\n      world" },
+                    "one_line": { "type": "string", "value": "Hello" },
+                    "blank_lines": { "type": "string", "value": "Hello" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Two slashes in a multi-line string do not start a comment",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "text = \"\"\"\n    a // b\n    // c\n    \"\"\"",
+        "expected": {
+            "output": { "type": "block", "value": { "text": { "type": "string", "value": "a // b\n    // c" } } }
+        }
+    },
+    {
+        "name": "CRLF is kept in a multi-line string, except where it is trimmed",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "text = \"\"\"\r\na\r\nb\r\n\"\"\"\nescaped = \"\"\"a\\r\\nb\"\"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "text": { "type": "string", "value": "a\nb" },
+                    "escaped": { "type": "string", "value": "a\r\nb" }
+                }
+            }
+        }
+    },
+    {
+        "name": "CRLF is kept in a multi-line raw string, except where it is trimmed",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "text = '''\r\na\r\nb\r\n'''",
+        "expected": { "output": { "type": "block", "value": { "text": { "type": "string", "value": "a\nb" } } } }
+    },
+    {
+        "name": "Whitespace that comes from an embedded value is not trimmed",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "$text = \"\\n Hello \\n\"\ntext = \"\"\"\n    ${$text}\n    \"\"\"\nonly = \"\"\" ${\" \"} \"\"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "text": { "type": "string", "value": "\n Hello \n" },
+                    "only": { "type": "string", "value": " " }
+                }
+            }
+        }
+    },
+    {
+        "name": "Whitespace that comes from an escape sequence is not trimmed",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "end = \"\"\"\n    Hello\\n\n    \"\"\"\nboth = \"\"\" \\t Hello \\u0020 \"\"\"\nonly = \"\"\" \\n \"\"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "end": { "type": "string", "value": "Hello\n" },
+                    "both": { "type": "string", "value": "\t Hello  " },
+                    "only": { "type": "string", "value": "\n" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A multi-line string with only whitespace is empty",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "empty = \"\"\"\"\"\"\nspaces = \"\"\"   \"\"\"\nnewlines = \"\"\"\n\n    \"\"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "empty": { "type": "string", "value": "" },
+                    "spaces": { "type": "string", "value": "" },
+                    "newlines": { "type": "string", "value": "" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Escaped double quotes in a multi-line string",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "text = \"\"\"\\\"a\\\" and \\\"\\\"\\\"b\\\"\\\"\\\"\"\"\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "text": { "type": "string", "value": "\"a\" and \"\"\"b\"\"\"" } }
+            }
+        }
+    },
+    {
+        "name": "Whitespace inside a multi-line string is kept",
+        "spec": "spec.md#newlines-and-whitespace",
+        "input": "text = \"\"\"\na  \n\n\tb\tc\n\"\"\"",
+        "expected": {
+            "output": { "type": "block", "value": { "text": { "type": "string", "value": "a  \n\n\tb\tc" } } }
+        }
+    },
+    {
+        "name": "A multi-line string with a control character (U+0007)",
+        "spec": "spec.md#strings",
+        "input": "text = \"\"\"a\u0007b\"\"\"",
+        "expected": { "error": "A multi-line string cannot contain a control character other than a newline or tab" }
+    },
+    {
+        "name": "A multi-line string with a carriage return that is not part of a newline",
+        "spec": "spec.md#strings",
+        "input": "text = \"\"\"a\rb\"\"\"",
+        "expected": { "error": "A carriage return that is not part of a newline is a control character" }
+    },
+    {
+        "name": "A multi-line string that is not closed",
+        "spec": "spec.md#strings",
+        "input": "text = \"\"\"\n    abc\n    \"\"",
+        "expected": { "error": "The string is not closed" }
+    },
+    {
+        "name": "An unescaped double quote in a multi-line string",
+        "spec": "spec.md#strings",
+        "input": "text = \"\"\"a \"quoted\" word\"\"\"",
+        "expected": { "error": "A double quote inside a multi-line string must be escaped" }
+    }
+]

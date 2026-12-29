@@ -1,0 +1,271 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#self",
+        "input": "type = @type self",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "self" } } } }
+            }
+        }
+    },
+    {
+        "name": "`self` is written as `{ kind = \"self\" }` wherever it is used",
+        "spec": "types.md#self",
+        "input": "$Node = @type {\n    value = @type int\n    children ?= @type array :: self\n}\nnode = $Node\nnamed = @type { ...$Node; name = @type string }\nnested = @type { tree = $Node }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "node": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "value": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    },
+                                    "children": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "array" },
+                                            "contents": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "self" } }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "children" }] }
+                        }
+                    },
+                    "named": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "value": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    },
+                                    "children": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "array" },
+                                            "contents": {
+                                                "type": "block",
+                                                "value": { "kind": { "type": "string", "value": "self" } }
+                                            }
+                                        }
+                                    },
+                                    "name": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "children" }] }
+                        }
+                    },
+                    "nested": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "tree": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "block" },
+                                            "keys": {
+                                                "type": "block",
+                                                "value": {
+                                                    "value": {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                                    },
+                                                    "children": {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "array" },
+                                                            "contents": {
+                                                                "type": "block",
+                                                                "value": {
+                                                                    "kind": { "type": "string", "value": "self" }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            "optional": {
+                                                "type": "array",
+                                                "value": [{ "type": "string", "value": "children" }]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "`self` matches nested values at any depth",
+        "spec": "types.md#self",
+        "setup": { "checkSchemas": true },
+        "input": "$Node = @type {\n    value = @type int\n    children ?= @type array :: self\n}\n$NamedNode = @type { ...$Node; name = @type string }\n@schema { node = $Node; named = $NamedNode }\nnode = { value = 1; children = [{ value = 2 }, { value = 3; children = [{ value = 4 }] }] }\nnamed = { value = 1; name = \"a\"; children = [{ value = 2; name = \"b\" }] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "node": {
+                        "type": "block",
+                        "value": {
+                            "value": { "type": "int", "value": "1" },
+                            "children": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "value": { "type": "int", "value": "2" } } },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "value": { "type": "int", "value": "3" },
+                                            "children": {
+                                                "type": "array",
+                                                "value": [
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "value": { "type": "int", "value": "4" } }
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "named": {
+                        "type": "block",
+                        "value": {
+                            "value": { "type": "int", "value": "1" },
+                            "name": { "type": "string", "value": "a" },
+                            "children": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "value": { "type": "int", "value": "2" },
+                                            "name": { "type": "string", "value": "b" }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "`self` can be in unions, optional keys and contents",
+        "spec": "types.md#self",
+        "setup": { "checkSchemas": true },
+        "input": "$Node = @type { next = (@type self | null); child ?= @type self }\n$Tree = @type block :: self\n@schema { node = $Node; tree = $Tree }\nnode = { next = { next = null }; child = { next = null } }\ntree = { a = { b = {} } }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "node": {
+                        "type": "block",
+                        "value": {
+                            "next": { "type": "block", "value": { "next": { "type": "null", "value": null } } },
+                            "child": { "type": "block", "value": { "next": { "type": "null", "value": null } } }
+                        }
+                    },
+                    "tree": {
+                        "type": "block",
+                        "value": { "a": { "type": "block", "value": { "b": { "type": "block", "value": {} } } } }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "`self` means its own block type, even inside another type",
+        "spec": "types.md#self",
+        "setup": { "checkSchemas": true },
+        "input": "$Node = @type { value = @type int; children ?= @type array :: self }\n@schema { name = @type string; node = $Node }\nname = \"tree\"\nnode = { value = 1; children = [{ value = 2 }] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "name": { "type": "string", "value": "tree" },
+                    "node": {
+                        "type": "block",
+                        "value": {
+                            "value": { "type": "int", "value": "1" },
+                            "children": {
+                                "type": "array",
+                                "value": [{ "type": "block", "value": { "value": { "type": "int", "value": "2" } } }]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A type that refers to itself with its own variable",
+        "spec": "types.md#self",
+        "input": "$Node = @type { children ?= @type array :: $Node }",
+        "expected": { "error": "`$Node` has no value until its type has been evaluated" }
+    },
+    {
+        "name": "`self` means the new type after a spread",
+        "spec": "types.md#self",
+        "setup": { "checkSchemas": true },
+        "input": "$Node = @type { value = @type int; children ?= @type array :: self }\n$NamedNode = @type { ...$Node; name = @type string }\n@schema { node = $NamedNode }\nnode = { value = 1; name = \"a\"; children = [{ value = 2 }] }",
+        "expected": { "error": "`self` means the new type after a spread, so the child needs a name" }
+    },
+    {
+        "name": "`self` means the new type after building on a type",
+        "spec": "types.md#self",
+        "setup": { "checkSchemas": true },
+        "input": "$Node = @type { value = @type int; children ?= @type array :: self }\n@schema { node = @type $Node : { strict } }\nnode = { value = 1; children = [{ value = 2; name = \"b\" }] }",
+        "expected": { "error": "`self` means the new type, so the child is strict too" }
+    },
+    {
+        "name": "A nested value that does not match `self`",
+        "spec": "types.md#self",
+        "setup": { "checkSchemas": true },
+        "input": "$Node = @type { value = @type int; children ?= @type array :: self }\n@schema { node = $Node }\nnode = { value = 1; children = [{ value = 2; children = [{ value = \"3\" }] }] }",
+        "expected": { "error": "Each child must match the type too, at any depth" }
+    },
+    {
+        "name": "A nested value that does not match a union with `self`",
+        "spec": "types.md#self",
+        "setup": { "checkSchemas": true },
+        "input": "$Node = @type { next = (@type self | null) }\n@schema { node = $Node }\nnode = { next = { next = 1 } }",
+        "expected": { "error": "The value of the inner `next` is neither another node nor `null`" }
+    },
+    {
+        "name": "A schema of `self` without a block type around it",
+        "spec": "types.md#self",
+        "setup": { "checkSchemas": true },
+        "input": "@schema self\nport = 8080",
+        "expected": { "error": "`self` has no block type around it" }
+    }
+]

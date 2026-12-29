@@ -1,0 +1,87 @@
+[
+    {
+        "name": "A supported version",
+        "spec": "builtins.md#version",
+        "input": "@bconf { version = \"0.7.1\" }\nport = 8080",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "@bconf can come after other statements, and take its options from a variable",
+        "spec": "builtins.md#version",
+        "input": "$version = \"0.7.1\"\n$options = { version = $version }\nport = 8080\n@bconf $options",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "8080" } } } }
+    },
+    {
+        "name": "An unsupported version in a branch that is not reached",
+        "spec": "builtins.md#version",
+        "input": "result = (\"ok\" | @bconf { version = \"99.0\" })",
+        "expected": { "output": { "type": "block", "value": { "result": { "type": "string", "value": "ok" } } } }
+    },
+    {
+        "name": "@bconf with a string instead of a block",
+        "spec": "builtins.md#bconf",
+        "input": "@bconf \"0.7.1\"",
+        "expected": { "error": "The options must be a block" }
+    },
+    {
+        "name": "@bconf with two arguments",
+        "spec": "builtins.md#bconf",
+        "input": "@bconf { version = \"0.7.1\" } { version = \"0.7.1\" }",
+        "expected": { "error": "`@bconf` takes one argument" }
+    },
+    {
+        "name": "@bconf with an unknown option",
+        "spec": "builtins.md#bconf",
+        "input": "@bconf { version = \"0.7.1\"; strict = true }",
+        "expected": { "error": "`strict` is not an option" }
+    },
+    {
+        "name": "An unsupported version",
+        "spec": "builtins.md#version",
+        "input": "@bconf { version = \"99.0\" }",
+        "expected": { "error": "The implementation does not support this version" }
+    },
+    {
+        "name": "An unsupported version after other statements",
+        "spec": "builtins.md#version",
+        "input": "port = 8080\n@bconf { version = \"99.0.0\" }",
+        "expected": { "error": "The implementation does not support this version" }
+    },
+    {
+        "name": "An unsupported version in an imported file",
+        "spec": "builtins.md#version",
+        "setup": { "files": { "unsupported-version.bconf": "@bconf { version = \"99.0\" }\nport = 8080" } },
+        "input": "...@import \"./unsupported-version.bconf\"",
+        "expected": { "error": "The implementation does not support the version of the imported file" }
+    },
+    {
+        "name": "A float as the version",
+        "spec": "builtins.md#version",
+        "input": "@bconf { version = 0.7 }",
+        "expected": { "error": "The version must be a string" }
+    },
+    {
+        "name": "A version with four numbers",
+        "spec": "builtins.md#version",
+        "input": "@bconf { version = \"0.7.1.0\" }",
+        "expected": { "error": "The version can only have a major, a minor and a patch number" }
+    },
+    {
+        "name": "A version with one number",
+        "spec": "builtins.md#version",
+        "input": "@bconf { version = \"0\" }",
+        "expected": { "error": "The version must have a major and a minor number" }
+    },
+    {
+        "name": "A version that starts with `v`",
+        "spec": "builtins.md#version",
+        "input": "@bconf { version = \"v0.7.1\" }",
+        "expected": { "error": "The version only has numbers and dots" }
+    },
+    {
+        "name": "@bconf without options",
+        "spec": "builtins.md#bconf",
+        "input": "@bconf",
+        "expected": { "error": "The options are a required argument" }
+    }
+]

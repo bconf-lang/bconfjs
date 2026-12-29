@@ -1,0 +1,23 @@
+[
+    {
+        "name": "A key with `null` exists",
+        "spec": "spec.md#null",
+        "input": "parent = null\nhas_parent = defined(\"parent\")\nlist = [null]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "parent": { "type": "null", "value": null },
+                    "has_parent": { "type": "boolean", "value": true },
+                    "list": { "type": "array", "value": [{ "type": "null", "value": null }] }
+                }
+            }
+        }
+    },
+    {
+        "name": "`NULL` in uppercase",
+        "spec": "spec.md#null",
+        "input": "parent = NULL",
+        "expected": { "error": "`null` is lowercase" }
+    }
+]

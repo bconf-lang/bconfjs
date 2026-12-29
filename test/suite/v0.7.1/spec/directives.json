@@ -1,0 +1,120 @@
+[
+    {
+        "name": "A directive can be a value, and is `null` if it has no result",
+        "spec": "spec.md#directives",
+        "input": "no_result = @export {}\nlist = [@export {}, 1]\nblock = @type int",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "no_result": { "type": "null", "value": null },
+                    "list": {
+                        "type": "array",
+                        "value": [{ "type": "null", "value": null }, { "type": "int", "value": "1" }]
+                    },
+                    "block": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "Arguments can span lines inside brackets, braces, parentheses and multi-line strings",
+        "spec": "spec.md#trivia",
+        "input": "port = @type int : {\n    min = 1\n    max = 10\n}\nunreached = (\"ok\" | @run [\n    1\n] \"\"\"\n    text\n    \"\"\" (\n    1\n) max(\n    1\n) $variable @nested true)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" },
+                            "max": { "type": "int", "value": "10" }
+                        }
+                    },
+                    "unreached": { "type": "string", "value": "ok" }
+                }
+            }
+        }
+    },
+    {
+        "name": "The arguments end at a comma, semicolon, pipe or closing bracket",
+        "spec": "spec.md#trivia",
+        "input": "array = [@type int, @type string]\nsemicolon = @type int; next = 1\nblock = { type = @type int }\nresolver = (false => @type int | @type string)\nparentheses = (@type int)\ncomment = @type int // Not an argument\ncondition = (\"ok\" | (@run a => 1 | 2))",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "array": {
+                        "type": "array",
+                        "value": [
+                            { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                            { "type": "block", "value": { "kind": { "type": "string", "value": "string" } } }
+                        ]
+                    },
+                    "semicolon": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                    "next": { "type": "int", "value": "1" },
+                    "block": {
+                        "type": "block",
+                        "value": {
+                            "type": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                        }
+                    },
+                    "resolver": { "type": "block", "value": { "kind": { "type": "string", "value": "string" } } },
+                    "parentheses": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                    "comment": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                    "condition": { "type": "string", "value": "ok" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Details on the line after the colon",
+        "spec": "spec.md#trivia",
+        "input": "$details = { min = 1 }\nport = @type int :\n    $details",
+        "expected": { "error": "A newline ends the arguments, so there are no details after the colon" }
+    },
+    {
+        "name": "A comment between the arguments of a directive",
+        "spec": "spec.md#trivia",
+        "input": "port = @type int // comment\n    : { min = 1 }",
+        "expected": { "error": "A comment ends the arguments, and a statement cannot start with a colon" }
+    },
+    {
+        "name": "An unknown directive as a value",
+        "spec": "spec.md#directives",
+        "input": "value = @notADirective 1",
+        "expected": { "error": "There is no directive with this name" }
+    },
+    {
+        "name": "An unknown directive as a statement",
+        "spec": "spec.md#directives",
+        "input": "@notADirective",
+        "expected": { "error": "There is no directive with this name" }
+    },
+    {
+        "name": "A directive with a result that nothing uses",
+        "spec": "spec.md#directives",
+        "input": "@type int",
+        "expected": { "error": "Nothing uses the result of the directive" }
+    },
+    {
+        "name": "A directive in a block with a result that nothing uses",
+        "spec": "spec.md#directives",
+        "input": "server = {\n    @type string\n}",
+        "expected": { "error": "Nothing uses the result of the directive" }
+    },
+    {
+        "name": "Whitespace between the `@` and the name of a directive",
+        "spec": "spec.md#directives",
+        "input": "value = (\"ok\" | @ run)",
+        "expected": { "error": "The name must follow the `@` immediately" }
+    },
+    {
+        "name": "An `@` without a name",
+        "spec": "spec.md#directives",
+        "input": "value = (\"ok\" | @)",
+        "expected": { "error": "A directive needs a name after the `@`" }
+    }
+]

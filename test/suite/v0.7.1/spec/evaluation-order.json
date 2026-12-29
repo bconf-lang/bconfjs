@@ -1,0 +1,150 @@
+[
+    {
+        "name": "A block has no value for `defined()` until it has been evaluated",
+        "spec": "spec.md#evaluation-order",
+        "input": "app = {\n    name = \"demo\"\n    found = [defined(\"app\"), defined(\"app.name\")]\n}\nfound = [defined(\"app\"), defined(\"app.name\"), defined(\"found\")]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "app": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "string", "value": "demo" },
+                            "found": {
+                                "type": "array",
+                                "value": [{ "type": "boolean", "value": false }, { "type": "boolean", "value": false }]
+                            }
+                        }
+                    },
+                    "found": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": false }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A block that replaces another one can read the previous block",
+        "spec": "spec.md#evaluation-order",
+        "input": "app = { server = { id = \"old\" } }\napp.server = {\n    previous = ref(\"app.server.id\")\n    id = \"new\"\n    still = ref(\"app.server.id\")\n}\nafter = ref(\"app.server.id\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "app": {
+                        "type": "block",
+                        "value": {
+                            "server": {
+                                "type": "block",
+                                "value": {
+                                    "previous": { "type": "string", "value": "old" },
+                                    "id": { "type": "string", "value": "new" },
+                                    "still": { "type": "string", "value": "old" }
+                                }
+                            }
+                        }
+                    },
+                    "after": { "type": "string", "value": "new" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A new value can read the previous value",
+        "spec": "spec.md#evaluation-order",
+        "input": "ports = [80]\nports = [...ref(\"ports\"), 443]\n$name = \"DEMO\"\n$name = lower($name)\nname = $name\n$server = { host = \"localhost\" }\n$server = { ...$server; port = 80 }\nserver = $server",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "443" }]
+                    },
+                    "name": { "type": "string", "value": "demo" },
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "port": { "type": "int", "value": "80" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A new item can read the previous array",
+        "spec": "spec.md#evaluation-order",
+        "input": "items = [1, 2]\nitems[0] = ref(\"items\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "items": {
+                        "type": "array",
+                        "value": [
+                            {
+                                "type": "array",
+                                "value": [{ "type": "int", "value": "1" }, { "type": "int", "value": "2" }]
+                            },
+                            { "type": "int", "value": "2" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Statements are evaluated in order, and later changes do not affect earlier values",
+        "spec": "spec.md#evaluation-order",
+        "input": "app = {\n    $name = \"demo\"\n    name = $name\n    $name = \"changed\"\n    server = { name = $name }\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "app": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "string", "value": "demo" },
+                            "server": {
+                                "type": "block",
+                                "value": { "name": { "type": "string", "value": "changed" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "An array that reads one of its own items",
+        "spec": "spec.md#evaluation-order",
+        "input": "$list = [1, $list[0]]",
+        "expected": { "error": "`$list` has no value until the whole array has been evaluated" }
+    },
+    {
+        "name": "A block that reads one of its own keys with `ref()`",
+        "spec": "spec.md#evaluation-order",
+        "input": "app = {\n    name = \"demo\"\n    title = ref(\"app.name\")\n}",
+        "expected": { "error": "`app` has no value until the whole block has been evaluated" }
+    },
+    {
+        "name": "A block variable that reads one of its own keys",
+        "spec": "spec.md#evaluation-order",
+        "input": "$app = { name = \"demo\"; title = $app.name }",
+        "expected": { "error": "`$app` has no value until the whole block has been evaluated" }
+    },
+    {
+        "name": "A key that reads its own value",
+        "spec": "spec.md#evaluation-order",
+        "input": "port = ref(\"port\")",
+        "expected": { "error": "`port` has no value until its own value has been evaluated" }
+    }
+]

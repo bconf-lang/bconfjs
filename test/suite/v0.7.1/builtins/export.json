@@ -1,0 +1,208 @@
+[
+    {
+        "name": "@export makes variables readable for the file that imports it",
+        "spec": "builtins.md#export",
+        "setup": {
+            "files": {
+                "variables.bconf": "$host = \"localhost\"\n$port = 8080\n$secret = \"hidden\"\nname = \"app\"\n@export { $host; $port } // One statement\n@export {\n    // A comment\n    $env = \"prod\"; ;\n    $same_env = $env\n}"
+            }
+        },
+        "input": "$base = @import \"./variables.bconf\"\nbase = $base\nvalues = [$base.$host, $base.$port, $base.$env, $base.$same_env]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "base": { "type": "block", "value": { "name": { "type": "string", "value": "app" } } },
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "localhost" },
+                            { "type": "int", "value": "8080" },
+                            { "type": "string", "value": "prod" },
+                            { "type": "string", "value": "prod" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "@export can use every kind of assignment, and declares its own variables",
+        "spec": "builtins.md#export",
+        "setup": {
+            "files": {
+                "assignments.bconf": "$name = \"outer\"\n$server = { host = \"outer\" }\n@export {\n    $name ?= \"inner\"\n    $server.port = 80\n    $debug = true\n    $debug = false\n}\nname = $name\nserver = $server"
+            }
+        },
+        "input": "$base = @import \"./assignments.bconf\"\nbase = $base\nvalues = [$base.$name, $base.$server, $base.$debug]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "base": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "string", "value": "outer" },
+                            "server": { "type": "block", "value": { "host": { "type": "string", "value": "outer" } } }
+                        }
+                    },
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "inner" },
+                            { "type": "block", "value": { "port": { "type": "int", "value": "80" } } },
+                            { "type": "boolean", "value": false }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "@export captures a variable when it is evaluated",
+        "spec": "builtins.md#export",
+        "setup": {
+            "files": {
+                "captured.bconf": "$ports = [80]\n@export { $ports }\n$ports = [443]\n$list = [1]\n@export { $list }\n$list[0] = 2"
+            }
+        },
+        "input": "$base = @import \"./captured.bconf\"\nvalues = [$base.$ports, $base.$list]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "array", "value": [{ "type": "int", "value": "80" }] },
+                            { "type": "array", "value": [{ "type": "int", "value": "1" }] }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "@export in a nested block exports from the whole file",
+        "spec": "builtins.md#export",
+        "setup": {
+            "files": {
+                "nested.bconf": "$host = \"localhost\"\nserver = {\n    $port = 80\n    tls = {\n        $version = 3\n        @export { $version; $host }\n    }\n    @export { $port }\n}"
+            }
+        },
+        "input": "$base = @import \"./nested.bconf\"\nvalues = [$base.$port, $base.$version, $base.$host]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "80" },
+                            { "type": "int", "value": "3" },
+                            { "type": "string", "value": "localhost" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A later @export replaces the value of an earlier one",
+        "spec": "builtins.md#export",
+        "setup": {
+            "files": {
+                "replaced.bconf": "$host = \"localhost\"\n@export { $host }\n@export { $host = \"example.com\" }\n@export { $port = 80 }\n@export { $port = 443 }"
+            }
+        },
+        "input": "$base = @import \"./replaced.bconf\"\nvalues = [$base.$host, $base.$port]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [{ "type": "string", "value": "example.com" }, { "type": "int", "value": "443" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "@export can have an empty block, and is null as a value",
+        "spec": "builtins.md#export",
+        "input": "result = @export {}\n@export {\n    // Nothing to export\n    ;\n}",
+        "expected": { "output": { "type": "block", "value": { "result": { "type": "null", "value": null } } } }
+    },
+    {
+        "name": "@export with an index and no value",
+        "spec": "builtins.md#export",
+        "input": "$ports = [80]\n@export { $ports[0] }",
+        "expected": { "error": "Without a value, only a single variable can be exported" }
+    },
+    {
+        "name": "@export with a key",
+        "spec": "builtins.md#export",
+        "input": "@export { host = \"localhost\" }",
+        "expected": { "error": "Only variables can be exported" }
+    },
+    {
+        "name": "@export with a variable that does not exist",
+        "spec": "builtins.md#export",
+        "input": "@export { $host }",
+        "expected": { "error": "`$host` does not exist" }
+    },
+    {
+        "name": "Reading a variable that is not exported",
+        "spec": "builtins.md#export",
+        "setup": {
+            "files": {
+                "variables.bconf": "$host = \"localhost\"\n$port = 8080\n$secret = \"hidden\"\nname = \"app\"\n@export { $host; $port } // One statement\n@export {\n    // A comment\n    $env = \"prod\"; ;\n    $same_env = $env\n}"
+            }
+        },
+        "input": "$base = @import \"./variables.bconf\"\nsecret = $base.$secret",
+        "expected": { "error": "`$secret` is not exported" }
+    },
+    {
+        "name": "Reading an exported variable in the file that exports it",
+        "spec": "builtins.md#export",
+        "input": "@export { $env = \"prod\" }\nenv = $env",
+        "expected": { "error": "`$env` only exists inside the block of `@export`" }
+    },
+    {
+        "name": "@export with a path and no value",
+        "spec": "builtins.md#export",
+        "input": "$server = { host = \"localhost\" }\n@export { $server.host }",
+        "expected": { "error": "Without a value, only a single variable can be exported" }
+    },
+    {
+        "name": "@export with a spread",
+        "spec": "builtins.md#export",
+        "input": "$server = { host = \"localhost\" }\n@export { ...$server }",
+        "expected": { "error": "A spread cannot be in the block of `@export`" }
+    },
+    {
+        "name": "@export with a key on its own",
+        "spec": "builtins.md#export",
+        "input": "@export { host }",
+        "expected": { "error": "Only variables can be exported" }
+    },
+    {
+        "name": "@export with two arguments",
+        "spec": "builtins.md#export",
+        "input": "@export {} {}",
+        "expected": { "error": "`@export` takes one argument" }
+    },
+    {
+        "name": "@export with a variable as its argument",
+        "spec": "builtins.md#export",
+        "input": "$variables = {}\n@export $variables",
+        "expected": { "error": "The argument must be written as a literal block" }
+    },
+    {
+        "name": "@export without an argument",
+        "spec": "builtins.md#export",
+        "input": "@export",
+        "expected": { "error": "The block is a required argument" }
+    }
+]

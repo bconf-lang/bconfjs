@@ -1,0 +1,65 @@
+[
+    {
+        "name": "A resolver can start with a pipe and span lines",
+        "spec": "spec.md#resolvers",
+        "input": "one_line = (\"a\" | \"b\")\nleading_pipe = ( | \"a\" | \"b\")\nseveral_lines = (\n    | \"a\"\n    | \"b\"\n)\nwithout_leading_pipe = (\"a\"\n    | \"b\"\n)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "one_line": { "type": "string", "value": "a" },
+                    "leading_pipe": { "type": "string", "value": "a" },
+                    "several_lines": { "type": "string", "value": "a" },
+                    "without_leading_pipe": { "type": "string", "value": "a" }
+                }
+            }
+        }
+    },
+    {
+        "name": "The first branch without a condition is used, even if it is `null` or `false`",
+        "spec": "spec.md#resolvers",
+        "input": "value = (\"value\")\nnested = (((1)))\nnull = (null | \"unreached\")\nfalse = (false | \"unreached\")\nblock = ({ port = 80 })",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "value": { "type": "string", "value": "value" },
+                    "nested": { "type": "int", "value": "1" },
+                    "null": { "type": "null", "value": null },
+                    "false": { "type": "boolean", "value": false },
+                    "block": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "An empty resolver",
+        "spec": "spec.md#resolvers",
+        "input": "value = ()",
+        "expected": { "error": "A resolver needs a branch" }
+    },
+    {
+        "name": "A resolver that is not closed",
+        "spec": "spec.md#resolvers",
+        "input": "value = (\"a\" | \"b\"",
+        "expected": { "error": "The parentheses are not closed" }
+    },
+    {
+        "name": "A resolver with only a pipe",
+        "spec": "spec.md#resolvers",
+        "input": "value = (|)",
+        "expected": { "error": "There is no branch after the pipe" }
+    },
+    {
+        "name": "A pipe after the last branch",
+        "spec": "spec.md#resolvers",
+        "input": "value = (\"a\" |)",
+        "expected": { "error": "There is no branch after the last pipe" }
+    },
+    {
+        "name": "Two pipes in a row",
+        "spec": "spec.md#resolvers",
+        "input": "value = (\"a\" | | \"b\")",
+        "expected": { "error": "There is no branch between the pipes" }
+    }
+]

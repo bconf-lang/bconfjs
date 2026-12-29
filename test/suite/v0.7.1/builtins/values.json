@@ -1,0 +1,57 @@
+[
+    {
+        "name": "Changing the result of values() does not change the original",
+        "spec": "builtins.md#values",
+        "input": "$cfg = { tls = { port = 443 } }\n$values = values($cfg)\n$values[0].port = 80\ncfg = $cfg\nvalues = $values",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "cfg": {
+                        "type": "block",
+                        "value": { "tls": { "type": "block", "value": { "port": { "type": "int", "value": "443" } } } }
+                    },
+                    "values": {
+                        "type": "array",
+                        "value": [{ "type": "block", "value": { "port": { "type": "int", "value": "80" } } }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "values() returns the values in the order of their keys, without variables",
+        "spec": "builtins.md#values",
+        "input": "values = values({ port = 80; 👍 = 2; ﬁ = 1; $secret = \"abc\"; tls = { enabled }; host = null })\nempty = values({})",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "null", "value": null },
+                            { "type": "int", "value": "80" },
+                            { "type": "block", "value": { "enabled": { "type": "boolean", "value": true } } },
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "2" }
+                        ]
+                    },
+                    "empty": { "type": "array", "value": [] }
+                }
+            }
+        }
+    },
+    {
+        "name": "values() with an array",
+        "spec": "builtins.md#values",
+        "input": "value = values([1])",
+        "expected": { "error": "The argument must be a block" }
+    },
+    {
+        "name": "Reading a variable of a nested block after values()",
+        "spec": "builtins.md#values",
+        "input": "$values = values({ tls = { $port = 443 } })\nport = $values[0].$port",
+        "expected": { "error": "The values are copies, which leave out variables" }
+    }
+]

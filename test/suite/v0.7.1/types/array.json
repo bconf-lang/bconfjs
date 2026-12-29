@@ -1,0 +1,519 @@
+[
+    {
+        "name": "The name of the type",
+        "spec": "types.md#array",
+        "input": "type = @type array",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "type": { "type": "block", "value": { "kind": { "type": "string", "value": "array" } } } }
+            }
+        }
+    },
+    {
+        "name": "Matches an array with any items",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { items = @type array; empty = @type array }\nitems = [1, \"a\", null]\nempty = []",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "items": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "1" },
+                            { "type": "string", "value": "a" },
+                            { "type": "null", "value": null }
+                        ]
+                    },
+                    "empty": { "type": "array", "value": [] }
+                }
+            }
+        }
+    },
+    {
+        "name": "Limits are inclusive, and count items",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "$Ports = @type array : { min = 1; max = 2 }\n@schema { ports = $Ports; more_ports = $Ports }\nports = [80]\nmore_ports = [80, 443]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": { "type": "array", "value": [{ "type": "int", "value": "80" }] },
+                    "more_ports": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "443" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "`min` can be zero",
+        "spec": "types.md#array",
+        "input": "ports = @type array : { min = 0 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "min": { "type": "int", "value": "0" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "An array type lists types and literals, and can be empty",
+        "spec": "types.md#array",
+        "input": "point = @type [@type int, @type float]\nliterals = @type [\"run\", null,]\nempty = @type []\nids = @type array : { unique } : int",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "point": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "float" } } }
+                                ]
+                            },
+                            "contents": { "type": "null", "value": null }
+                        }
+                    },
+                    "literals": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "run" }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "null", "value": null }
+                                        }
+                                    }
+                                ]
+                            },
+                            "contents": { "type": "null", "value": null }
+                        }
+                    },
+                    "empty": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": { "type": "null", "value": null }
+                        }
+                    },
+                    "ids": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "unique": { "type": "boolean", "value": true },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "`min` and `max` can be equal to the number of items, and contents allow a greater `min`",
+        "spec": "types.md#array",
+        "input": "exact = @type [@type int] : { min = 1; max = 1 }\nnone_missing = @type [@type int] : { min = 5 } : int",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "exact": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                                ]
+                            },
+                            "contents": { "type": "null", "value": null },
+                            "min": { "type": "int", "value": "1" },
+                            "max": { "type": "int", "value": "1" }
+                        }
+                    },
+                    "none_missing": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                                ]
+                            },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                            "min": { "type": "int", "value": "5" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Contents that are given replace those that come from a spread",
+        "spec": "types.md#array",
+        "input": "$Command = @type [\"run\"] :: string\ncommand = @type [...$Command] :: int",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "command": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "run" }
+                                        }
+                                    }
+                                ]
+                            },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Array types can be spread into an array type",
+        "spec": "types.md#array",
+        "input": "$Point = @type [@type int, @type int]\n$Command = @type [\"run\"] :: string\nlabeled = @type [@type string, ...$Point, true]\ncommand = @type [\"sudo\", ...$Command]\nstrings = @type [\"a\", ...@type array :: string]\nanything = @type [\"a\", ...@type array]\ninline = @type [...[\"a\", \"b\"], \"c\"]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "labeled": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "string" } } },
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "boolean", "value": true }
+                                        }
+                                    }
+                                ]
+                            },
+                            "contents": { "type": "null", "value": null }
+                        }
+                    },
+                    "command": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "sudo" }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "run" }
+                                        }
+                                    }
+                                ]
+                            },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "strings": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "a" }
+                                        }
+                                    }
+                                ]
+                            },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "anything": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "a" }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "inline": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "a" }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "b" }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "c" }
+                                        }
+                                    }
+                                ]
+                            },
+                            "contents": { "type": "null", "value": null }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Listed items match by position, and contents match the rest",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema {\n    point = [@type int, @type string]\n    empty = []\n    command = @type [\"run\"] :: int\n    only_command = @type [\"run\"] :: int\n}\npoint = [1, \"a\"]\nempty = []\ncommand = [\"run\", 1, 2]\nonly_command = [\"run\"]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "point": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "1" }, { "type": "string", "value": "a" }]
+                    },
+                    "empty": { "type": "array", "value": [] },
+                    "command": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "run" },
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "2" }
+                        ]
+                    },
+                    "only_command": { "type": "array", "value": [{ "type": "string", "value": "run" }] }
+                }
+            }
+        }
+    },
+    {
+        "name": "Blocks and arrays are never equal in a unique array",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ids = @type array : { unique } }\nids = [1, \"1\", true, null, {}, {}, [1], [1]]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ids": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "1" },
+                            { "type": "string", "value": "1" },
+                            { "type": "boolean", "value": true },
+                            { "type": "null", "value": null },
+                            { "type": "block", "value": {} },
+                            { "type": "block", "value": {} },
+                            { "type": "array", "value": [{ "type": "int", "value": "1" }] },
+                            { "type": "array", "value": [{ "type": "int", "value": "1" }] }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "An item after a spread of a type with `any` contents",
+        "spec": "types.md#array",
+        "input": "tags = @type [...@type array, @type int]",
+        "expected": { "error": "The contents of `array` are `any`, so no item can come after it" }
+    },
+    {
+        "name": "An item after a spread of a type with contents",
+        "spec": "types.md#array",
+        "input": "$Tags = @type array :: string\ntags = @type [...$Tags, @type int]",
+        "expected": { "error": "No item can come after a spread of a type that has contents" }
+    },
+    {
+        "name": "A `max` below the number of listed items",
+        "spec": "types.md#array",
+        "input": "point = @type [@type int, @type int] : { max = 1 }",
+        "expected": { "error": "`max` is less than the number of items that the type lists" }
+    },
+    {
+        "name": "A `min` above the number of listed items without contents",
+        "spec": "types.md#array",
+        "input": "point = @type [@type int, @type int] : { min = 3 }",
+        "expected": {
+            "error": "Without contents, `min` cannot be greater than the number of items that the type lists"
+        }
+    },
+    {
+        "name": "A spread after a spread of a type with contents",
+        "spec": "types.md#array",
+        "input": "$Tags = @type array :: string\n$Point = @type [@type int]\ntags = @type [...$Tags, ...$Point]",
+        "expected": { "error": "No spread can come after a spread of a type that has contents" }
+    },
+    {
+        "name": "Spreading a block type into an array type",
+        "spec": "types.md#array",
+        "input": "$Server = @type { host = @type string }\ntags = @type [...$Server]",
+        "expected": { "error": "Only an array type can be spread into an array type" }
+    },
+    {
+        "name": "Spreading a string type into an array type",
+        "spec": "types.md#array",
+        "input": "tags = @type [...@type string]",
+        "expected": { "error": "Only an array type can be spread into an array type" }
+    },
+    {
+        "name": "An empty block for an array type",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ports = @type array }\nports = {}",
+        "expected": { "error": "A block is not an array" }
+    },
+    {
+        "name": "More items than the type lists",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { point = [@type int, @type int] }\npoint = [1, 2, 3]",
+        "expected": { "error": "The type has no contents, so there cannot be more items than it lists" }
+    },
+    {
+        "name": "Fewer items than the type lists",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { point = [@type int, @type int] }\npoint = [1]",
+        "expected": { "error": "Every item that the type lists is required" }
+    },
+    {
+        "name": "A listed item of another type",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { point = [@type int, @type int] }\npoint = [1, \"2\"]",
+        "expected": { "error": "The second item must be an integer" }
+    },
+    {
+        "name": "An item that does not match the contents of the array type",
+        "spec": "types.md#contents",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { command = @type [\"run\"] :: string }\ncommand = [\"run\", \"fast\", 1]",
+        "expected": { "error": "Every item after the first one must be a string" }
+    },
+    {
+        "name": "Fewer items than `min`",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { tags = @type array : { min = 1 } }\ntags = []",
+        "expected": { "error": "The array has fewer items than `min`" }
+    },
+    {
+        "name": "More items than `max`",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { tags = @type array : { max = 1 } }\ntags = [1, 2]",
+        "expected": { "error": "The array has more items than `max`" }
+    },
+    {
+        "name": "Two equal items in a unique array",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ids = @type array : { unique } : int }\nids = [1, 2, 1]",
+        "expected": { "error": "Two of the items are equal" }
+    },
+    {
+        "name": "An integer and a float that are equal in a unique array",
+        "spec": "types.md#array",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { ids = @type array : { unique } : number }\nids = [1, 1.0]",
+        "expected": { "error": "1 and 1.0 are equal" }
+    },
+    {
+        "name": "A float as `min`",
+        "spec": "types.md#built-in-types",
+        "input": "tags = @type array : { min = 1.0 }",
+        "expected": { "error": "A number of items must be an integer" }
+    },
+    {
+        "name": "`strict` for an array",
+        "spec": "types.md#details",
+        "input": "tags = @type array : { strict }",
+        "expected": { "error": "`array` has no `strict`" }
+    }
+]

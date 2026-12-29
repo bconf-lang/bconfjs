@@ -1,0 +1,136 @@
+[
+    {
+        "name": "number() keeps numbers, and converts booleans and strings",
+        "spec": "builtins.md#number",
+        "input": "numbers = [number(5), number(5.0), number(true), number(false)]\nstrings = [number(\"42\"), number(\"42.0\"), number(\"-17\"), number(\"+1_000\"), number(\"1e3\")]\ntypes = [string(number(\"42\")), string(number(\"42.0\")), string(number(5.0)), string(number(true)), string(number(\"1e3\"))]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "numbers": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "5" },
+                            { "type": "float", "value": "5.0" },
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "0" }
+                        ]
+                    },
+                    "strings": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "42" },
+                            { "type": "float", "value": "42.0" },
+                            { "type": "int", "value": "-17" },
+                            { "type": "int", "value": "1000" },
+                            { "type": "float", "value": "1000.0" }
+                        ]
+                    },
+                    "types": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "42" },
+                            { "type": "string", "value": "42.0" },
+                            { "type": "string", "value": "5.0" },
+                            { "type": "string", "value": "1" },
+                            { "type": "string", "value": "1000.0" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "number() converts the text of extreme numbers and negative zero",
+        "spec": "spec.md#range-and-precision",
+        "input": "largest = number(\"9223372036854775807\")\nunderflow = string(number(\"-1e-400\"))\nzero = string(number(\"-0\"))",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "largest": { "type": "int", "value": "9223372036854775807" },
+                    "underflow": { "type": "string", "value": "0.0" },
+                    "zero": { "type": "string", "value": "0" }
+                }
+            }
+        }
+    },
+    {
+        "name": "number() with an array",
+        "spec": "builtins.md#number",
+        "input": "value = number([1])",
+        "expected": { "error": "An array cannot be converted to a number" }
+    },
+    {
+        "name": "number() with \"true\"",
+        "spec": "builtins.md#number",
+        "input": "value = number(\"true\")",
+        "expected": { "error": "The string does not have the syntax of a number" }
+    },
+    {
+        "name": "number() with an empty string",
+        "spec": "builtins.md#number",
+        "input": "value = number(\"\")",
+        "expected": { "error": "An empty string is not a number" }
+    },
+    {
+        "name": "number() with text of a float that is out of range",
+        "spec": "spec.md#range-and-precision",
+        "input": "value = number(\"1e400\")",
+        "expected": { "error": "The float is too large to represent" }
+    },
+    {
+        "name": "number() with hexadecimal text",
+        "spec": "builtins.md#number",
+        "input": "value = number(\"0x10\")",
+        "expected": { "error": "Numbers are only written in base 10" }
+    },
+    {
+        "name": "number() with \"Infinity\"",
+        "spec": "builtins.md#number",
+        "input": "value = number(\"Infinity\")",
+        "expected": { "error": "`Infinity` is not supported" }
+    },
+    {
+        "name": "number() with text of an integer that is out of range",
+        "spec": "spec.md#range-and-precision",
+        "input": "value = number(\"9223372036854775808\")",
+        "expected": { "error": "The string has integer syntax, and the integer is out of range" }
+    },
+    {
+        "name": "number() with text that has a leading zero",
+        "spec": "builtins.md#number",
+        "input": "value = number(\"07\")",
+        "expected": { "error": "An integer cannot have a leading zero" }
+    },
+    {
+        "name": "number() with letters after the number",
+        "spec": "builtins.md#number",
+        "input": "value = number(\"12px\")",
+        "expected": { "error": "Every character of the string must be part of the number" }
+    },
+    {
+        "name": "number() with a newline after the number",
+        "spec": "builtins.md#number",
+        "input": "value = number(\"42\\n\")",
+        "expected": { "error": "The string cannot have a newline after the number" }
+    },
+    {
+        "name": "number() with null",
+        "spec": "builtins.md#number",
+        "input": "value = number(null)",
+        "expected": { "error": "`null` cannot be converted to a number" }
+    },
+    {
+        "name": "number() with two arguments",
+        "spec": "builtins.md#number",
+        "input": "value = number(\"10\", 2)",
+        "expected": { "error": "`number()` takes one argument" }
+    },
+    {
+        "name": "number() with whitespace around the number",
+        "spec": "builtins.md#number",
+        "input": "value = number(\" 42 \")",
+        "expected": { "error": "The string cannot have whitespace around the number" }
+    }
+]

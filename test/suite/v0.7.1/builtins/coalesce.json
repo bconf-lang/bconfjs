@@ -1,0 +1,37 @@
+[
+    {
+        "name": "coalesce() returns the first argument that is not null",
+        "spec": "builtins.md#coalesce",
+        "input": "$null = null\nfirst = coalesce(null, $null, \"first\", \"second\")\nothers = [coalesce(null, false, true), coalesce(null, \"\"), coalesce(null, 0), coalesce([], 1)]\nblock = coalesce(null, { port = 80 })",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "first": { "type": "string", "value": "first" },
+                    "others": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": false },
+                            { "type": "string", "value": "" },
+                            { "type": "int", "value": "0" },
+                            { "type": "array", "value": [] }
+                        ]
+                    },
+                    "block": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "coalesce() with only null",
+        "spec": "builtins.md#coalesce",
+        "input": "value = coalesce(null, null)",
+        "expected": { "error": "Every argument is `null`" }
+    },
+    {
+        "name": "coalesce() without arguments",
+        "spec": "builtins.md#coalesce",
+        "input": "value = coalesce()",
+        "expected": { "error": "There must be at least one argument" }
+    }
+]

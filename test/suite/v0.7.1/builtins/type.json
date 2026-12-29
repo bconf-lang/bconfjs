@@ -1,0 +1,327 @@
+[
+    {
+        "name": "Types can be nested in blocks, arrays and unions",
+        "spec": "types.md#types",
+        "input": "$Name = @type string : { min = 1 }\n$version = 2\napp = @type {\n    name = $Name\n    version = $version\n    mode = (\"dev\" | \"prod\")\n    size = [@type int, @type int]\n    owner = {\n        name = $Name; email ?= @type string\n    }\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "app": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "name": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "string" },
+                                            "min": { "type": "int", "value": "1" }
+                                        }
+                                    },
+                                    "version": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "int", "value": "2" }
+                                        }
+                                    },
+                                    "mode": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "union" },
+                                            "types": {
+                                                "type": "array",
+                                                "value": [
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "literal" },
+                                                            "value": { "type": "string", "value": "dev" }
+                                                        }
+                                                    },
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "literal" },
+                                                            "value": { "type": "string", "value": "prod" }
+                                                        }
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    },
+                                    "size": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "array" },
+                                            "items": {
+                                                "type": "array",
+                                                "value": [
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                                    },
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                                    }
+                                                ]
+                                            },
+                                            "contents": { "type": "null", "value": null }
+                                        }
+                                    },
+                                    "owner": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "block" },
+                                            "keys": {
+                                                "type": "block",
+                                                "value": {
+                                                    "name": {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "string" },
+                                                            "min": { "type": "int", "value": "1" }
+                                                        }
+                                                    },
+                                                    "email": {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                }
+                                            },
+                                            "optional": {
+                                                "type": "array",
+                                                "value": [{ "type": "string", "value": "email" }]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "An array in a variable can be a type, with literals and types as items",
+        "spec": "types.md#types",
+        "input": "$items = [\"run\", @type int]\ncommand = @type $items :: string",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "command": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "run" }
+                                        }
+                                    },
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                                ]
+                            },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Changing a type does not change the types that already use it",
+        "spec": "types.md#types",
+        "input": "$Name = @type string\n$App = @type { name = $Name }\n$Name.min = 1\napp = $App\n$Name = @type int\nagain = $App",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "app": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "name": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "again": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "name": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A type can come from a variable, path, modifier, resolver or literal",
+        "spec": "types.md#types",
+        "input": "$Port = @type int : { min = 1 }\n$types = { Port = $Port }\n$name = \"dev\"\nbase = @type string\nvariable = @type $Port\npath = @type $types.Port\nmodifier = @type coalesce(null, $Port)\nreference = @type ref(\"base\")\ndirective = @type @type int\nprimitive = @type $name\nquoted_name = @type \"int\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "base": { "type": "block", "value": { "kind": { "type": "string", "value": "string" } } },
+                    "variable": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" }
+                        }
+                    },
+                    "path": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" }
+                        }
+                    },
+                    "modifier": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" }
+                        }
+                    },
+                    "reference": { "type": "block", "value": { "kind": { "type": "string", "value": "string" } } },
+                    "directive": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                    "primitive": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "string", "value": "dev" }
+                        }
+                    },
+                    "quoted_name": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "string", "value": "int" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A type is an ordinary block that can be read, changed and spread",
+        "spec": "types.md#type",
+        "input": "$Port = @type int : { min = 1 }\n$Port.max = 10\nport = { ...$Port; note = \"added\" }\nkind = $Port.kind",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" },
+                            "max": { "type": "int", "value": "10" },
+                            "note": { "type": "string", "value": "added" }
+                        }
+                    },
+                    "kind": { "type": "string", "value": "int" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A block type with a variable that is not a type",
+        "spec": "types.md#types",
+        "input": "$owner = { name = @type string }\napp = @type { owner = $owner }",
+        "expected": { "error": "A block from a variable must be a valid type, and this one has no `kind`" }
+    },
+    {
+        "name": "The name of a type with a capital letter",
+        "spec": "types.md#types",
+        "input": "port = @type Int",
+        "expected": { "error": "There is no built-in type named `Int`" }
+    },
+    {
+        "name": "Two colons without whitespace around them",
+        "spec": "types.md#type",
+        "input": "tags = @type array::string",
+        "expected": { "error": "The colons are words, so there must be whitespace around them" }
+    },
+    {
+        "name": "The name of a type inside a block",
+        "spec": "spec.md#documents",
+        "input": "result = (\"ok\" | @type { port = int })",
+        "expected": {
+            "error": "The whole document must have valid syntax, and a word is only valid as an argument of a directive"
+        }
+    },
+    {
+        "name": "A single colon without details",
+        "spec": "types.md#type",
+        "input": "port = @type int :",
+        "expected": { "error": "There must be details after a single colon" }
+    },
+    {
+        "name": "Two colons without contents",
+        "spec": "types.md#type",
+        "input": "tags = @type array ::",
+        "expected": { "error": "There must be contents after two colons" }
+    },
+    {
+        "name": "A single colon before the contents",
+        "spec": "types.md#type",
+        "input": "tags = @type array : string",
+        "expected": { "error": "A single colon is followed by details, and a word is not a block" }
+    },
+    {
+        "name": "The name of a type that does not exist",
+        "spec": "types.md#types",
+        "input": "port = @type integer",
+        "expected": { "error": "There is no built-in type named `integer`" }
+    },
+    {
+        "name": "No colon before the details",
+        "spec": "types.md#type",
+        "input": "port = @type int { min = 1 }",
+        "expected": { "error": "There must be a colon before the details" }
+    },
+    {
+        "name": "No colon before the contents",
+        "spec": "types.md#type",
+        "input": "tags = @type array : { min = 1 } string",
+        "expected": { "error": "There must be a colon between the details and the contents" }
+    },
+    {
+        "name": "@type without arguments",
+        "spec": "types.md#type",
+        "input": "port = @type",
+        "expected": { "error": "The type is a required argument" }
+    }
+]

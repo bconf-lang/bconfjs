@@ -1,0 +1,264 @@
+[
+    {
+        "name": "Contents can have contents of their own",
+        "spec": "types.md#contents",
+        "input": "tags = @type array :: string\nlabels = @type block :: string\ngrid = @type array :: array :: int\ncommand = @type [\"run\"] :: string\nheaders = @type { accept = \"json\" } :: string\nnames = @type array : { max = 3 } : string : { min = 1 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "tags": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "labels": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "grid": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "array" },
+                                    "contents": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "command": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "run" }
+                                        }
+                                    }
+                                ]
+                            },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "headers": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "accept": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "json" }
+                                        }
+                                    }
+                                }
+                            },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "names": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "max": { "type": "int", "value": "3" },
+                            "contents": {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "string" },
+                                    "min": { "type": "int", "value": "1" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Contents can be a word, variable, union, literal, block or array",
+        "spec": "types.md#contents",
+        "input": "$Name = @type string : { min = 1 }\nvariable = @type array :: $Name\nunion = @type array :: (\"a\" | \"b\")\nblock = @type array :: { name = $Name }\nliteral = @type array :: 1\nempty_details = @type array : {} : int",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "variable": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "string" },
+                                    "min": { "type": "int", "value": "1" }
+                                }
+                            }
+                        }
+                    },
+                    "union": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "union" },
+                                    "types": {
+                                        "type": "array",
+                                        "value": [
+                                            {
+                                                "type": "block",
+                                                "value": {
+                                                    "kind": { "type": "string", "value": "literal" },
+                                                    "value": { "type": "string", "value": "a" }
+                                                }
+                                            },
+                                            {
+                                                "type": "block",
+                                                "value": {
+                                                    "kind": { "type": "string", "value": "literal" },
+                                                    "value": { "type": "string", "value": "b" }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "block": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "block" },
+                                    "keys": {
+                                        "type": "block",
+                                        "value": {
+                                            "name": {
+                                                "type": "block",
+                                                "value": {
+                                                    "kind": { "type": "string", "value": "string" },
+                                                    "min": { "type": "int", "value": "1" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "literal": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "literal" },
+                                    "value": { "type": "int", "value": "1" }
+                                }
+                            }
+                        }
+                    },
+                    "empty_details": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Contents of `any` are only left out for arrays",
+        "spec": "types.md#contents",
+        "input": "array = @type array :: any\nitems = @type [@type int] :: any\nblock = @type block :: any",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "array": { "type": "block", "value": { "kind": { "type": "string", "value": "array" } } },
+                    "items": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                                ]
+                            }
+                        }
+                    },
+                    "block": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Contents for `any`",
+        "spec": "types.md#contents",
+        "input": "value = @type any :: int",
+        "expected": { "error": "Only arrays and blocks have contents" }
+    },
+    {
+        "name": "Contents for a literal type",
+        "spec": "types.md#contents",
+        "input": "value = @type \"a\" :: int",
+        "expected": { "error": "A literal type has no contents" }
+    },
+    {
+        "name": "Contents for a string type",
+        "spec": "types.md#contents",
+        "input": "name = @type string :: int",
+        "expected": { "error": "There is nothing inside a string" }
+    },
+    {
+        "name": "Contents for a union",
+        "spec": "types.md#contents",
+        "input": "value = @type (@type array | @type block) :: int",
+        "expected": { "error": "A union has no contents" }
+    }
+]

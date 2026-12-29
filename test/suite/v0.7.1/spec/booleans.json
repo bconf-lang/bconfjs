@@ -1,0 +1,28 @@
+[
+    {
+        "name": "The values `true` and `false`",
+        "spec": "spec.md#booleans",
+        "input": "debug = false\nenabled = true",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "debug": { "type": "boolean", "value": false },
+                    "enabled": { "type": "boolean", "value": true }
+                }
+            }
+        }
+    },
+    {
+        "name": "A boolean with a capital letter",
+        "spec": "spec.md#booleans",
+        "input": "debug = True",
+        "expected": { "error": "Boolean values are lowercase" }
+    },
+    {
+        "name": "The word `yes` as a boolean",
+        "spec": "spec.md#booleans",
+        "input": "debug = yes",
+        "expected": { "error": "Only `true` and `false` are boolean values" }
+    }
+]

@@ -1,0 +1,106 @@
+[
+    {
+        "name": "Blocks can be nested, and can be empty",
+        "spec": "spec.md#blocks",
+        "input": "server = {\n    tls = { enabled = true; paths = {} }\n    host = \"localhost\"\n}\nempty = {}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "tls": {
+                                "type": "block",
+                                "value": {
+                                    "enabled": { "type": "boolean", "value": true },
+                                    "paths": { "type": "block", "value": {} }
+                                }
+                            },
+                            "host": { "type": "string", "value": "localhost" }
+                        }
+                    },
+                    "empty": { "type": "block", "value": {} }
+                }
+            }
+        }
+    },
+    {
+        "name": "Empty statements are ignored, at the top level and in blocks",
+        "spec": "spec.md#blocks",
+        "input": ";;\nserver = { ;; host = \"localhost\"; ; port = 80;; }\n; debug ;\n;;;\nnone = {;}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "port": { "type": "int", "value": "80" }
+                        }
+                    },
+                    "debug": { "type": "boolean", "value": true },
+                    "none": { "type": "block", "value": {} }
+                }
+            }
+        }
+    },
+    {
+        "name": "Semicolons separate statements on one line",
+        "spec": "spec.md#blocks",
+        "input": "server = { host = \"localhost\"; port = 80 }; debug = true; level = 1",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "port": { "type": "int", "value": "80" }
+                        }
+                    },
+                    "debug": { "type": "boolean", "value": true },
+                    "level": { "type": "int", "value": "1" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A block that is closed twice",
+        "spec": "spec.md#blocks",
+        "input": "server = { port = 8080 } }",
+        "expected": { "error": "There is no open block to close" }
+    },
+    {
+        "name": "Statements separated by a comma",
+        "spec": "spec.md#blocks",
+        "input": "server = { host = \"localhost\", port = 8080 }",
+        "expected": { "error": "A comma does not separate statements" }
+    },
+    {
+        "name": "Two statements on one line without a separator",
+        "spec": "spec.md#blocks",
+        "input": "host = \"localhost\" port = 8080",
+        "expected": { "error": "Statements are separated by newlines or semicolons" }
+    },
+    {
+        "name": "A block that is not closed",
+        "spec": "spec.md#blocks",
+        "input": "server = {\n    port = 8080",
+        "expected": { "error": "The block is not closed" }
+    },
+    {
+        "name": "A statement directly after a block on the same line",
+        "spec": "spec.md#blocks",
+        "input": "server = { port = 8080 } debug = true",
+        "expected": { "error": "Statements are separated by newlines or semicolons" }
+    },
+    {
+        "name": "An array as a statement",
+        "spec": "spec.md#blocks",
+        "input": "server = {\n    [\"localhost\", 8080]\n}",
+        "expected": { "error": "An array is not a statement" }
+    }
+]

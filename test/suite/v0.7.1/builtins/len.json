@@ -1,0 +1,60 @@
+[
+    {
+        "name": "len() counts the items of an array, and not those of nested arrays",
+        "spec": "builtins.md#len",
+        "input": "values = [len([]), len([1, [2, 3], null])]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "0" }, { "type": "int", "value": "3" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "len() counts the code points of a string",
+        "spec": "builtins.md#len",
+        "input": "values = [len(\"\"), len(\"hello\"), len(\"größe\"), len(\"👍\"), len(\"👨\u200d👩\u200d👧\"), len(\"a\\nb\")]\ncombining = len(\"e\\u0301\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "0" },
+                            { "type": "int", "value": "5" },
+                            { "type": "int", "value": "5" },
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "5" },
+                            { "type": "int", "value": "3" }
+                        ]
+                    },
+                    "combining": { "type": "int", "value": "2" }
+                }
+            }
+        }
+    },
+    {
+        "name": "len() with a block",
+        "spec": "builtins.md#len",
+        "input": "value = len({ port = 80 })",
+        "expected": { "error": "The argument must be a string or an array" }
+    },
+    {
+        "name": "len() with null",
+        "spec": "builtins.md#len",
+        "input": "value = len(null)",
+        "expected": { "error": "The argument must be a string or an array" }
+    },
+    {
+        "name": "len() with a number",
+        "spec": "builtins.md#len",
+        "input": "value = len(123)",
+        "expected": { "error": "The argument must be a string or an array" }
+    }
+]

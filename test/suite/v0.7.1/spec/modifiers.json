@@ -1,0 +1,103 @@
+[
+    {
+        "name": "Modifiers can be nested, and can have a trailing comma and arguments of any kind",
+        "spec": "spec.md#modifiers",
+        "input": "one = len(\"abc\")\ntrailing_comma = max(1, 2,)\nnested = max(len(\"abc\"), min(5, 4))\nresolver = max((false => 9 | 1), 0)\nunreached = (\"ok\" | unknown())",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "one": { "type": "int", "value": "3" },
+                    "trailing_comma": { "type": "int", "value": "2" },
+                    "nested": { "type": "int", "value": "4" },
+                    "resolver": { "type": "int", "value": "1" },
+                    "unreached": { "type": "string", "value": "ok" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A block that a modifier returns keeps its variables",
+        "spec": "spec.md#modifiers",
+        "input": "$server = coalesce({ $port = 80; host = \"localhost\" })\nport = $server.$port",
+        "expected": { "output": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } } }
+    },
+    {
+        "name": "A modifier as a statement",
+        "spec": "spec.md#blocks",
+        "input": "len(\"abc\")",
+        "expected": { "error": "A modifier is a value, not a statement" }
+    },
+    {
+        "name": "A modifier name with a capital letter",
+        "spec": "spec.md#modifiers",
+        "input": "value = Len(\"abc\")",
+        "expected": { "error": "Names are case-sensitive, so there is no modifier `Len`" }
+    },
+    {
+        "name": "Every argument is evaluated, even if the result does not depend on it",
+        "spec": "spec.md#modifiers",
+        "input": "value = coalesce(\"first\", $undeclared)",
+        "expected": { "error": "Every argument is evaluated before the call, and `$undeclared` is not declared" }
+    },
+    {
+        "name": "Arguments without a comma between them",
+        "spec": "spec.md#modifiers",
+        "input": "value = max(1 2)",
+        "expected": { "error": "Arguments are separated by commas" }
+    },
+    {
+        "name": "A call that is not closed",
+        "spec": "spec.md#modifiers",
+        "input": "value = max(1, 2",
+        "expected": { "error": "The parentheses are not closed" }
+    },
+    {
+        "name": "A call with only a comma",
+        "spec": "spec.md#modifiers",
+        "input": "result = (\"ok\" | unknown(,))",
+        "expected": { "error": "There is no argument before the comma" }
+    },
+    {
+        "name": "A modifier named `true`",
+        "spec": "spec.md#modifiers",
+        "input": "result = (\"ok\" | true(1))",
+        "expected": { "error": "A modifier cannot be named `true`" }
+    },
+    {
+        "name": "A modifier named `null`",
+        "spec": "spec.md#modifiers",
+        "input": "result = (\"ok\" | null(1))",
+        "expected": { "error": "A modifier cannot be named `null`" }
+    },
+    {
+        "name": "A spread that results in too many arguments",
+        "spec": "builtins.md#notation",
+        "input": "value = eq(...[1, 1, 1])",
+        "expected": { "error": "The items of a spread are arguments, and `eq()` takes two" }
+    },
+    {
+        "name": "Too many arguments",
+        "spec": "builtins.md#notation",
+        "input": "value = eq(1, 1, 1)",
+        "expected": { "error": "`eq()` takes two arguments" }
+    },
+    {
+        "name": "Two commas in a row between arguments",
+        "spec": "spec.md#modifiers",
+        "input": "value = max(1,, 2)",
+        "expected": { "error": "There is no argument between the commas" }
+    },
+    {
+        "name": "An unknown modifier",
+        "spec": "spec.md#modifiers",
+        "input": "value = notAModifier(1)",
+        "expected": { "error": "There is no modifier with this name" }
+    },
+    {
+        "name": "Whitespace between the name of a modifier and the parenthesis",
+        "spec": "spec.md#modifiers",
+        "input": "value = len (\"abc\")",
+        "expected": { "error": "The parentheses must follow the name immediately" }
+    }
+]

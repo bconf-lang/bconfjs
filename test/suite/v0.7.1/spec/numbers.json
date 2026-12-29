@@ -1,0 +1,245 @@
+[
+    {
+        "name": "Integers with signs and underscores",
+        "spec": "spec.md#numbers",
+        "input": "zero = 0\nplain = 42\nnegative = -17\nplus = +17\nseparated = 1_000_000\npairs = 1_0_0",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "zero": { "type": "int", "value": "0" },
+                    "plain": { "type": "int", "value": "42" },
+                    "negative": { "type": "int", "value": "-17" },
+                    "plus": { "type": "int", "value": "17" },
+                    "separated": { "type": "int", "value": "1000000" },
+                    "pairs": { "type": "int", "value": "100" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Floats without an exponent",
+        "spec": "spec.md#numbers",
+        "input": "zero = 0.0\nplain = 1.5\nnegative = -0.05\nplus = +2.50\nfraction = 0.007\nseparated = 5_349.123_456",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "zero": { "type": "float", "value": "0.0" },
+                    "plain": { "type": "float", "value": "1.5" },
+                    "negative": { "type": "float", "value": "-0.05" },
+                    "plus": { "type": "float", "value": "2.5" },
+                    "fraction": { "type": "float", "value": "0.007" },
+                    "separated": { "type": "float", "value": "5349.123456" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Floats with an exponent",
+        "spec": "spec.md#numbers",
+        "input": "whole = 8e3\nupper = 1.2E10\nnegative = 25e-1\nplus = 1e+2\nleading_zeros = 1e-07\nseparated = 1e1_0\nzero = 0e0\nsigned = -1.5e3",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "whole": { "type": "float", "value": "8000.0" },
+                    "upper": { "type": "float", "value": "12000000000.0" },
+                    "negative": { "type": "float", "value": "2.5" },
+                    "plus": { "type": "float", "value": "100.0" },
+                    "leading_zeros": { "type": "float", "value": "0.0000001" },
+                    "separated": { "type": "float", "value": "10000000000.0" },
+                    "zero": { "type": "float", "value": "0.0" },
+                    "signed": { "type": "float", "value": "-1500.0" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A whole float stays a float when it is copied",
+        "spec": "spec.md#integers-and-floats",
+        "input": "$whole = 5.0\n$server = { ratio = 5.0; port = 5 }\n$list = [5, 5.0]\n$copy = $server\nserver = $server\ntexts = [string(5), string($whole), string($copy.ratio), string($copy.port)]\nitems = [string($list[0]), string($list[1]), string(ref(\"server.ratio\"))]\nexponent = string(8e3)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "ratio": { "type": "float", "value": "5.0" },
+                            "port": { "type": "int", "value": "5" }
+                        }
+                    },
+                    "texts": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "5" },
+                            { "type": "string", "value": "5.0" },
+                            { "type": "string", "value": "5.0" },
+                            { "type": "string", "value": "5" }
+                        ]
+                    },
+                    "items": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "5" },
+                            { "type": "string", "value": "5.0" },
+                            { "type": "string", "value": "5.0" }
+                        ]
+                    },
+                    "exponent": { "type": "string", "value": "8000.0" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A fraction after the exponent",
+        "spec": "spec.md#numbers",
+        "input": "number = 4e1.2",
+        "expected": { "error": "The exponent must come after the fraction" }
+    },
+    {
+        "name": "A hexadecimal number",
+        "spec": "spec.md#numbers",
+        "input": "number = 0x10",
+        "expected": { "error": "Numbers are only written in base 10" }
+    },
+    {
+        "name": "The value `Infinity`",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = -Infinity",
+        "expected": { "error": "`Infinity` is not supported" }
+    },
+    {
+        "name": "An underscore at the start of a number",
+        "spec": "spec.md#numbers",
+        "input": "number = _1000",
+        "expected": { "error": "An underscore cannot be at the start of a number" }
+    },
+    {
+        "name": "An integer with a leading zero",
+        "spec": "spec.md#numbers",
+        "input": "port = 07",
+        "expected": { "error": "An integer cannot have a leading zero" }
+    },
+    {
+        "name": "A float with a leading zero",
+        "spec": "spec.md#numbers",
+        "input": "number = 01.5",
+        "expected": { "error": "The integer part of a float cannot have a leading zero" }
+    },
+    {
+        "name": "A signed integer with a leading zero",
+        "spec": "spec.md#numbers",
+        "input": "number = -07",
+        "expected": { "error": "An integer cannot have a leading zero" }
+    },
+    {
+        "name": "A leading zero followed by an underscore",
+        "spec": "spec.md#numbers",
+        "input": "number = 0_1",
+        "expected": { "error": "An integer cannot have a leading zero" }
+    },
+    {
+        "name": "The value `NaN`",
+        "spec": "spec.md#range-and-precision",
+        "input": "number = NaN",
+        "expected": { "error": "`NaN` is not supported" }
+    },
+    {
+        "name": "An exponent without digits",
+        "spec": "spec.md#numbers",
+        "input": "number = 4e",
+        "expected": { "error": "An exponent needs a digit" }
+    },
+    {
+        "name": "An exponent with a sign but no digits",
+        "spec": "spec.md#numbers",
+        "input": "number = 4e+",
+        "expected": { "error": "An exponent needs a digit" }
+    },
+    {
+        "name": "No digits after the decimal point",
+        "spec": "spec.md#numbers",
+        "input": "number = 4.",
+        "expected": { "error": "A float needs a digit after the decimal point" }
+    },
+    {
+        "name": "No digits between the decimal point and the exponent",
+        "spec": "spec.md#numbers",
+        "input": "number = 4.e10",
+        "expected": { "error": "A float needs a digit after the decimal point" }
+    },
+    {
+        "name": "No digits before the decimal point",
+        "spec": "spec.md#numbers",
+        "input": "number = .4",
+        "expected": { "error": "A float needs a digit before the decimal point" }
+    },
+    {
+        "name": "No digits between the sign and the decimal point",
+        "spec": "spec.md#numbers",
+        "input": "number = -.4",
+        "expected": { "error": "A float needs a digit before the decimal point" }
+    },
+    {
+        "name": "An underscore at the end of a number",
+        "spec": "spec.md#numbers",
+        "input": "number = 1000_",
+        "expected": { "error": "An underscore cannot be at the end of a number" }
+    },
+    {
+        "name": "A number with two signs",
+        "spec": "spec.md#numbers",
+        "input": "number = +-1",
+        "expected": { "error": "A number has at most one sign" }
+    },
+    {
+        "name": "Two underscores in a row",
+        "spec": "spec.md#numbers",
+        "input": "number = 1__000",
+        "expected": { "error": "An underscore cannot be next to another underscore" }
+    },
+    {
+        "name": "An integer of two zeros",
+        "spec": "spec.md#numbers",
+        "input": "number = 00",
+        "expected": { "error": "An integer cannot have a leading zero" }
+    },
+    {
+        "name": "An underscore after the decimal point",
+        "spec": "spec.md#numbers",
+        "input": "number = 1._5",
+        "expected": { "error": "An underscore cannot be next to a decimal point" }
+    },
+    {
+        "name": "An underscore after the exponent marker",
+        "spec": "spec.md#numbers",
+        "input": "number = 1e_5",
+        "expected": { "error": "An underscore cannot be next to an exponent marker" }
+    },
+    {
+        "name": "An underscore after the sign",
+        "spec": "spec.md#numbers",
+        "input": "number = -_1000",
+        "expected": { "error": "An underscore cannot be next to a sign" }
+    },
+    {
+        "name": "An underscore before the decimal point",
+        "spec": "spec.md#numbers",
+        "input": "number = 1_.5",
+        "expected": { "error": "An underscore cannot be next to a decimal point" }
+    },
+    {
+        "name": "An underscore before the exponent marker",
+        "spec": "spec.md#numbers",
+        "input": "number = 1_e5",
+        "expected": { "error": "An underscore cannot be next to an exponent marker" }
+    },
+    {
+        "name": "Whitespace between the sign and the number",
+        "spec": "spec.md#numbers",
+        "input": "number = - 1",
+        "expected": { "error": "There cannot be whitespace between a sign and its number" }
+    }
+]

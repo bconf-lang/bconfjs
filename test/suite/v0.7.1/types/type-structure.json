@@ -1,0 +1,373 @@
+[
+    {
+        "name": "A literal block with a key named `kind` lists that key",
+        "spec": "type-structure.md#valid-types",
+        "input": "port = @type { kind = \"int\" }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "kind": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "int" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A type can be written as data, and entries equal to their default are left out",
+        "spec": "type-structure.md#valid-types",
+        "input": "$Server = {\n    kind = \"block\"\n    keys = { host = { kind = \"string\" }; port = { kind = \"int\" } }\n    optional = [\"port\"]\n    patterns = [{ key = [\"x-\", { kind = \"string\" }]; type = { kind = \"literal\"; value = null } }]\n    strict = true\n}\n$Mode = { kind = \"union\"; types = [{ kind = \"literal\"; value = \"dev\" }, { kind = \"void\" }] }\nserver = @type $Server\nmode = @type $Mode",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "host": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    },
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "port" }] },
+                            "patterns": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "key": {
+                                                "type": "array",
+                                                "value": [
+                                                    { "type": "string", "value": "x-" },
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                ]
+                                            },
+                                            "type": {
+                                                "type": "block",
+                                                "value": {
+                                                    "kind": { "type": "string", "value": "literal" },
+                                                    "value": { "type": "null", "value": null }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            },
+                            "strict": { "type": "boolean", "value": true }
+                        }
+                    },
+                    "mode": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "union" },
+                            "types": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "dev" }
+                                        }
+                                    },
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "void" } } }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Spreading a type adds the entries that are left out as they were written",
+        "spec": "type-structure.md#default-entries",
+        "input": "$Port = @type int : { min = 1; max = null }\n$limits = { max = 65535; ...$Port }\nhighest = $limits.max",
+        "expected": { "output": { "type": "block", "value": { "highest": { "type": "int", "value": "65535" } } } }
+    },
+    {
+        "name": "Entries equal to their default are left out of every kind of type",
+        "spec": "type-structure.md#default-entries",
+        "input": "string = @type string : { desc = null; min = null; max = null; values = null; examples = []; deprecated = false }\narray = @type array : { unique = false }\nblock = @type {} : { strict = false; min = null }\nnested = @type array :: string : { min = null }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "string": { "type": "block", "value": { "kind": { "type": "string", "value": "string" } } },
+                    "array": { "type": "block", "value": { "kind": { "type": "string", "value": "array" } } },
+                    "block": { "type": "block", "value": { "kind": { "type": "string", "value": "block" } } },
+                    "nested": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Entries equal to their default are left out of types that are written as data",
+        "spec": "type-structure.md#default-entries",
+        "input": "$Port = { kind = \"int\"; min = null; max = 10 }\n$Tags = { kind = \"array\"; items = []; contents = { kind = \"any\" }; unique = false }\n$Server = { kind = \"block\"; keys = {}; optional = []; patterns = []; contents = null; strict = false }\nport = @type $Port\ntags = @type $Tags\nserver = @type $Server\nnested = @type { port = $Port; tags ?= $Tags }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "max": { "type": "int", "value": "10" }
+                        }
+                    },
+                    "tags": { "type": "block", "value": { "kind": { "type": "string", "value": "array" } } },
+                    "server": { "type": "block", "value": { "kind": { "type": "string", "value": "block" } } },
+                    "nested": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "port": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "int" },
+                                            "max": { "type": "int", "value": "10" }
+                                        }
+                                    },
+                                    "tags": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "array" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "tags" }] }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "The names in `optional` are sorted by code point",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$T = @type any\nsorted = @type { b ?= $T; 👍 ?= $T; a ?= $T; ﬁ ?= $T; B ?= $T; c = $T; 10 ?= $T; 9 ?= $T }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "sorted": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "b": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } },
+                                    "👍": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } },
+                                    "a": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } },
+                                    "ﬁ": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } },
+                                    "B": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } },
+                                    "c": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } },
+                                    "10": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "any" } }
+                                    },
+                                    "9": { "type": "block", "value": { "kind": { "type": "string", "value": "any" } } }
+                                }
+                            },
+                            "optional": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "string", "value": "10" },
+                                    { "type": "string", "value": "9" },
+                                    { "type": "string", "value": "B" },
+                                    { "type": "string", "value": "a" },
+                                    { "type": "string", "value": "b" },
+                                    { "type": "string", "value": "ﬁ" },
+                                    { "type": "string", "value": "👍" }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A value can match a type that is written as data",
+        "spec": "type-structure.md#structure-of-a-type",
+        "setup": { "checkSchemas": true },
+        "input": "$Tags = { kind = \"array\"; items = [{ kind = \"int\" }] }\n$Server = { kind = \"block\"; keys = { tags = $Tags; port = { kind = \"int\" } }; optional = [\"port\"] }\n@schema { server = $Server }\nserver = { tags = [1, \"a\", null] }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "tags": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "int", "value": "1" },
+                                    { "type": "string", "value": "a" },
+                                    { "type": "null", "value": null }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A string type with an entry of a block type",
+        "spec": "type-structure.md#valid-types",
+        "input": "$type = { kind = \"string\"; keys = {} }\nname = @type $type",
+        "expected": { "error": "`string` has no entry named `keys`" }
+    },
+    {
+        "name": "A `min` above `max` in a type written as data",
+        "spec": "type-structure.md#valid-types",
+        "input": "$type = { kind = \"int\"; min = 2; max = 1 }\nport = @type $type",
+        "expected": { "error": "`min` is greater than `max`" }
+    },
+    {
+        "name": "A number as `kind`",
+        "spec": "type-structure.md#valid-types",
+        "input": "$type = { kind = 1 }\nport = @type $type",
+        "expected": { "error": "`kind` must be a string" }
+    },
+    {
+        "name": "A literal type with a block as its value",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"literal\"; value = { port = 80 } }\nserver = @type $type",
+        "expected": { "error": "`value` must be a primitive" }
+    },
+    {
+        "name": "A literal type without a value",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"literal\" }\nmode = @type $type",
+        "expected": { "error": "`value` is required" }
+    },
+    {
+        "name": "An invalid type inside a type written as data",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"array\"; contents = { kind = \"text\" } }\ntags = @type $type",
+        "expected": { "error": "The type inside the type must be valid too" }
+    },
+    {
+        "name": "The same name twice in `optional`",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"block\"; keys = { port = { kind = \"int\" } }; optional = [\"port\", \"port\"] }\nserver = @type $type",
+        "expected": { "error": "A name cannot be in `optional` more than once" }
+    },
+    {
+        "name": "A name in `optional` that is not in `keys`",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"block\"; keys = { host = { kind = \"string\" } }; optional = [\"port\"] }\nserver = @type $type",
+        "expected": { "error": "Each name in `optional` must be in `keys`" }
+    },
+    {
+        "name": "Two patterns with the same key",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$pattern = { key = [\"x-\", { kind = \"string\" }]; type = { kind = \"int\" } }\n$type = { kind = \"block\"; patterns = [$pattern, $pattern] }\nserver = @type $type",
+        "expected": { "error": "Two patterns cannot have the same `key`" }
+    },
+    {
+        "name": "A pattern with an empty text",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"block\"; patterns = [{ key = [\"\", { kind = \"string\" }]; type = { kind = \"int\" } }] }\nserver = @type $type",
+        "expected": { "error": "The text in a pattern cannot be empty" }
+    },
+    {
+        "name": "A pattern with an integer type",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"block\"; patterns = [{ key = [\"x-\", { kind = \"int\" }]; type = { kind = \"int\" } }] }\nserver = @type $type",
+        "expected": { "error": "The types in a pattern must only match strings" }
+    },
+    {
+        "name": "A pattern with two texts in a row",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"block\"; patterns = [{ key = [\"x\", \"-\", { kind = \"string\" }]; type = { kind = \"int\" } }] }\nserver = @type $type",
+        "expected": { "error": "Text in a pattern cannot follow other text directly" }
+    },
+    {
+        "name": "A pattern with only text",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"block\"; patterns = [{ key = [\"x-\"]; type = { kind = \"int\" } }] }\nserver = @type $type",
+        "expected": { "error": "A pattern must have at least one type" }
+    },
+    {
+        "name": "Strings as the branches of a union written as data",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"union\"; types = [\"dev\", \"prod\"] }\nmode = @type $type",
+        "expected": { "error": "Each entry of `types` must be a type, and a string is not one in this structure" }
+    },
+    {
+        "name": "A union without `types`",
+        "spec": "type-structure.md#structure-of-a-type",
+        "input": "$type = { kind = \"union\" }\nmode = @type $type",
+        "expected": { "error": "`types` is required" }
+    },
+    {
+        "name": "An unknown entry in a type written as data",
+        "spec": "type-structure.md#valid-types",
+        "input": "$type = { kind = \"int\"; minimum = 1 }\nport = @type $type",
+        "expected": { "error": "`int` has no entry named `minimum`" }
+    },
+    {
+        "name": "An unknown kind of type",
+        "spec": "type-structure.md#valid-types",
+        "input": "$type = { kind = \"integer\" }\nport = @type $type",
+        "expected": { "error": "There is no kind of type named `integer`" }
+    },
+    {
+        "name": "Reading an entry that was left out because it is equal to its default",
+        "spec": "type-structure.md#default-entries",
+        "input": "$Port = @type int : { min = 1; max = null }\nhighest = $Port.max",
+        "expected": { "error": "`max` is equal to its default, so it is left out" }
+    },
+    {
+        "name": "A value that does not match a type written as data",
+        "spec": "type-structure.md#valid-types",
+        "setup": { "checkSchemas": true },
+        "input": "$Port = { kind = \"int\"; min = 1 }\n@schema { port = $Port }\nport = 0",
+        "expected": { "error": "The number is less than the `min` of the type" }
+    }
+]

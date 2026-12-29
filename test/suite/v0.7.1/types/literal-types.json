@@ -1,0 +1,132 @@
+[
+    {
+        "name": "A literal type can be any primitive",
+        "spec": "types.md#literal-types",
+        "input": "string = @type \"dev\"\nraw = @type 'C:\\'\nempty = @type \"\"\nint = @type 2 : { desc = \"The version\" }\nnegative = @type -1\nboolean = @type false\nnull = @type null\n$One = @type 1\n$One_float = @type 1.0\ntypes = [string($One.value), string($One_float.value)]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "string": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "string", "value": "dev" }
+                        }
+                    },
+                    "raw": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "string", "value": "C:\\" }
+                        }
+                    },
+                    "empty": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "string", "value": "" }
+                        }
+                    },
+                    "int": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "int", "value": "2" },
+                            "desc": { "type": "string", "value": "The version" }
+                        }
+                    },
+                    "negative": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "int", "value": "-1" }
+                        }
+                    },
+                    "boolean": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "boolean", "value": false }
+                        }
+                    },
+                    "null": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "null", "value": null }
+                        }
+                    },
+                    "types": {
+                        "type": "array",
+                        "value": [{ "type": "string", "value": "1" }, { "type": "string", "value": "1.0" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "The default of a literal type can be its value",
+        "spec": "types.md#literal-types",
+        "input": "mode = @type \"dev\" : { default = \"dev\" }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "mode": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "literal" },
+                            "value": { "type": "string", "value": "dev" },
+                            "default": { "type": "string", "value": "dev" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Literal types are compared like with eq()",
+        "spec": "types.md#literal-types",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { version = 2; float = 2; kind = \"server\"; parent = null; debug = false; port ?= 80 }\nversion = 2\nfloat = 2.0\nkind = \"server\"\nparent = null\ndebug = false",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "version": { "type": "int", "value": "2" },
+                    "float": { "type": "float", "value": "2.0" },
+                    "kind": { "type": "string", "value": "server" },
+                    "parent": { "type": "null", "value": null },
+                    "debug": { "type": "boolean", "value": false }
+                }
+            }
+        }
+    },
+    {
+        "name": "A default that is not the value of the literal type",
+        "spec": "types.md#details",
+        "input": "mode = @type \"dev\" : { default = \"prod\" }",
+        "expected": { "error": "The default must match the type, which only matches \"dev\"" }
+    },
+    {
+        "name": "An integer for a literal string type",
+        "spec": "types.md#literal-types",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { version = \"2\" }\nversion = 2",
+        "expected": { "error": "The literal type only matches a string" }
+    },
+    {
+        "name": "A value other than the literal type",
+        "spec": "types.md#literal-types",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { port ?= 8080 }\nport = 80",
+        "expected": { "error": "The literal type only matches 8080" }
+    },
+    {
+        "name": "`min` for a literal type",
+        "spec": "types.md#literal-types",
+        "input": "version = @type 2 : { min = 1 }",
+        "expected": { "error": "A literal type only has the details of every type, so it has no `min`" }
+    }
+]

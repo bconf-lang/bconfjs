@@ -1,0 +1,76 @@
+[
+    {
+        "name": "bool() converts booleans, strings, numbers and null",
+        "spec": "builtins.md#bool",
+        "input": "booleans = [bool(true), bool(false)]\nstrings = [bool(\"true\"), bool(\"false\")]\nnumbers = [bool(0), bool(0.0), bool(-0.0), bool(1), bool(-1), bool(0.1)]\nnull = bool(null)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "booleans": {
+                        "type": "array",
+                        "value": [{ "type": "boolean", "value": true }, { "type": "boolean", "value": false }]
+                    },
+                    "strings": {
+                        "type": "array",
+                        "value": [{ "type": "boolean", "value": true }, { "type": "boolean", "value": false }]
+                    },
+                    "numbers": {
+                        "type": "array",
+                        "value": [
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": false },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true },
+                            { "type": "boolean", "value": true }
+                        ]
+                    },
+                    "null": { "type": "boolean", "value": false }
+                }
+            }
+        }
+    },
+    {
+        "name": "bool() with an array",
+        "spec": "builtins.md#bool",
+        "input": "value = bool([])",
+        "expected": { "error": "An array cannot be converted to a boolean" }
+    },
+    {
+        "name": "bool() with a block",
+        "spec": "builtins.md#bool",
+        "input": "value = bool({})",
+        "expected": { "error": "A block cannot be converted to a boolean" }
+    },
+    {
+        "name": "bool() with \"True\"",
+        "spec": "builtins.md#bool",
+        "input": "value = bool(\"True\")",
+        "expected": { "error": "Only the strings \"true\" and \"false\" can be converted" }
+    },
+    {
+        "name": "bool() with an empty string",
+        "spec": "builtins.md#bool",
+        "input": "value = bool(\"\")",
+        "expected": { "error": "Only the strings \"true\" and \"false\" can be converted" }
+    },
+    {
+        "name": "bool() with \"0\"",
+        "spec": "builtins.md#bool",
+        "input": "value = bool(\"0\")",
+        "expected": { "error": "Only the strings \"true\" and \"false\" can be converted" }
+    },
+    {
+        "name": "bool() with \"yes\"",
+        "spec": "builtins.md#bool",
+        "input": "value = bool(\"yes\")",
+        "expected": { "error": "Only the strings \"true\" and \"false\" can be converted" }
+    },
+    {
+        "name": "bool() without an argument",
+        "spec": "builtins.md#bool",
+        "input": "value = bool()",
+        "expected": { "error": "The value is a required argument" }
+    }
+]

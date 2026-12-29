@@ -1,0 +1,53 @@
+[
+    {
+        "name": "lower() uses the full Unicode mapping, for every locale",
+        "spec": "builtins.md#lower",
+        "input": "values = [lower(\"\"), lower(\"Hello, WORLD 1\"), lower(\"GRÖẞE\"), lower(\"ПРИВЕТ\"), lower(\"日本\")]\nseveral_characters = lower(\"İ\")\nnot_turkish = lower(\"I\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "" },
+                            { "type": "string", "value": "hello, world 1" },
+                            { "type": "string", "value": "größe" },
+                            { "type": "string", "value": "привет" },
+                            { "type": "string", "value": "日本" }
+                        ]
+                    },
+                    "several_characters": { "type": "string", "value": "i̇" },
+                    "not_turkish": { "type": "string", "value": "i" }
+                }
+            }
+        }
+    },
+    {
+        "name": "lower() uses the final form of a sigma at the end of a word",
+        "spec": "builtins.md#lower",
+        "input": "values = [lower(\"ΟΔΟΣ\"), lower(\"ΟΔΟΣ ΟΔΟΣ\"), lower(\"ΣΟΦΟΣ\"), lower(\"Σ\")]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "οδος" },
+                            { "type": "string", "value": "οδος οδος" },
+                            { "type": "string", "value": "σοφος" },
+                            { "type": "string", "value": "σ" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "lower() with a number",
+        "spec": "builtins.md#lower",
+        "input": "value = lower(1)",
+        "expected": { "error": "The argument must be a string" }
+    }
+]

@@ -1,0 +1,84 @@
+[
+    {
+        "name": "min() returns the smallest argument, and keeps its type",
+        "spec": "builtins.md#min",
+        "input": "values = [min(3), min(3, 1.5, 2), min(-1, 1), min(2, 1, 1.5)]\ntypes = [string(min(3.0, 5)), string(min(3, 5.0))]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "3" },
+                            { "type": "float", "value": "1.5" },
+                            { "type": "int", "value": "-1" },
+                            { "type": "int", "value": "1" }
+                        ]
+                    },
+                    "types": {
+                        "type": "array",
+                        "value": [{ "type": "string", "value": "3.0" }, { "type": "string", "value": "3" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "min() returns the first of several equal arguments",
+        "spec": "builtins.md#min",
+        "input": "types = [string(min(1, 1.0)), string(min(1.0, 1)), string(min(2, 1.0, 1))]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "types": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "1" },
+                            { "type": "string", "value": "1.0" },
+                            { "type": "string", "value": "1.0" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "min() compares integers and floats exactly",
+        "spec": "builtins.md#notation",
+        "input": "values = [string(min(9007199254740993, 9007199254740992.0)), string(min(9223372036854775808.0, 9223372036854775807))]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "9007199254740992.0" },
+                            { "type": "string", "value": "9223372036854775807" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "min() with an array",
+        "spec": "builtins.md#min",
+        "input": "value = min([1, 2])",
+        "expected": { "error": "Every argument must be a number, and an array is not spread by itself" }
+    },
+    {
+        "name": "min() with a string",
+        "spec": "builtins.md#min",
+        "input": "value = min(\"1\", 2)",
+        "expected": { "error": "Every argument must be a number" }
+    },
+    {
+        "name": "min() without arguments",
+        "spec": "builtins.md#min",
+        "input": "value = min()",
+        "expected": { "error": "There must be at least one argument" }
+    }
+]

@@ -1,0 +1,108 @@
+[
+    {
+        "name": "Items can be variables, modifiers and resolvers",
+        "spec": "spec.md#arrays",
+        "input": "$port = 80\nports = [$port, max(1, 2), (443 | 80)]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "80" },
+                            { "type": "int", "value": "2" },
+                            { "type": "int", "value": "443" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "An array can be empty, and can mix items of every type",
+        "spec": "spec.md#arrays",
+        "input": "mixed = [1.5, \"text\", true, null, [\"nested\", []], { port = 80 }]\nempty = []",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "mixed": {
+                        "type": "array",
+                        "value": [
+                            { "type": "float", "value": "1.5" },
+                            { "type": "string", "value": "text" },
+                            { "type": "boolean", "value": true },
+                            { "type": "null", "value": null },
+                            {
+                                "type": "array",
+                                "value": [{ "type": "string", "value": "nested" }, { "type": "array", "value": [] }]
+                            },
+                            { "type": "block", "value": { "port": { "type": "int", "value": "80" } } }
+                        ]
+                    },
+                    "empty": { "type": "array", "value": [] }
+                }
+            }
+        }
+    },
+    {
+        "name": "An array can end with a trailing comma",
+        "spec": "spec.md#arrays",
+        "input": "one = [1,]\ntwo = [\n    1,\n    2,\n]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "one": { "type": "array", "value": [{ "type": "int", "value": "1" }] },
+                    "two": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "1" }, { "type": "int", "value": "2" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A key-value pair as an item",
+        "spec": "spec.md#arrays",
+        "input": "ports = [http = 80]",
+        "expected": { "error": "A key-value pair is not a value" }
+    },
+    {
+        "name": "Items without a comma between them",
+        "spec": "spec.md#arrays",
+        "input": "ports = [80 443]",
+        "expected": { "error": "Items are separated by commas" }
+    },
+    {
+        "name": "Items separated by newlines only",
+        "spec": "spec.md#arrays",
+        "input": "ports = [\n    80\n    443\n]",
+        "expected": { "error": "Items are separated by commas, not by newlines" }
+    },
+    {
+        "name": "An array that is not closed",
+        "spec": "spec.md#arrays",
+        "input": "ports = [80, 443",
+        "expected": { "error": "The array is not closed" }
+    },
+    {
+        "name": "An array with only a comma",
+        "spec": "spec.md#arrays",
+        "input": "ports = [,]",
+        "expected": { "error": "There is no item before the comma" }
+    },
+    {
+        "name": "Items separated by a semicolon",
+        "spec": "spec.md#arrays",
+        "input": "ports = [80; 443]",
+        "expected": { "error": "Items are separated by commas" }
+    },
+    {
+        "name": "Two commas in a row between items",
+        "spec": "spec.md#arrays",
+        "input": "ports = [80,, 443]",
+        "expected": { "error": "There is no item between the commas" }
+    }
+]

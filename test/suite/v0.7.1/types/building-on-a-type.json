@@ -1,0 +1,238 @@
+[
+    {
+        "name": "`default` and `examples` are kept unless they are given again",
+        "spec": "types.md#building-on-a-type",
+        "input": "$Port = @type int : { default = 80; examples = [443] }\nport = @type $Port : { min = 1; examples = [] }\nother = @type $Port : { default = 8080 }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" },
+                            "default": { "type": "int", "value": "80" }
+                        }
+                    },
+                    "other": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "default": { "type": "int", "value": "8080" },
+                            "examples": { "type": "array", "value": [{ "type": "int", "value": "443" }] }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Details and contents are kept unless they are given again",
+        "spec": "types.md#building-on-a-type",
+        "input": "$Tags = @type array : { min = 1; desc = \"Tags\" } : string\nfew = @type $Tags : { max = 5 }\nother_min = @type $Tags : { min = 2 }\nany_number = @type $Tags : { min = null }\nnumbers = @type $Tags :: int\nlong = @type $Tags :: $Tags.contents : { min = 5 }\nanything = @type $Tags :: any\noriginal = $Tags",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "few": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "min": { "type": "int", "value": "1" },
+                            "max": { "type": "int", "value": "5" },
+                            "desc": { "type": "string", "value": "Tags" },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "other_min": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "min": { "type": "int", "value": "2" },
+                            "desc": { "type": "string", "value": "Tags" },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "any_number": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "desc": { "type": "string", "value": "Tags" },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    },
+                    "numbers": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "min": { "type": "int", "value": "1" },
+                            "desc": { "type": "string", "value": "Tags" },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                        }
+                    },
+                    "long": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "min": { "type": "int", "value": "1" },
+                            "desc": { "type": "string", "value": "Tags" },
+                            "contents": {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "string" },
+                                    "min": { "type": "int", "value": "5" }
+                                }
+                            }
+                        }
+                    },
+                    "anything": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "min": { "type": "int", "value": "1" },
+                            "desc": { "type": "string", "value": "Tags" }
+                        }
+                    },
+                    "original": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "min": { "type": "int", "value": "1" },
+                            "desc": { "type": "string", "value": "Tags" },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "string" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Listed keys and items are kept",
+        "spec": "types.md#building-on-a-type",
+        "input": "$Server = @type { host = @type string; port ?= @type int }\n$Point = @type [@type int, @type int]\nstrict = @type $Server : { strict }\nothers = @type $Server :: int\npoint = @type $Point : { desc = \"A point\" }\nlonger = @type $Point :: float",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "strict": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "host": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    },
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "port" }] },
+                            "strict": { "type": "boolean", "value": true }
+                        }
+                    },
+                    "others": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "host": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                    },
+                                    "port": {
+                                        "type": "block",
+                                        "value": { "kind": { "type": "string", "value": "int" } }
+                                    }
+                                }
+                            },
+                            "optional": { "type": "array", "value": [{ "type": "string", "value": "port" }] },
+                            "contents": { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                        }
+                    },
+                    "point": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                                ]
+                            },
+                            "contents": { "type": "null", "value": null },
+                            "desc": { "type": "string", "value": "A point" }
+                        }
+                    },
+                    "longer": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "array" },
+                            "items": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } },
+                                    { "type": "block", "value": { "kind": { "type": "string", "value": "int" } } }
+                                ]
+                            },
+                            "contents": {
+                                "type": "block",
+                                "value": { "kind": { "type": "string", "value": "float" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A `min` above the default of the type it builds on",
+        "spec": "types.md#building-on-a-type",
+        "input": "$Port = @type int : { default = 80 }\nport = @type $Port : { min = 1024 }",
+        "expected": { "error": "The default that is kept does not match the new `min`" }
+    },
+    {
+        "name": "A `max` below the `min` of the type it builds on",
+        "spec": "types.md#building-on-a-type",
+        "input": "$Tags = @type array : { min = 1 }\ntags = @type $Tags : { max = 0 }",
+        "expected": { "error": "`max` is less than the `min` that is kept" }
+    },
+    {
+        "name": "A `max` below one of the `values` of the type it builds on",
+        "spec": "types.md#building-on-a-type",
+        "input": "$Level = @type int : { values = [1, 2, 3] }\nlevel = @type $Level : { max = 2 }",
+        "expected": { "error": "One of the `values` that are kept is greater than the new `max`" }
+    },
+    {
+        "name": "Contents for a string type in a variable",
+        "spec": "types.md#building-on-a-type",
+        "input": "$Name = @type string\nname = @type $Name :: int",
+        "expected": { "error": "The type is a string, which has no contents" }
+    },
+    {
+        "name": "`max` for a literal type in a variable",
+        "spec": "types.md#building-on-a-type",
+        "input": "$Mode = @type \"dev\"\nmode = @type $Mode : { max = 3 }",
+        "expected": { "error": "The type is a literal type, which has no `max`" }
+    }
+]

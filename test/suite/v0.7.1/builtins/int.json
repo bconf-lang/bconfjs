@@ -1,0 +1,149 @@
+[
+    {
+        "name": "int() converts numbers, booleans and strings, and truncates floats",
+        "spec": "builtins.md#int",
+        "input": "integers = [int(42), int(-1), int(true), int(false)]\nfloats = [int(3.9), int(-3.9), int(1.9e1), int(-0.5), int(0.0)]\nstrings = [int(\"42\"), int(\"-17\"), int(\"+1_000\"), int(\"-0\")]\ntypes = [string(int(5.0)), string(int(-0.5)), string(int(true))]\nfrom_float_text = int(float(\"3.14\"))",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "integers": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "42" },
+                            { "type": "int", "value": "-1" },
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "0" }
+                        ]
+                    },
+                    "floats": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "3" },
+                            { "type": "int", "value": "-3" },
+                            { "type": "int", "value": "19" },
+                            { "type": "int", "value": "0" },
+                            { "type": "int", "value": "0" }
+                        ]
+                    },
+                    "strings": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "42" },
+                            { "type": "int", "value": "-17" },
+                            { "type": "int", "value": "1000" },
+                            { "type": "int", "value": "0" }
+                        ]
+                    },
+                    "types": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "5" },
+                            { "type": "string", "value": "0" },
+                            { "type": "string", "value": "1" }
+                        ]
+                    },
+                    "from_float_text": { "type": "int", "value": "3" }
+                }
+            }
+        }
+    },
+    {
+        "name": "int() converts the largest and smallest values",
+        "spec": "spec.md#range-and-precision",
+        "input": "strings = [int(\"9223372036854775807\"), int(\"-9223372036854775808\")]\nfloats = [int(9223372036854774784.0), int(-9223372036854775808.0)]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "strings": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "9223372036854775807" },
+                            { "type": "int", "value": "-9223372036854775808" }
+                        ]
+                    },
+                    "floats": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "9223372036854774784" },
+                            { "type": "int", "value": "-9223372036854775808" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "int() with a block",
+        "spec": "builtins.md#int",
+        "input": "value = int({})",
+        "expected": { "error": "A block cannot be converted to an integer" }
+    },
+    {
+        "name": "int() with an empty string",
+        "spec": "builtins.md#int",
+        "input": "value = int(\"\")",
+        "expected": { "error": "An empty string is not an integer" }
+    },
+    {
+        "name": "int() with the text of a float with an exponent",
+        "spec": "builtins.md#int",
+        "input": "value = int(\"1e3\")",
+        "expected": { "error": "The string must have the syntax of an integer" }
+    },
+    {
+        "name": "int() with a float just above the largest integer",
+        "spec": "builtins.md#int",
+        "input": "value = int(9223372036854775808.0)",
+        "expected": { "error": "The float is out of the range of an integer" }
+    },
+    {
+        "name": "int() with the text of a float",
+        "spec": "builtins.md#int",
+        "input": "value = int(\"3.14\")",
+        "expected": { "error": "The string must have the syntax of an integer" }
+    },
+    {
+        "name": "int() with a float that is far out of range",
+        "spec": "builtins.md#int",
+        "input": "value = int(1e300)",
+        "expected": { "error": "The float is out of the range of an integer" }
+    },
+    {
+        "name": "int() with letters after the number",
+        "spec": "builtins.md#int",
+        "input": "value = int(\"12px\")",
+        "expected": { "error": "Every character of the string must be part of the integer" }
+    },
+    {
+        "name": "int() with null",
+        "spec": "builtins.md#int",
+        "input": "value = int(null)",
+        "expected": { "error": "`null` cannot be converted to an integer" }
+    },
+    {
+        "name": "int() with text that is out of range",
+        "spec": "spec.md#range-and-precision",
+        "input": "value = int(\"9223372036854775808\")",
+        "expected": { "error": "The integer is out of range" }
+    },
+    {
+        "name": "int() with two arguments",
+        "spec": "builtins.md#int",
+        "input": "value = int(\"10\", 2)",
+        "expected": { "error": "`int()` takes one argument" }
+    },
+    {
+        "name": "int() with whitespace before the number",
+        "spec": "builtins.md#int",
+        "input": "value = int(\" 42\")",
+        "expected": { "error": "The string cannot have whitespace around the integer" }
+    },
+    {
+        "name": "int() with the text of a whole float",
+        "spec": "builtins.md#int",
+        "input": "value = int(\"3.0\")",
+        "expected": { "error": "The string must have the syntax of an integer, even if the value is whole" }
+    }
+]

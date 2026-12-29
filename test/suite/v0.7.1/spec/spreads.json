@@ -1,0 +1,333 @@
+[
+    {
+        "name": "Blocks can be spread into the document",
+        "spec": "spec.md#spreads",
+        "input": "$base = { host = \"localhost\"; port = 80 }\nport = 443\n...$base\n...{ debug = true }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "80" },
+                    "host": { "type": "string", "value": "localhost" },
+                    "debug": { "type": "boolean", "value": true }
+                }
+            }
+        }
+    },
+    {
+        "name": "Variables, paths, modifiers, resolvers and literals can be spread into a block",
+        "spec": "spec.md#spreads",
+        "input": "$base = { host = \"localhost\"; nested = { port = 80 } }\nserver = {\n    ...$base\n    ...$base.nested\n    ...{ inline = 1 }\n    ...({ resolver = 2 })\n    ...coalesce({ modifier = 3 })\n    ...@type int\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "nested": { "type": "block", "value": { "port": { "type": "int", "value": "80" } } },
+                            "port": { "type": "int", "value": "80" },
+                            "inline": { "type": "int", "value": "1" },
+                            "resolver": { "type": "int", "value": "2" },
+                            "modifier": { "type": "int", "value": "3" },
+                            "kind": { "type": "string", "value": "int" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Variables, paths, modifiers, resolvers and literals can be spread into an array",
+        "spec": "spec.md#spreads",
+        "input": "$ports = [80, 443]\n$config = { ports = [1, 2] }\nvariable = [...$ports, 9000]\npath = [...$config.ports]\nmodifier = [...keys($config)]\nresolver = [...(false => [1] | [2])]\ninline = [0, ...[1, 2], 3]\nnested = [...[[1], 2]]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "variable": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "80" },
+                            { "type": "int", "value": "443" },
+                            { "type": "int", "value": "9000" }
+                        ]
+                    },
+                    "path": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "1" }, { "type": "int", "value": "2" }]
+                    },
+                    "modifier": { "type": "array", "value": [{ "type": "string", "value": "ports" }] },
+                    "resolver": { "type": "array", "value": [{ "type": "int", "value": "2" }] },
+                    "inline": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "0" },
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "2" },
+                            { "type": "int", "value": "3" }
+                        ]
+                    },
+                    "nested": {
+                        "type": "array",
+                        "value": [
+                            { "type": "array", "value": [{ "type": "int", "value": "1" }] },
+                            { "type": "int", "value": "2" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Empty arrays and blocks can be spread",
+        "spec": "spec.md#spreads",
+        "input": "$array = []\n$block = {}\narray = [...$array, ...[]]\nblock = { ...$block; ...{} }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": { "array": { "type": "array", "value": [] }, "block": { "type": "block", "value": {} } }
+            }
+        }
+    },
+    {
+        "name": "Spreads can be inside an argument of a directive",
+        "spec": "spec.md#spreads",
+        "input": "result = (\"ok\" | @run [...$ports, 1] { ...$config })",
+        "expected": { "output": { "type": "block", "value": { "result": { "type": "string", "value": "ok" } } } }
+    },
+    {
+        "name": "Arrays can be spread into arguments",
+        "spec": "spec.md#modifiers",
+        "input": "$numbers = [1, 5]\nhighest = max(...$numbers, 3)\nbetween = max(2, ...[4, 3], 1)\nsame = eq(...[\"a\", \"a\"])",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "highest": { "type": "int", "value": "5" },
+                    "between": { "type": "int", "value": "4" },
+                    "same": { "type": "boolean", "value": true }
+                }
+            }
+        }
+    },
+    {
+        "name": "Later statements can change the keys that a spread adds",
+        "spec": "spec.md#spreads",
+        "input": "server = {\n    ...{ tls = { port = 443 } }\n    tls.port = 8443\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "tls": { "type": "block", "value": { "port": { "type": "int", "value": "8443" } } }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A spread replaces nested blocks and does not merge them",
+        "spec": "spec.md#ordering",
+        "input": "$base = { tls = { enabled = true; port = 443 } }\nserver = { ...$base; tls = { port = 8443 } }\nreversed = { tls = { port = 8443; host = \"a\" }; ...$base }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "tls": { "type": "block", "value": { "port": { "type": "int", "value": "8443" } } }
+                        }
+                    },
+                    "reversed": {
+                        "type": "block",
+                        "value": {
+                            "tls": {
+                                "type": "block",
+                                "value": {
+                                    "enabled": { "type": "boolean", "value": true },
+                                    "port": { "type": "int", "value": "443" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "The items of a spread are added where the spread is",
+        "spec": "spec.md#ordering",
+        "input": "$extras = [4, 5]\nlist = [1, ...$extras, 2, ...$extras]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "list": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "4" },
+                            { "type": "int", "value": "5" },
+                            { "type": "int", "value": "2" },
+                            { "type": "int", "value": "4" },
+                            { "type": "int", "value": "5" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Later spreads and keys replace earlier ones",
+        "spec": "spec.md#ordering",
+        "input": "$base = { host = \"localhost\"; port = 8080 }\n$override = { port = 9000 }\na = { ...$base; ...$override }\nb = { ...$base; port = 443 }\nc = { port = 443; ...$base }\nd = { ...$base; port ?= 443; debug ?= true }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "a": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "port": { "type": "int", "value": "9000" }
+                        }
+                    },
+                    "b": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "port": { "type": "int", "value": "443" }
+                        }
+                    },
+                    "c": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "port": { "type": "int", "value": "8080" }
+                        }
+                    },
+                    "d": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "port": { "type": "int", "value": "8080" },
+                            "debug": { "type": "boolean", "value": true }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Changing a spread value does not change the original",
+        "spec": "spec.md#variables",
+        "input": "$base = { tls = { port = 443 } }\nserver = { ...$base }\nserver.tls.port = 8443\nbase = $base",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "tls": { "type": "block", "value": { "port": { "type": "int", "value": "8443" } } }
+                        }
+                    },
+                    "base": {
+                        "type": "block",
+                        "value": { "tls": { "type": "block", "value": { "port": { "type": "int", "value": "443" } } } }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Spreading an array into a block",
+        "spec": "spec.md#spreads",
+        "input": "$ports = [80, 443]\nserver = { ...$ports }",
+        "expected": { "error": "Only a block can be spread into a block" }
+    },
+    {
+        "name": "A spread as an argument of a directive",
+        "spec": "spec.md#spreads",
+        "input": "$details = [1, 2]\nresult = (\"ok\" | @run ...$details)",
+        "expected": { "error": "A spread cannot be an argument of a directive" }
+    },
+    {
+        "name": "A spread as a value",
+        "spec": "spec.md#spreads",
+        "input": "$ports = [80, 443]\nports = ...$ports",
+        "expected": { "error": "A spread is not a value" }
+    },
+    {
+        "name": "Spreading a block into arguments",
+        "spec": "spec.md#spreads",
+        "input": "$server = { port = 80 }\nport = max(...$server)",
+        "expected": { "error": "Only an array can be spread into arguments" }
+    },
+    {
+        "name": "Spreading a block into an array",
+        "spec": "spec.md#spreads",
+        "input": "$server = { port = 80 }\nports = [...$server, 443]",
+        "expected": { "error": "Only an array can be spread into an array" }
+    },
+    {
+        "name": "Reading a variable of a nested block after spreading an inline block",
+        "spec": "spec.md#variables",
+        "input": "$server = { ...{ tls = { $port = 443 } } }\nport = $server.tls.$port",
+        "expected": { "error": "A spread does not add the variables of nested blocks, even those of an inline block" }
+    },
+    {
+        "name": "Spreading `null` into arguments",
+        "spec": "spec.md#spreads",
+        "input": "$numbers = null\nhighest = max(1, ...$numbers)",
+        "expected": { "error": "`null` cannot be spread" }
+    },
+    {
+        "name": "Spreading `null` into an array",
+        "spec": "spec.md#spreads",
+        "input": "$ports = null\nports = [...$ports, 443]",
+        "expected": { "error": "`null` cannot be spread" }
+    },
+    {
+        "name": "Spreading `null` into a block",
+        "spec": "spec.md#spreads",
+        "input": "$base = null\nserver = { ...$base }",
+        "expected": { "error": "`null` cannot be spread" }
+    },
+    {
+        "name": "Spreading a string into an array",
+        "spec": "spec.md#spreads",
+        "input": "$label = \"main\"\nlabels = [...$label]",
+        "expected": { "error": "A string cannot be spread" }
+    },
+    {
+        "name": "Spreading a string literal",
+        "spec": "spec.md#spreads",
+        "input": "labels = [\"a\", ...\"main\"]",
+        "expected": { "error": "A string literal is not a spread source" }
+    },
+    {
+        "name": "Reading a variable of a block that was spread",
+        "spec": "spec.md#spreads",
+        "input": "$base = { $name = \"base\"; host = \"localhost\" }\nserver = {\n    ...$base\n    name = $name\n}",
+        "expected": { "error": "A spread does not add the variables of the block" }
+    },
+    {
+        "name": "Reading a variable of an inline block that was spread",
+        "spec": "spec.md#spreads",
+        "input": "server = {\n    ...{ $name = \"base\"; host = \"localhost\" }\n    name = $name\n}",
+        "expected": { "error": "A spread does not add the variables of an inline block" }
+    },
+    {
+        "name": "Whitespace after the dots of a spread",
+        "spec": "spec.md#spreads",
+        "input": "$ports = [80, 443]\nports = [... $ports]",
+        "expected": { "error": "The source must follow the dots immediately" }
+    }
+]

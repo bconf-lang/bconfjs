@@ -1,0 +1,109 @@
+[
+    {
+        "name": "A key on its own is `true`, for every kind of key",
+        "spec": "spec.md#key-value-pairs",
+        "input": "enabled\nserver.debug\n\"quoted key\"\nnested = { active; \"x\" }\n$verbose\nverbose = $verbose",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "enabled": { "type": "boolean", "value": true },
+                    "server": { "type": "block", "value": { "debug": { "type": "boolean", "value": true } } },
+                    "quoted key": { "type": "boolean", "value": true },
+                    "nested": {
+                        "type": "block",
+                        "value": {
+                            "active": { "type": "boolean", "value": true },
+                            "x": { "type": "boolean", "value": true }
+                        }
+                    },
+                    "verbose": { "type": "boolean", "value": true }
+                }
+            }
+        }
+    },
+    {
+        "name": "The last assignment to a key replaces the earlier ones",
+        "spec": "spec.md#key-value-pairs",
+        "input": "port = 80\nport = 8080\nserver = { host = \"localhost\" }\nserver = \"none\"\napp = { name = \"a\"; name = \"b\" }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "8080" },
+                    "server": { "type": "string", "value": "none" },
+                    "app": { "type": "block", "value": { "name": { "type": "string", "value": "b" } } }
+                }
+            }
+        }
+    },
+    {
+        "name": "The shorthand for `true` replaces an earlier value",
+        "spec": "spec.md#key-value-pairs",
+        "input": "debug = false\ndebug",
+        "expected": { "output": { "type": "block", "value": { "debug": { "type": "boolean", "value": true } } } }
+    },
+    {
+        "name": "Whitespace around operators is optional",
+        "spec": "spec.md#key-value-pairs",
+        "input": "port=8080\nhost=\"localhost\"\ndebug?=true",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "8080" },
+                    "host": { "type": "string", "value": "localhost" },
+                    "debug": { "type": "boolean", "value": true }
+                }
+            }
+        }
+    },
+    {
+        "name": "A bare word as a value",
+        "spec": "spec.md#key-value-pairs",
+        "input": "host = localhost",
+        "expected": { "error": "A string needs quotes" }
+    },
+    {
+        "name": "A block without an operator after its key",
+        "spec": "spec.md#key-value-pairs",
+        "input": "server { port = 8080 }",
+        "expected": { "error": "Only `true` has a shorthand, so there must be an operator" }
+    },
+    {
+        "name": "A comment between the operator and the value",
+        "spec": "spec.md#key-value-pairs",
+        "input": "port = // The port\n    8080",
+        "expected": { "error": "Only whitespace can be between the operator and the value" }
+    },
+    {
+        "name": "An operator without a value",
+        "spec": "spec.md#key-value-pairs",
+        "input": "port =",
+        "expected": { "error": "There is no value after the operator" }
+    },
+    {
+        "name": "A newline between the operator and the value",
+        "spec": "spec.md#key-value-pairs",
+        "input": "port =\n    8080",
+        "expected": { "error": "The start of the value must be on the same line as the operator" }
+    },
+    {
+        "name": "A newline between the key and the operator",
+        "spec": "spec.md#key-value-pairs",
+        "input": "port\n    = 8080",
+        "expected": { "error": "The operator must be on the same line as the key" }
+    },
+    {
+        "name": "Two operators in one statement",
+        "spec": "spec.md#key-value-pairs",
+        "input": "port = host = 8080",
+        "expected": { "error": "A key-value pair is not a value" }
+    },
+    {
+        "name": "A value without an operator before it",
+        "spec": "spec.md#key-value-pairs",
+        "input": "port 8080",
+        "expected": { "error": "There must be an operator between a key and its value" }
+    }
+]

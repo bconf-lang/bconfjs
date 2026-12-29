@@ -1,0 +1,36 @@
+[
+    {
+        "name": "not() returns the opposite boolean",
+        "spec": "builtins.md#not",
+        "input": "values = [not(true), not(false)]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [{ "type": "boolean", "value": false }, { "type": "boolean", "value": true }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "not() with null",
+        "spec": "builtins.md#not",
+        "input": "value = not(null)",
+        "expected": { "error": "The argument must be a boolean" }
+    },
+    {
+        "name": "not() with a number",
+        "spec": "builtins.md#not",
+        "input": "value = not(0)",
+        "expected": { "error": "The argument must be a boolean" }
+    },
+    {
+        "name": "not() with a string",
+        "spec": "builtins.md#not",
+        "input": "value = not(\"false\")",
+        "expected": { "error": "The argument must be a boolean" }
+    }
+]

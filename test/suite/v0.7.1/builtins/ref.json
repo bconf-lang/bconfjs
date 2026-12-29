@@ -1,0 +1,155 @@
+[
+    {
+        "name": "ref() can read variables, nested keys, quoted keys and indexes",
+        "spec": "builtins.md#ref",
+        "input": "$region = \"us-east\"\n$cfg.$host = \"localhost\"\napp = { servers = [{ port = 80 }, { port = 443; $id = 7 }]; \"log.path\" = \"/var/log\"; none = null }\nvariable = ref(\"$region\")\nnested_variable = ref(\"$cfg.$host\")\nitem = ref(\"app.servers[-1].port\")\nitem_variable = ref(\"app.servers[1].$id\")\nquoted = ref(\"app.\\\"log.path\\\"\")\nraw = ref(\"app.'log.path'\")\nnull = ref(\"app.none\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "app": {
+                        "type": "block",
+                        "value": {
+                            "servers": {
+                                "type": "array",
+                                "value": [
+                                    { "type": "block", "value": { "port": { "type": "int", "value": "80" } } },
+                                    { "type": "block", "value": { "port": { "type": "int", "value": "443" } } }
+                                ]
+                            },
+                            "log.path": { "type": "string", "value": "/var/log" },
+                            "none": { "type": "null", "value": null }
+                        }
+                    },
+                    "variable": { "type": "string", "value": "us-east" },
+                    "nested_variable": { "type": "string", "value": "localhost" },
+                    "item": { "type": "int", "value": "443" },
+                    "item_variable": { "type": "int", "value": "7" },
+                    "quoted": { "type": "string", "value": "/var/log" },
+                    "raw": { "type": "string", "value": "/var/log" },
+                    "null": { "type": "null", "value": null }
+                }
+            }
+        }
+    },
+    {
+        "name": "ref() copies the value",
+        "spec": "builtins.md#ref",
+        "input": "base = { tags = [\"a\"] }\ncopy = ref(\"base\")\ncopy.tags[0] = \"b\"\nbase.tags[0] = \"c\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "base": {
+                        "type": "block",
+                        "value": { "tags": { "type": "array", "value": [{ "type": "string", "value": "c" }] } }
+                    },
+                    "copy": {
+                        "type": "block",
+                        "value": { "tags": { "type": "array", "value": [{ "type": "string", "value": "b" }] } }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "The path of ref() can come from a variable or a modifier",
+        "spec": "builtins.md#ref",
+        "input": "port = 80\n$key = \"port\"\nvalues = [ref($key), ref(lower(\"PORT\"))]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": { "type": "int", "value": "80" },
+                    "values": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "80" }, { "type": "int", "value": "80" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "ref() starts at the root and not in the block that contains it",
+        "spec": "builtins.md#ref",
+        "input": "$port = 80\nname = \"outer\"\nserver = {\n    $port = 443\n    name = \"inner\"\n    values = [ref(\"name\"), ref(\"$port\")]\n}",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "name": { "type": "string", "value": "outer" },
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "name": { "type": "string", "value": "inner" },
+                            "values": {
+                                "type": "array",
+                                "value": [{ "type": "string", "value": "outer" }, { "type": "int", "value": "80" }]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "ref() with an empty path",
+        "spec": "builtins.md#ref",
+        "input": "value = ref(\"\")",
+        "expected": { "error": "An empty string is not a valid key path" }
+    },
+    {
+        "name": "ref() with a path that ends with a dot",
+        "spec": "builtins.md#ref",
+        "input": "server = { port = 80 }\nvalue = ref(\"server.\")",
+        "expected": { "error": "There is no key after the dot" }
+    },
+    {
+        "name": "ref() with a key of the block that is being evaluated",
+        "spec": "builtins.md#ref",
+        "input": "server = { port = 80 }\nclient = {\n    port = 443\n    copy = ref(\"client.port\")\n}",
+        "expected": { "error": "`client` has no value until the whole block has been evaluated" }
+    },
+    {
+        "name": "ref() with an index after the end of an array",
+        "spec": "builtins.md#ref",
+        "input": "ports = [80]\nport = ref(\"ports[1]\")",
+        "expected": { "error": "The array has no item at index 1" }
+    },
+    {
+        "name": "ref() with a key that does not exist",
+        "spec": "builtins.md#ref",
+        "input": "server = { port = 80 }\nhost = ref(\"server.host\")",
+        "expected": { "error": "`server.host` has no value" }
+    },
+    {
+        "name": "ref() with a number as the path",
+        "spec": "builtins.md#ref",
+        "input": "1 = \"one\"\nvalue = ref(1)",
+        "expected": { "error": "The path must be a string" }
+    },
+    {
+        "name": "ref() with two arguments",
+        "spec": "builtins.md#ref",
+        "input": "port = 80\nvalue = ref(\"port\", 443)",
+        "expected": { "error": "`ref()` takes one argument" }
+    },
+    {
+        "name": "ref() with two keys in the path",
+        "spec": "builtins.md#ref",
+        "input": "a = 1\nb = 2\nvalue = ref(\"a b\")",
+        "expected": { "error": "The string must be a single key path" }
+    },
+    {
+        "name": "ref() with a variable of a nested block",
+        "spec": "builtins.md#ref",
+        "input": "server = { $port = 80 }\nport = ref(\"$port\")",
+        "expected": { "error": "A variable at the start of the path must be declared at the top level" }
+    },
+    {
+        "name": "ref() without an argument",
+        "spec": "builtins.md#ref",
+        "input": "value = ref()",
+        "expected": { "error": "The path is a required argument" }
+    }
+]

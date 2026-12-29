@@ -1,0 +1,264 @@
+[
+    {
+        "name": "The branches of a union can be types, literals, blocks and arrays",
+        "spec": "types.md#unions",
+        "input": "$Mode = @type (\"dev\" | \"prod\")\ntypes = @type (@type int : { min = 0 } | null)\naddress = @type (\n    | { path = @type string }\n    | [@type string]\n)\nnested = @type ($Mode | \"test\") : { default = \"dev\" }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "types": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "union" },
+                            "types": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "int" },
+                                            "min": { "type": "int", "value": "0" }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "null", "value": null }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "address": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "union" },
+                            "types": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "block" },
+                                            "keys": {
+                                                "type": "block",
+                                                "value": {
+                                                    "path": {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "array" },
+                                            "items": {
+                                                "type": "array",
+                                                "value": [
+                                                    {
+                                                        "type": "block",
+                                                        "value": { "kind": { "type": "string", "value": "string" } }
+                                                    }
+                                                ]
+                                            },
+                                            "contents": { "type": "null", "value": null }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "nested": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "union" },
+                            "types": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "union" },
+                                            "types": {
+                                                "type": "array",
+                                                "value": [
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "literal" },
+                                                            "value": { "type": "string", "value": "dev" }
+                                                        }
+                                                    },
+                                                    {
+                                                        "type": "block",
+                                                        "value": {
+                                                            "kind": { "type": "string", "value": "literal" },
+                                                            "value": { "type": "string", "value": "prod" }
+                                                        }
+                                                    }
+                                                ]
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "test" }
+                                        }
+                                    }
+                                ]
+                            },
+                            "default": { "type": "string", "value": "dev" }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A resolver outside of the arguments of @type is not a union",
+        "spec": "types.md#unions",
+        "input": "$mode = (\"dev\" | \"prod\")\nserver = @type { mode = $mode }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "mode": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "dev" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A resolver with a single branch is a type and not a union",
+        "spec": "types.md#unions",
+        "input": "port = @type (@type int) : { min = 1 }\nmode = @type { mode = (\"dev\") }",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "port": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "int" },
+                            "min": { "type": "int", "value": "1" }
+                        }
+                    },
+                    "mode": {
+                        "type": "block",
+                        "value": {
+                            "kind": { "type": "string", "value": "block" },
+                            "keys": {
+                                "type": "block",
+                                "value": {
+                                    "mode": {
+                                        "type": "block",
+                                        "value": {
+                                            "kind": { "type": "string", "value": "literal" },
+                                            "value": { "type": "string", "value": "dev" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A union matches a value that matches any of its branches",
+        "spec": "types.md#unions",
+        "setup": { "checkSchemas": true },
+        "input": "$Address = @type (\n    | { kind = \"tcp\"; port = @type int }\n    | { kind = \"unix\"; path = @type string }\n)\n@schema { timeouts = @type array :: (@type number | null | \"none\"); addresses = @type array :: $Address }\ntimeouts = [1, 1.5, null, \"none\"]\naddresses = [{ kind = \"unix\"; path = \"/run/app.sock\" }, { kind = \"tcp\"; port = 80 }]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "timeouts": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "1" },
+                            { "type": "float", "value": "1.5" },
+                            { "type": "null", "value": null },
+                            { "type": "string", "value": "none" }
+                        ]
+                    },
+                    "addresses": {
+                        "type": "array",
+                        "value": [
+                            {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "unix" },
+                                    "path": { "type": "string", "value": "/run/app.sock" }
+                                }
+                            },
+                            {
+                                "type": "block",
+                                "value": {
+                                    "kind": { "type": "string", "value": "tcp" },
+                                    "port": { "type": "int", "value": "80" }
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "A union with a block that is not a type",
+        "spec": "types.md#unions",
+        "input": "$server = { port = 80 }\nvalue = @type (null | $server)",
+        "expected": { "error": "Each branch must be a type, and the block has no `kind`" }
+    },
+    {
+        "name": "A union with a condition",
+        "spec": "types.md#unions",
+        "input": "mode = @type (true => \"dev\" | \"prod\")",
+        "expected": { "error": "A branch of a union cannot have a condition" }
+    },
+    {
+        "name": "A default that matches no branch of the union",
+        "spec": "types.md#details",
+        "input": "mode = @type (\"dev\" | \"prod\") : { default = \"test\" }",
+        "expected": { "error": "The default must match at least one branch" }
+    },
+    {
+        "name": "A block with keys from two branches of a union",
+        "spec": "types.md#unions",
+        "setup": { "checkSchemas": true },
+        "input": "@schema { address = ({ kind = \"tcp\"; port = @type int } | { kind = \"unix\"; path = @type string }) }\naddress = { kind = \"tcp\"; path = \"/run/app.sock\" }",
+        "expected": { "error": "No branch matches, although each key matches one of them" }
+    },
+    {
+        "name": "`values` for a union",
+        "spec": "types.md#unions",
+        "input": "mode = @type (\"dev\" | \"prod\") : { values = [\"dev\"] }",
+        "expected": { "error": "A union only has the details of every type, so it has no `values`" }
+    }
+]

@@ -1,0 +1,137 @@
+[
+    {
+        "name": "Assigning to keys and variables of a block in a variable",
+        "spec": "spec.md#variable-paths",
+        "input": "$config = { $key = 1; host = \"localhost\" }\n$config.$key = 2\n$config.port = 80\n$config.$new = 3\n$config.tls.$level = 4\nkeys = [$config.$key, $config.$new, $config.tls.$level]\nconfig = $config",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "keys": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "2" },
+                            { "type": "int", "value": "3" },
+                            { "type": "int", "value": "4" }
+                        ]
+                    },
+                    "config": {
+                        "type": "block",
+                        "value": {
+                            "host": { "type": "string", "value": "localhost" },
+                            "port": { "type": "int", "value": "80" },
+                            "tls": { "type": "block", "value": {} }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Reading keys, variables, quoted keys and indexes with a path",
+        "spec": "spec.md#variable-paths",
+        "input": "$config = {\n    $secret = { key = \"abc\" }\n    host = \"localhost\"\n    \"log path\" = \"/var/log\"\n    servers = [{ $id = 1; port = 80 }]\n}\n$name = \"host\"\nhost = $config.host\nquoted = $config.\"log path\"\nembedded = $config.\"${$name}\"\nport = $config.servers[0].port\nid = $config.servers[-1].$id\nkey = $config.$secret.key",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "host": { "type": "string", "value": "localhost" },
+                    "quoted": { "type": "string", "value": "/var/log" },
+                    "embedded": { "type": "string", "value": "localhost" },
+                    "port": { "type": "int", "value": "80" },
+                    "id": { "type": "int", "value": "1" },
+                    "key": { "type": "string", "value": "abc" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Variables can be assigned at the end of a path that starts with a key",
+        "spec": "spec.md#variable-paths",
+        "input": "server.$name = \"api\"\nserver.$name ?= \"ignored\"\nserver.$limits.max = 5\nname = ref(\"server.$name\")\nmax = ref(\"server.$limits.max\")",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "server": { "type": "block", "value": {} },
+                    "name": { "type": "string", "value": "api" },
+                    "max": { "type": "int", "value": "5" }
+                }
+            }
+        }
+    },
+    {
+        "name": "Variables and keys with the same name are different",
+        "spec": "spec.md#variable-paths",
+        "input": "$config = { $port = 1; port = 2; \"$port\" = 3 }\nports = [$config.$port, $config.port, $config.\"$port\"]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "2" },
+                            { "type": "int", "value": "3" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Assigning to a variable path through a string",
+        "spec": "spec.md#variable-paths",
+        "input": "$name = \"demo\"\n$name.first = \"value\"",
+        "expected": { "error": "`$name` holds a string, not a block" }
+    },
+    {
+        "name": "Reading a missing key",
+        "spec": "spec.md#variable-paths",
+        "input": "$config = { host = \"localhost\" }\nport = $config.port",
+        "expected": { "error": "`$config` has no key `port`" }
+    },
+    {
+        "name": "Reading a missing key named `constructor`",
+        "spec": "spec.md#variable-paths",
+        "input": "$config = { host = \"localhost\" }\nvalue = $config.constructor",
+        "expected": { "error": "`$config` has no key `constructor`" }
+    },
+    {
+        "name": "Reading a missing variable of a block, although the scope has one with the same name",
+        "spec": "spec.md#variable-paths",
+        "input": "$port = 80\n$config = { port = 443 }\nport = $config.$port",
+        "expected": { "error": "The block does not declare `$port`, and the scope that contains it is not searched" }
+    },
+    {
+        "name": "A path after a modifier",
+        "spec": "spec.md#variable-paths",
+        "input": "$config = { host = \"localhost\" }\nfirst = keys($config)[0]",
+        "expected": { "error": "A path that is used as a value must begin with a variable" }
+    },
+    {
+        "name": "Reading a path through `null`",
+        "spec": "spec.md#variable-paths",
+        "input": "$name = null\nfirst = $name.first",
+        "expected": { "error": "`null` has no keys" }
+    },
+    {
+        "name": "Reading a path through a string",
+        "spec": "spec.md#variable-paths",
+        "input": "$name = \"demo\"\nfirst = $name.first",
+        "expected": { "error": "A string has no keys" }
+    },
+    {
+        "name": "A path that starts with a bare key as a value",
+        "spec": "spec.md#variable-paths",
+        "input": "$config = { port = 80 }\nconfig = { port = 443 }\nport = config.port",
+        "expected": { "error": "A path that is used as a value must begin with a variable" }
+    },
+    {
+        "name": "Reading a variable of a block as a key",
+        "spec": "spec.md#variable-paths",
+        "input": "$config = { $port = 443 }\nport = $config.port",
+        "expected": { "error": "A bare key does not read a variable" }
+    }
+]

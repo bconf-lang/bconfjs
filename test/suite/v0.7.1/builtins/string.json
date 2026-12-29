@@ -1,0 +1,109 @@
+[
+    {
+        "name": "string() converts strings, booleans, null and numbers",
+        "spec": "builtins.md#string",
+        "input": "values = [string(\"text\"), string(\"\"), string(true), string(false), string(null)]\nintegers = [string(42), string(+17), string(-5), string(0), string(1_000)]\nfloats = [string(-1.5), string(+2.50), string(5.0), string(0.0), string(1_000.5)]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "values": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "text" },
+                            { "type": "string", "value": "" },
+                            { "type": "string", "value": "true" },
+                            { "type": "string", "value": "false" },
+                            { "type": "string", "value": "null" }
+                        ]
+                    },
+                    "integers": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "42" },
+                            { "type": "string", "value": "17" },
+                            { "type": "string", "value": "-5" },
+                            { "type": "string", "value": "0" },
+                            { "type": "string", "value": "1000" }
+                        ]
+                    },
+                    "floats": {
+                        "type": "array",
+                        "value": [
+                            { "type": "string", "value": "-1.5" },
+                            { "type": "string", "value": "2.5" },
+                            { "type": "string", "value": "5.0" },
+                            { "type": "string", "value": "0.0" },
+                            { "type": "string", "value": "1000.5" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "string() writes large and small floats without an exponent",
+        "spec": "builtins.md#string",
+        "input": "whole = string(8e3)\nlarge = string(1e21)\nlarger = string(1.5e+25)\nsmall = string(1e-7)\nsmaller = string(-1.25e-10)\nlargest_power = string(1e308)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "whole": { "type": "string", "value": "8000.0" },
+                    "large": { "type": "string", "value": "1000000000000000000000.0" },
+                    "larger": { "type": "string", "value": "15000000000000000000000000.0" },
+                    "small": { "type": "string", "value": "0.0000001" },
+                    "smaller": { "type": "string", "value": "-0.000000000125" },
+                    "largest_power": {
+                        "type": "string",
+                        "value": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "string() writes floats with the fewest digits that give the same float",
+        "spec": "builtins.md#string",
+        "input": "fraction = string(0.1)\nthird = string(0.333333333333333314829616256247)\ninteger = string(9223372036854775808.0)\npower = string(1e23)\nsmallest = string(5e-324)",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "fraction": { "type": "string", "value": "0.1" },
+                    "third": { "type": "string", "value": "0.3333333333333333" },
+                    "integer": { "type": "string", "value": "9223372036854776000.0" },
+                    "power": { "type": "string", "value": "100000000000000000000000.0" },
+                    "smallest": {
+                        "type": "string",
+                        "value": "0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "string() with an array",
+        "spec": "builtins.md#string",
+        "input": "value = string([])",
+        "expected": { "error": "An array cannot be converted to a string" }
+    },
+    {
+        "name": "string() with a block",
+        "spec": "builtins.md#string",
+        "input": "value = string({ a = 1 })",
+        "expected": { "error": "A block cannot be converted to a string" }
+    },
+    {
+        "name": "string() with two arguments",
+        "spec": "builtins.md#string",
+        "input": "value = string(\"a\", \"b\")",
+        "expected": { "error": "`string()` takes one argument" }
+    },
+    {
+        "name": "string() without an argument",
+        "spec": "builtins.md#string",
+        "input": "value = string()",
+        "expected": { "error": "The value is a required argument" }
+    }
+]

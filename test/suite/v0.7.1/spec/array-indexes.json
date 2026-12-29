@@ -1,0 +1,218 @@
+[
+    {
+        "name": "Assigning to a positive, signed and negative index",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\", \"b\", \"c\"]\nitems[0] = 0\nitems[+1] = 1\nitems[-1] = 2",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "items": {
+                        "type": "array",
+                        "value": [
+                            { "type": "int", "value": "0" },
+                            { "type": "int", "value": "1" },
+                            { "type": "int", "value": "2" }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Assigning to and reading an index of a variable",
+        "spec": "spec.md#array-indexes",
+        "input": "$ports = [80, 443]\n$ports[0] = 8080\nports = $ports\nlast = $ports[-1]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "ports": {
+                        "type": "array",
+                        "value": [{ "type": "int", "value": "8080" }, { "type": "int", "value": "443" }]
+                    },
+                    "last": { "type": "int", "value": "443" }
+                }
+            }
+        }
+    },
+    {
+        "name": "The first and last index of an array can be assigned and read",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\", \"b\"]\nitems[-2] = \"first\"\nitems[1] = \"last\"\n$items = ref(\"items\")\nread = [$items[-2], $items[1]]",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "items": {
+                        "type": "array",
+                        "value": [{ "type": "string", "value": "first" }, { "type": "string", "value": "last" }]
+                    },
+                    "read": {
+                        "type": "array",
+                        "value": [{ "type": "string", "value": "first" }, { "type": "string", "value": "last" }]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Several indexes in a row reach into nested arrays",
+        "spec": "spec.md#array-indexes",
+        "input": "grid = [[1, 2], [3, 4]]\ngrid[1][0] = 0\ngrid[-2][-1] = 5",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "grid": {
+                        "type": "array",
+                        "value": [
+                            {
+                                "type": "array",
+                                "value": [{ "type": "int", "value": "1" }, { "type": "int", "value": "5" }]
+                            },
+                            {
+                                "type": "array",
+                                "value": [{ "type": "int", "value": "0" }, { "type": "int", "value": "4" }]
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Indexes can be mixed with dotted and quoted keys",
+        "spec": "spec.md#array-indexes",
+        "input": "app.servers = [{ ports = [80] }, { host = \"b\" }]\napp.servers[0].ports[0] = 443\napp.servers[1].tls.enabled = true\n\"app\".'servers'[1].host = \"c\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "app": {
+                        "type": "block",
+                        "value": {
+                            "servers": {
+                                "type": "array",
+                                "value": [
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "ports": { "type": "array", "value": [{ "type": "int", "value": "443" }] }
+                                        }
+                                    },
+                                    {
+                                        "type": "block",
+                                        "value": {
+                                            "host": { "type": "string", "value": "c" },
+                                            "tls": {
+                                                "type": "block",
+                                                "value": { "enabled": { "type": "boolean", "value": true } }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    {
+        "name": "Assigning to an index after the end of an array",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\", \"b\"]\nitems[2] = \"c\"",
+        "expected": { "error": "The array has no item at index 2" }
+    },
+    {
+        "name": "Assigning to a negative index before the start of an array",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\", \"b\"]\nitems[-3] = \"c\"",
+        "expected": { "error": "The array has no item at index -3" }
+    },
+    {
+        "name": "Using an index on a block that has a key with that number",
+        "spec": "spec.md#array-indexes",
+        "input": "items = { 0 = \"a\" }\nitems[0] = \"b\"",
+        "expected": { "error": "`items` holds a block, not an array" }
+    },
+    {
+        "name": "Conditional assignment to an index after the end of an array",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\"]\nitems[1] ?= \"b\"",
+        "expected": { "error": "The array has no item at index 1" }
+    },
+    {
+        "name": "Assigning to an index of an empty array",
+        "spec": "spec.md#array-indexes",
+        "input": "items = []\nitems[0] = \"a\"",
+        "expected": { "error": "An empty array has no items" }
+    },
+    {
+        "name": "A float as an index",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\", \"b\"]\nitems[1.0] = \"c\"",
+        "expected": { "error": "An index is an integer" }
+    },
+    {
+        "name": "A dotted key through an item that is not a block",
+        "spec": "spec.md#array-indexes",
+        "input": "servers = [\"localhost\"]\nservers[0].port = 80",
+        "expected": { "error": "The first item is a string, not a block" }
+    },
+    {
+        "name": "An index with a leading zero",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\", \"b\"]\nitems[01] = \"c\"",
+        "expected": { "error": "An integer cannot have a leading zero" }
+    },
+    {
+        "name": "Brackets without an index",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\", \"b\"]\nitems[] = \"c\"",
+        "expected": { "error": "There is no integer in the brackets" }
+    },
+    {
+        "name": "An index on a key that has no value",
+        "spec": "spec.md#array-indexes",
+        "input": "items[0] = \"a\"",
+        "expected": { "error": "`items` has no value, and an index does not create an array" }
+    },
+    {
+        "name": "An index on a key that holds a string",
+        "spec": "spec.md#array-indexes",
+        "input": "items = \"abc\"\nitems[0] = \"d\"",
+        "expected": { "error": "`items` holds a string, not an array" }
+    },
+    {
+        "name": "Reading an index after the end of an array",
+        "spec": "spec.md#array-indexes",
+        "input": "$items = [\"a\", \"b\"]\nitem = $items[2]",
+        "expected": { "error": "The array has no item at index 2" }
+    },
+    {
+        "name": "Reading a negative index before the start of an array",
+        "spec": "spec.md#array-indexes",
+        "input": "$items = [\"a\", \"b\"]\nitem = $items[-3]",
+        "expected": { "error": "The array has no item at index -3" }
+    },
+    {
+        "name": "Reading an index of a string",
+        "spec": "spec.md#array-indexes",
+        "input": "$text = \"abc\"\nitem = $text[0]",
+        "expected": { "error": "`$text` holds a string, not an array" }
+    },
+    {
+        "name": "A string as an index",
+        "spec": "spec.md#array-indexes",
+        "input": "items = [\"a\", \"b\"]\nitems[\"1\"] = \"c\"",
+        "expected": { "error": "An index is an integer" }
+    },
+    {
+        "name": "A variable as an index",
+        "spec": "spec.md#array-indexes",
+        "input": "$index = 1\nitems = [\"a\", \"b\"]\nitems[$index] = \"c\"",
+        "expected": { "error": "An index is written as an integer, not as a dynamic value" }
+    }
+]

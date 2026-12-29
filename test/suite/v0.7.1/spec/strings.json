@@ -1,0 +1,64 @@
+[
+    {
+        "name": "Strings can be empty, and can contain any printable character",
+        "spec": "spec.md#strings",
+        "input": "empty = \"\"\ntext = \"Hello, 'world'! / ü 日本 👍\"",
+        "expected": {
+            "output": {
+                "type": "block",
+                "value": {
+                    "empty": { "type": "string", "value": "" },
+                    "text": { "type": "string", "value": "Hello, 'world'! / ü 日本 👍" }
+                }
+            }
+        }
+    },
+    {
+        "name": "A string with a C1 control character (U+0085)",
+        "spec": "spec.md#strings",
+        "input": "text = \"a\u0085b\"",
+        "expected": { "error": "U+0085 is a control character, which a string cannot contain" }
+    },
+    {
+        "name": "A string with the delete character (U+007F)",
+        "spec": "spec.md#strings",
+        "input": "text = \"a\u007fb\"",
+        "expected": { "error": "U+007F is a control character, which a string cannot contain" }
+    },
+    {
+        "name": "A single-line string with a literal newline",
+        "spec": "spec.md#strings",
+        "input": "text = \"a\nb\"",
+        "expected": { "error": "A single-line string cannot contain a literal newline" }
+    },
+    {
+        "name": "A single-line string with a literal tab",
+        "spec": "spec.md#strings",
+        "input": "text = \"a\tb\"",
+        "expected": { "error": "A single-line string cannot contain a literal tab" }
+    },
+    {
+        "name": "A string that is not closed",
+        "spec": "spec.md#strings",
+        "input": "text = \"abc",
+        "expected": { "error": "The string is not closed" }
+    },
+    {
+        "name": "A string with a literal null character",
+        "spec": "spec.md#strings",
+        "input": "text = \"a\u0000b\"",
+        "expected": { "error": "A string cannot contain a literal control character" }
+    },
+    {
+        "name": "An unescaped double quote in a string",
+        "spec": "spec.md#strings",
+        "input": "text = \"a\"b\"",
+        "expected": { "error": "A double quote inside a string must be escaped" }
+    },
+    {
+        "name": "Two strings next to each other",
+        "spec": "spec.md#strings",
+        "input": "text = \"a\" \"b\"",
+        "expected": { "error": "Two strings are not joined, so there is no operator or separator between them" }
+    }
+]

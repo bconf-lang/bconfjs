@@ -73,6 +73,7 @@ export declare const importDirective: DirectiveFn;
 export declare const exportDirective: DirectiveFn;
 export declare const typeDirective: DirectiveFn;
 export declare const schemaDirective: DirectiveFn;
+export declare const declareDirective: DirectiveFn;
 
 /** Has no modifiers or directives other than the ones in the options. */
 declare const bconf: Readonly<Bconf>;

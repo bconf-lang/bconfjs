@@ -50,13 +50,14 @@ describe("subpath exports", () => {
         const names = Object.keys(await import("bconfjs/core"));
         expect(names.filter((name) => name.endsWith("Directive"))).toStrictEqual([
             "bconfDirective",
+            "declareDirective",
             "exportDirective",
             "importDirective",
             "schemaDirective",
             "typeDirective",
         ]);
         // The rest is what the root has, and 26 modifiers.
-        expect(names).toHaveLength(5 + 7 + 26);
+        expect(names).toHaveLength(6 + 7 + 26);
         expect(Object.keys(await import("bconfjs/tooling"))).toStrictEqual([
             "Evaluator",
             "Lexer",

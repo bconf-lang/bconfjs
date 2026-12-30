@@ -398,8 +398,13 @@ async function evaluateStatements(statements, scope) {
                 }
 
                 const frozen = freeze(value);
-                for (const name of frozen.keys()) {
-                    writeItem(block, readKey(item, name), readItem(item, name, frozen) ?? null);
+                const isPlain = item === value && !hasMarks(frozen);
+                for (const [name, entry] of frozen) {
+                    if (isPlain) {
+                        writeItem(block, name, entry);
+                    } else {
+                        writeItem(block, readKey(item, name), readItem(item, name, frozen) ?? null);
+                    }
                 }
                 break;
             }

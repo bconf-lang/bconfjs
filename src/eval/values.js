@@ -140,6 +140,10 @@ export function readKey(outer, key) {
  * @returns {string | MarkedValue}
  */
 export function join(left, right) {
+    if (typeof left === "string" && typeof right === "string") {
+        return left + right;
+    }
+
     const text = `${primitiveToString(unmark(left))}${primitiveToString(unmark(right))}`;
     return isHidden(left) || isHidden(right)
         ? new MarkedValue(text, true, shownText(left) + shownText(right))

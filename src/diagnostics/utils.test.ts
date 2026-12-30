@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { describeNode, describeToken, quoteLiteral } from "./utils.js";
+import { describeToken, quoteLiteral } from "./utils.js";
 import type { Token, TokenType } from "../lexer/types.d.ts";
 
 function token(type: TokenType, literal: string, offset: number): Token {
@@ -64,18 +64,4 @@ describe("describeToken", () => {
             expect(describeToken(token(type, literal, 0))).toBe(expected);
         },
     );
-});
-
-describe("describeNode", () => {
-    test("describes nodes by their type", () => {
-        expect(describeNode({ type: "string" })).toBe("a string");
-        expect(describeNode({ type: "int", value: 1 })).toBe("int (1)");
-        expect(describeNode({ type: "float", value: 1.5 })).toBe("float (1.5)");
-        expect(describeNode({ type: "boolean", value: true })).toBe("boolean (true)");
-        expect(describeNode({ type: "null" })).toBe("null");
-        expect(describeNode({ type: "array" })).toBe("an array");
-        expect(describeNode({ type: "block" })).toBe("a block");
-        expect(describeNode({ type: "word", text: "foo" })).toBe("word `foo`");
-        expect(describeNode({ type: "variable" })).toBe("a variable");
-    });
 });

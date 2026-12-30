@@ -18,18 +18,17 @@
 
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { literalType, readFloat, readInteger, toInteger } from "../lexer/literals.js";
-import { TYPE_NAMES, expectCount, invalidArgument, wrongType } from "./arguments.js";
+import { argumentAt, expectCount, invalidArgument, wrongType } from "./arguments.js";
 import {
     BlockValue,
     FloatValue,
     codePointLength,
     compareCodePoints,
     constrainedEqual,
-    describeValue,
     freeze,
     primitiveToString,
-    showValue,
     unwrapFloat,
+    writeValue,
 } from "./values.js";
 
 // `trim()` in JavaScript keeps U+0085 and removes U+FEFF, which is not what `White_Space` says.
@@ -84,7 +83,8 @@ function modifier(types, run, { min = types.length, max = types.length } = {}) {
         for (const [index, value] of args.entries()) {
             const type = /** @type {ArgumentType} */ (types[index] ?? types.at(-1));
             if (!hasType(value, type)) {
-                wrongType(ctx, index, TYPE_NAMES[type], describeValue(value));
+                const expected = type === "list" ? "`string | array`" : `\`${type}\``;
+                wrongType(ctx, index, expected, writeValue(value));
             }
         }
         return run(/** @type {Arguments<T>} */ (args), ctx);
@@ -117,9 +117,11 @@ function conversion(target, convert) {
     return modifier(["any"], ([value], ctx) => {
         return (
             convert(value) ??
-            ctx.fail(`Cannot convert ${showValue(value)} to ${target}`, {
-                code: "eval.invalid-argument",
-            })
+            invalidArgument(
+                ctx,
+                `Cannot convert ${writeValue(value)} to \`${target}\``,
+                argumentAt(ctx, 0),
+            )
         );
     });
 }
@@ -218,13 +220,13 @@ export const env = modifier(
     { min: 1 },
 );
 
-export const string = conversion("a string", primitiveToString);
+export const string = conversion("string", primitiveToString);
 
-export const number = conversion("a number", toNumber);
+export const number = conversion("number", toNumber);
 
-export const int = conversion("an integer", toInt);
+export const int = conversion("int", toInt);
 
-export const float = conversion("a float", (value) => {
+export const float = conversion("float", (value) => {
     // A string is read as a float directly, so it can be larger than an integer.
     const result = typeof value === "string" ? parseFloatText(value) : toNumber(value);
     return result === undefined || result instanceof FloatValue
@@ -232,7 +234,7 @@ export const float = conversion("a float", (value) => {
         : new FloatValue(Number(result));
 });
 
-export const bool = conversion("a boolean", toBoolean);
+export const bool = conversion("boolean", toBoolean);
 
 export const eq = modifier(["any", "any"], ([left, right]) => constrainedEqual(left, right));
 
@@ -249,8 +251,7 @@ export const some = variadic("boolean", (args) => args.some(Boolean));
 export const coalesce = variadic(
     "any",
     (args, ctx) =>
-        args.find((value) => value !== null) ??
-        invalidArgument(ctx, "requires at least one non-null argument"),
+        args.find((value) => value !== null) ?? invalidArgument(ctx, "Every argument is `null`"),
 );
 
 export const contains = modifier(["list", "any"], ([source, item], ctx) => {
@@ -260,7 +261,7 @@ export const contains = modifier(["list", "any"], ([source, item], ctx) => {
 
     return typeof item === "string"
         ? source.includes(item)
-        : wrongType(ctx, 1, TYPE_NAMES.string, describeValue(item));
+        : wrongType(ctx, 1, "`string`", writeValue(item));
 });
 
 export const len = modifier(["list"], ([value]) =>
@@ -283,7 +284,8 @@ export const trim = modifier(
         if (side !== "start" && side !== "end" && side !== "both") {
             return invalidArgument(
                 ctx,
-                `side must be "start", "end", or "both" but found ${quoteLiteral(side)}`,
+                `Expected \`"start" | "end" | "both"\`, found ${writeValue(side)}`,
+                argumentAt(ctx, 1),
             );
         }
 
@@ -308,7 +310,11 @@ export const max = variadic("number", (args) =>
 
 export const clamp = modifier(["number", "number", "number"], ([value, low, high], ctx) => {
     if (isLess(high, low)) {
-        return invalidArgument(ctx, "min must be less than or equal to max");
+        return invalidArgument(
+            ctx,
+            `Expected a minimum of at most ${writeValue(high)}, found ${writeValue(low)}`,
+            argumentAt(ctx, 1),
+        );
     }
 
     return isLess(value, low) ? low : isLess(high, value) ? high : value;

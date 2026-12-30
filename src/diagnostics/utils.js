@@ -50,26 +50,3 @@ export function describeToken({ type, literal }) {
             return `${TOKEN_LABELS[type] ?? ""}${quoteLiteral(literal)}`;
     }
 }
-
-/**
- * Describes an AST node.
- *
- * @param {{ type: string; value?: unknown; text?: string }} node
- * @returns {string}
- */
-export function describeNode({ type, value, text }) {
-    switch (type) {
-        case "null":
-            return "null";
-        case "array":
-            return "an array";
-        case "int":
-        case "float":
-        case "boolean":
-            return `${type} (${String(value)})`;
-        case "word":
-            return `word ${quoteLiteral(text)}`;
-        default:
-            return `a ${type}`;
-    }
-}

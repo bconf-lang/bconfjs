@@ -16,7 +16,7 @@ describe("Keys", () => {
                     $empty = ""
                     "\${$empty}" = "value"
                 `,
-            /Quoted key cannot resolve to an empty string/,
+            /A key cannot be an empty string/,
         );
     });
 
@@ -83,7 +83,7 @@ describe("Strings", () => {
                     $cfg = { host = "localhost" }
                     bad = "Value: \${$cfg}"
                 `,
-            /Embedded value must be a primitive value/,
+            /Expected `string \| number \| boolean \| null`, found `block`/,
         );
     });
 });
@@ -156,7 +156,7 @@ describe("Spreads", () => {
                         $arr = [1]
                         block = { ...$arr }
                     `,
-                /Spread source must be a block/,
+                /Expected `block`, found `array`/,
             );
 
             await rejectSource(
@@ -164,7 +164,7 @@ describe("Spreads", () => {
                         $cfg = { a = 1 }
                         arr = [...$cfg]
                     `,
-                /Spread source must be an array/,
+                /Expected `array`, found `block`/,
             );
         });
     });
@@ -177,10 +177,10 @@ describe("Resolvers", () => {
                     $env = "prod"
                     port = ($env => 3000 | 8080)
                 `,
-            /Resolver condition must be a boolean/,
+            /Expected `boolean`, found `"prod"`/,
         );
 
-        await rejectSource(`port = (false => 443)`, /Resolver did not match any branch/);
+        await rejectSource(`port = (false => 443)`, /Every condition is `false`/);
     });
 });
 
@@ -248,14 +248,19 @@ describe("Errors", () => {
         {
             const error = await getRejection(evalSource("$x = 1\nvalue = $x[0]"));
             expect(error.code).toBe("eval.type-mismatch");
-            expect(error.reason).toBe("Value indexed with `0` must be an array but found int (1)");
+            expect(error.reason).toBe("Cannot read item `0` of `int`");
         }
 
         {
             const error = await getRejection(evalSource("$x = 1\nvalue = $x.a"));
             expect(error.code).toBe("eval.type-mismatch");
-            expect(error.reason).toBe("Value accessed with `a` must be a block but found int (1)");
+            expect(error.reason).toBe("Cannot read key `a` of `int`");
         }
+    });
+
+    test("reports a variable read from a value that cannot have one", async () => {
+        const error = await getRejection(evalSource("$n = 1\nx = $n.$b"));
+        expect(error.reason).toBe("Cannot read variable `$b` of `int`");
     });
 
     test("reports unknown directives with their name", async () => {
@@ -274,7 +279,7 @@ describe("Errors", () => {
     test("index out-of-bounds errors include the index and length", async () => {
         const error = await getRejection(evalSource("$arr = [1, 2]\nvalue = $arr[5]"));
         expect(error.code).toBe("eval.undefined-key");
-        expect(error.reason).toBe("Array index 5 is out of bounds for an array of length 2");
+        expect(error.reason).toBe("Undefined item `5`: the array has 2 items");
     });
 
     test.each([

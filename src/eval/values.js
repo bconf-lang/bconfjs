@@ -334,8 +334,8 @@ function convertContainer(value, path, parents) {
     /** @type {{ constructor?: Function } | null} */
     const prototype = Reflect.getPrototypeOf(value);
     if (prototype !== null && prototype !== Object.prototype) {
-        const name = prototype.constructor?.name ?? "an unknown class";
-        throw unsupported(path, `an instance of ${name}`);
+        const name = prototype.constructor?.name;
+        throw unsupported(path, `an instance of ${name ? quoteLiteral(name) : "a class"}`);
     }
 
     const block = new BlockValue();
@@ -349,7 +349,7 @@ function convertContainer(value, path, parents) {
  * @returns {TypeError}
  */
 function unsupported(path, found) {
-    return new TypeError(`Expected a value but found ${found}${path && ` at \`${path}\``}`);
+    return new TypeError(`Expected a value${path && ` for ${quoteLiteral(path)}`}, found ${found}`);
 }
 
 /**
@@ -366,7 +366,29 @@ export function primitiveToString(value) {
 }
 
 /**
- * Describes a value for an error message, with the same wording as AST nodes.
+ * Writes a value for an error message: a primitive as bconf writes it, or the type of a container.
+ * A long string is cut off.
+ *
+ * @param {Value} value
+ * @returns {string}
+ */
+export function writeValue(value) {
+    if (Array.isArray(value) || value instanceof BlockValue) {
+        return `\`${typeOf(value)}\``;
+    }
+
+    if (typeof value !== "string") {
+        return quoteLiteral(value);
+    }
+
+    // Matches code points, so that a surrogate pair is not split.
+    const [start = ""] = /^.{0,200}/su.exec(value) ?? [];
+    const text = start === value ? value : `${start}…`;
+    return quoteLiteral(JSON.stringify(text).replaceAll("${", "\\${"));
+}
+
+/**
+ * Describes a value for an error message.
  *
  * @param {Value} value
  * @returns {string}

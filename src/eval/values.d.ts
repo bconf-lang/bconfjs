@@ -65,6 +65,9 @@ export declare function own<T extends Value[] | BlockValue>(container: T): T;
 export declare function primitiveToString(value: Value): string | undefined;
 
 /** @internal */
+export declare function writeValue(value: Value): string;
+
+/** @internal */
 export declare function describeValue(value: Value): string;
 
 /** @internal */

@@ -4,6 +4,7 @@
  *   FunctionContext,
  *   Value
  * } from "../eval/types.d.ts"
+ * @import {Item} from "../eval/values.js"
  * @import {
  *   ArrayLiteralNode,
  *   BlockLiteralNode,
@@ -21,7 +22,14 @@
 
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { describeNode, findEntry } from "../eval/arguments.js";
-import { BlockValue, primitiveToString, writeValue } from "../eval/values.js";
+import {
+    BlockValue,
+    primitiveToString,
+    readItem,
+    unmark,
+    writeItem,
+    writeValue,
+} from "../eval/values.js";
 import { literalType } from "../lexer/literals.js";
 import { describeMismatch, writeAllowed } from "./check.js";
 import {
@@ -73,16 +81,17 @@ async function readDetails(base, args, at, ctx) {
             return wrongArgument("a block of details", second, ctx);
         }
 
-        const details = await ctx.resolve(second);
+        const item = await ctx.resolveMarked(second);
+        const details = item.value;
         if (!(details instanceof BlockValue)) {
-            return invalidType(`Expected \`block\`, found ${writeValue(details)}`, second, ctx);
+            return invalidType(`Expected \`block\`, found ${writeValue(item)}`, second, ctx);
         }
-        for (const [name, value] of details) {
+        for (const name of details.keys()) {
             if (!shape?.get(name)?.isDetail) {
                 const reason = `Unknown detail ${quoteLiteral(name)} of ${writeAllowed(base)}`;
                 return invalidType(reason, findEntry(second, name), ctx);
             }
-            result.set(name, value);
+            writeItem(result, name, readItem(item, name) ?? null);
         }
     }
 
@@ -113,17 +122,15 @@ function isWord(node, text) {
 /**
  * Converts a value, and reports the error at a node if it is not valid.
  *
- * @template {Value} V
- * @template T
- * @param {(value: V) => T} convert
- * @param {V} value
+ * @param {(item: Item) => TypeValue} convert
+ * @param {Item} item
  * @param {Node | StringChunk} at
  * @param {FunctionContext} ctx
- * @returns {T}
+ * @returns {TypeValue}
  */
-function convertAt(convert, value, at, ctx) {
+function convertAt(convert, item, at, ctx) {
     try {
-        return convert(value);
+        return convert(item);
     } catch (error) {
         if (!(error instanceof InvalidType)) {
             throw error;
@@ -180,34 +187,35 @@ async function readExpression(node, ctx) {
         case "resolver":
             return readUnion(node, ctx);
         default:
-            return convertAt(typeOfValue, await ctx.resolve(node), node, ctx);
+            return convertAt(typeOfValue, await ctx.resolveMarked(node), node, ctx);
     }
 }
 
 /**
  * Returns the type that a value stands for.
  *
- * @param {Value} value
+ * @param {Item} item
  * @returns {TypeValue}
  */
-function typeOfValue(value) {
+function typeOfValue(item) {
+    const value = unmark(item);
     if (Array.isArray(value)) {
-        return toArray(value.map(typeOfValue), null);
+        return toArray(
+            value.map((_, index) => typeOfValue(readItem(item, index) ?? null)),
+            null,
+        );
     }
-    return value instanceof BlockValue ? toType(value) : toLiteral(value);
+    return value instanceof BlockValue ? toType(item) : toLiteral(item);
 }
 
 /**
- * @param {Value} value
+ * @param {Item} item
  * @returns {TypeValue}
  */
-function toLiteral(value) {
-    return toType(
-        new BlockValue([
-            ["kind", "literal"],
-            ["value", value],
-        ]),
-    );
+function toLiteral(item) {
+    const data = new BlockValue([["kind", "literal"]]);
+    writeItem(data, "value", item);
+    return toType(data);
 }
 
 /**
@@ -409,17 +417,17 @@ async function readKey(node, ctx) {
     /** @type {(string | TypeValue)[]} */
     const parts = [];
     for (const chunk of node.chunks) {
-        /** @type {Value} */
+        /** @type {Item} */
         let part;
         if (chunk.type === "textChunk") {
             part = chunk.text;
         } else if (chunk.type === "escapeSequenceChunk") {
             part = chunk.value;
         } else {
-            part = await ctx.resolve(chunk.type === "badExpression" ? chunk : chunk.value);
+            part = await ctx.resolveMarked(chunk.type === "badExpression" ? chunk : chunk.value);
         }
 
-        if (part instanceof BlockValue) {
+        if (unmark(part) instanceof BlockValue) {
             const type = convertAt(toType, part, chunk, ctx);
             if (!onlyMatchesStrings(type)) {
                 return invalidType("A type in a key must only match strings", chunk, ctx);
@@ -428,7 +436,7 @@ async function readKey(node, ctx) {
             continue;
         }
 
-        const text = primitiveToString(part);
+        const text = primitiveToString(unmark(part));
         if (text === undefined) {
             return ctx.fail(`Expected a type or a primitive, found ${writeValue(part)}`, {
                 code: "eval.type-mismatch",

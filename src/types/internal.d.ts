@@ -14,16 +14,12 @@ export type Check = {
      */
     isBranch?: boolean;
     opts: FindMismatchesOpts;
-    /** Whether there is anything sensitive in the value. */
-    hasMarks?: boolean;
-    /** The mark of the value that is checked, if it or something around it is sensitive. */
-    marked?: Item | undefined;
 };
 
 /** An entry in the data of a type. */
 export type Entry = {
     /** Checks the value of the entry and returns the value to keep, or throws `InvalidType`. */
-    read: (value: Value) => Value;
+    read: (item: Item) => Item;
     /** An entry with this value is left out. */
     default?: Value;
     isRequired?: boolean;

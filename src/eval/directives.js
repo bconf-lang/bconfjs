@@ -64,9 +64,10 @@ async function readOption(ctx, index, node, option, type) {
         return wrongNode(ctx, index, "`block`", node);
     }
 
-    const values = await ctx.resolve(node);
+    const item = await ctx.resolveMarked(node);
+    const values = item.value;
     if (!(values instanceof BlockValue)) {
-        return wrongType(ctx, index, "`block`", writeValue(values));
+        return wrongType(ctx, index, "`block`", writeValue(item));
     }
 
     for (const [name, value] of values) {
@@ -75,24 +76,12 @@ async function readOption(ctx, index, node, option, type) {
         }
 
         if (typeof value !== type) {
-            const message = `Expected \`${type}\`, found ${writeValue(readItem(values, name) ?? value)}`;
+            const message = `Expected \`${type}\`, found ${writeValue(readItem(item, name))}`;
             invalidArgument(ctx, message, findEntry(node, name));
         }
     }
 
-    return readItem(values, option);
-}
-
-/**
- * Evaluates a node as the only item of an array, which keeps its mark.
- *
- * @param {FunctionContext} ctx
- * @param {Expression} node
- * @returns {Promise<Item>}
- */
-async function resolveItem(ctx, node) {
-    const items = await ctx.resolve({ type: "array", values: [node], start: node.start });
-    return (Array.isArray(items) ? readItem(items, 0) : undefined) ?? null;
+    return readItem(item, option);
 }
 
 /** @type {DirectiveFn} */
@@ -100,13 +89,13 @@ export const bconf = async (args, ctx) => {
     expectCount(ctx, args, 1);
     const [options] = args;
     const item = await readOption(ctx, 0, options, "version", "string");
-    const version = unmark(item ?? null);
+    const version = unmark(item);
     if (typeof version !== "string" || SUPPORTED_VERSIONS.includes(version)) {
         return undefined;
     }
 
     const supported = SUPPORTED_VERSIONS.map((each) => JSON.stringify(each)).join(" | ");
-    return ctx.fail(`Expected \`${supported}\`, found ${writeValue(item ?? null)}`, {
+    return ctx.fail(`Expected \`${supported}\`, found ${writeValue(item)}`, {
         code: "eval.unsupported-version",
         at: findEntry(options ?? ctx.node, "version"),
     });
@@ -120,8 +109,8 @@ const importDirective = async (args, ctx) => {
         return wrongNode(ctx, 0, "`string`", pathNode);
     }
 
-    const item = await resolveItem(ctx, pathNode);
-    const path = unmark(item);
+    const item = await ctx.resolveMarked(pathNode);
+    const path = item.value;
     if (typeof path !== "string") {
         return wrongType(ctx, 0, "`string`", writeValue(item));
     }
@@ -149,14 +138,10 @@ const importDirective = async (args, ctx) => {
 
     const optional =
         options !== undefined &&
-        unmark((await readOption(ctx, 1, options, "optional", "boolean")) ?? null) === true;
-    const isHidden = item instanceof MarkedValue;
-    const file = await ctx.load(
-        isHidden ? new MarkedValue(specifier, true, shownText(item)) : specifier,
-        { optional },
-    );
+        unmark(await readOption(ctx, 1, options, "optional", "boolean")) === true;
+    const shown = item.isSensitive ? shownText(item) : specifier;
+    const file = await ctx.load(new MarkedValue(specifier, item.isSensitive, shown), { optional });
     if (file === undefined) {
-        const shown = isHidden ? shownText(item) : specifier;
         ctx.warn(`Optional file ${quoteLiteral(shown)} could not be loaded`);
         return new BlockValue();
     }
@@ -194,12 +179,12 @@ const exportDirective = async (args, ctx) => {
             return invalidArgument(ctx, "Cannot export a part of a variable", statement);
         }
 
-        const item = await resolveItem(source, {
+        const item = await source.resolveMarked({
             type: "variable",
             segments: [first],
             start: statement.start,
         });
-        ctx.export(first.name, item instanceof MarkedValue ? item : ctx.sensitive(item, false));
+        ctx.export(first.name, item);
     }
 
     return undefined;

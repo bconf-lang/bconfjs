@@ -1,6 +1,7 @@
 /**
  * @import {NumberValue} from "../eval/internal.d.ts"
  * @import {Value} from "../eval/types.d.ts"
+ * @import {Item} from "../eval/values.js"
  * @import {
  *   Check,
  *   FindMismatchesOpts,
@@ -13,15 +14,13 @@
 import { quoteLiteral } from "../diagnostics/utils.js";
 import {
     BlockValue,
-    MarkedValue,
     codePointLength,
     comparable,
     constrainedEqual,
-    hasMarks,
-    isSensitive,
-    primitiveToString,
     readItem,
+    shownText,
     typeOf,
+    unmark,
     unwrapFloat,
     writeValue,
 } from "../eval/values.js";
@@ -58,20 +57,14 @@ export function describeMismatch({ kind, path, expected, found }) {
 /**
  * Explains why a value does not match a type.
  *
- * @param {Value} value
+ * @param {Item} item
  * @param {TypeValue} type
  * @returns {Mismatch | undefined} `undefined` if it matches
  */
-export function findMismatch(value, type) {
+export function findMismatch(item, type) {
     /** @type {Mismatch[]} */
     const found = [];
-    checkValue(value, type, null, {
-        found,
-        isFirstOnly: true,
-        opts: {},
-        hasMarks: hasMarks(value),
-        marked: undefined,
-    });
+    checkValue(item, type, null, { found, isFirstOnly: true, opts: {} });
     return found[0];
 }
 
@@ -104,35 +97,27 @@ function fail(check, kind, expected, found, ...path) {
 }
 
 /**
- * @param {Value} value
+ * @param {Item} item
  * @param {TypeValue} type A type that the value is not of
  * @param {Check} check
  * @returns {boolean}
  */
-function failType(value, type, check) {
-    return check.isBranch || fail(check, "value", writeAllowed(type), writeFound(value, check));
-}
-
-/**
- * @param {Value} value
- * @param {Check} check
- * @returns {string}
- */
-function writeFound(value, { marked = value }) {
-    return writeValue(marked);
+function failType(item, type, check) {
+    return check.isBranch || fail(check, "value", writeAllowed(type), writeValue(item));
 }
 
 /**
  * Adds what is wrong with a value to `check.found`.
  *
- * @param {Value} value
+ * @param {Item} item
  * @param {TypeValue} type
  * @param {TypeValue | null} self The nearest block type around `type`
  * @param {Check} check
  * @returns {boolean} Whether to stop, because something is wrong and only the first mismatch is
  *   needed
  */
-function checkValue(value, type, self, check) {
+function checkValue(item, type, self, check) {
+    const value = unmark(item);
     if (check.opts.isUnknown?.(value)) {
         return false;
     }
@@ -140,54 +125,46 @@ function checkValue(value, type, self, check) {
     const { kind } = type;
     switch (kind) {
         case "literal":
-            return !constrainedEqual(value, type.literal) && failType(value, type, check);
+            return !constrainedEqual(value, type.literal) && failType(item, type, check);
         case "union":
-            return checkUnion(value, type, self, check);
+            return checkUnion(item, type, self, check);
         case "self":
             // Only a block type can give `self` a meaning, and types without one are not checked.
-            return self !== null && checkValue(value, self, null, check);
+            return self !== null && checkValue(item, self, null, check);
         case "array":
             return Array.isArray(value)
-                ? checkArray(value, type, self, check)
-                : failType(value, type, check);
+                ? checkArray(item, value, type, self, check)
+                : failType(item, type, check);
         case "block":
             return value instanceof BlockValue
-                ? checkBlock(value, type, check)
-                : failType(value, type, check);
+                ? checkBlock(item, value, type, check)
+                : failType(item, type, check);
         case "type":
             return value instanceof BlockValue
-                ? checkTypeData(value, check)
-                : failType(value, type, check);
+                ? checkTypeData(item, value, check)
+                : failType(item, type, check);
         case "word":
         case "void":
-            return failType(value, type, check);
+            return failType(item, type, check);
         default:
-            return checkSimple(value, type, check);
+            return checkSimple(item, type, check);
     }
 }
 
 /**
  * Checks a value inside another one.
  *
- * @param {Value[] | BlockValue} container
+ * @param {Item} outer An array or block
  * @param {string | number} key Key or index of the value
- * @param {Value} value
  * @param {TypeValue} type
  * @param {TypeValue | null} self
  * @param {Check} check
  * @returns {boolean}
  */
-function checkInside(container, key, value, type, self, check) {
-    const { found, marked } = check;
-    const isMarked = check.hasMarks === true && isSensitive(container, key);
-    if (isMarked || marked !== undefined) {
-        check.marked = isMarked ? readItem(container, key) : new MarkedValue(value);
-    }
+function checkInside(outer, key, type, self, check) {
+    const { found } = check;
     const { length } = found;
-    const isDone = checkValue(value, type, self, check);
-    if (check.marked !== marked) {
-        check.marked = marked;
-    }
+    const isDone = checkValue(readItem(outer, key) ?? null, type, self, check);
     for (let index = length; index < found.length; index += 1) {
         found[index]?.path.unshift(key);
     }
@@ -232,36 +209,36 @@ export function isWithinLimits(value, type) {
 }
 
 /**
- * @param {Value} value
+ * @param {Item} item
  * @param {TypeValue} type A type of primitives, or `any`
  * @param {Check} check
  * @returns {boolean}
  */
-function checkSimple(value, type, check) {
+function checkSimple(item, type, check) {
+    const value = unmark(item);
     const { kind, allowed } = type;
     if (!isOfKind(value, kind)) {
-        return failType(value, type, check);
+        return failType(item, type, check);
     }
 
     if (allowed !== null && !allowed.has(comparable(value))) {
         // The values are read from the type, because the set has whole floats as integers.
         const expected = /** @type {Value[]} */ (type.get("values"));
-        return (
-            check.isBranch || fail(check, "value", writeAllowed(expected), writeFound(value, check))
-        );
+        return check.isBranch || fail(check, "value", writeAllowed(expected), writeValue(item));
     }
 
     if (isWithinLimits(value, type)) {
         return false;
     }
-    const { min, max } = type;
+    const min = readItem(type, "min");
+    const max = readItem(type, "max");
     if (typeof value === "string") {
         const expected = describeCount(min, max, "character");
         return fail(check, "value", expected, `${codePointLength(value)}`);
     }
 
-    const low = min === null ? null : primitiveToString(min);
-    const high = max === null ? null : primitiveToString(max);
+    const low = min === undefined ? null : shownText(min);
+    const high = max === undefined ? null : shownText(max);
     let expected = `a number from ${low} to ${high}`;
     if (low === null) {
         expected = `a number of at most ${high}`;
@@ -270,17 +247,18 @@ function checkSimple(value, type, check) {
     } else if (low === high) {
         expected = writeValue(min);
     }
-    return fail(check, "value", expected, writeFound(value, check));
+    return fail(check, "value", expected, writeValue(item));
 }
 
 /**
- * @param {Value} value
+ * @param {Item} item
  * @param {TypeValue} type
  * @param {TypeValue | null} self
  * @param {Check} check
  * @returns {boolean}
  */
-function checkUnion(value, type, self, check) {
+function checkUnion(item, type, self, check) {
+    const value = unmark(item);
     if (type.allowed?.has(comparable(value))) {
         return false;
     }
@@ -288,7 +266,7 @@ function checkUnion(value, type, self, check) {
     const { alternatives } = type;
     if (alternatives.length > 0) {
         const attempt = { ...check, found: [], isFirstOnly: true, isBranch: true };
-        if (alternatives.some((branch) => !checkValue(value, branch, self, attempt))) {
+        if (alternatives.some((branch) => !checkValue(item, branch, self, attempt))) {
             return false;
         }
     }
@@ -301,7 +279,7 @@ function checkUnion(value, type, self, check) {
     const expected = hasKindOf(type, value)
         ? "a value that matches one of the types"
         : writeAllowed(type);
-    return fail(check, "value", expected, writeFound(value, check));
+    return fail(check, "value", expected, writeValue(item));
 }
 
 /**
@@ -332,15 +310,17 @@ function hasKindOf(type, value) {
  */
 function* namesOf(allowed) {
     if (!(allowed instanceof TypeValue)) {
-        for (const value of allowed) {
-            yield writeValue(value);
+        for (const index of allowed.keys()) {
+            yield writeValue(readItem(allowed, index));
         }
     } else if (allowed.kind === "union") {
         for (const branch of allowed.branches) {
             yield* namesOf(branch);
         }
     } else {
-        yield allowed.kind === "literal" ? writeValue(allowed.literal) : quoteLiteral(allowed.kind);
+        yield allowed.kind === "literal"
+            ? writeValue(readItem(allowed, "value"))
+            : quoteLiteral(allowed.kind);
     }
 }
 
@@ -371,17 +351,18 @@ export function writeAllowed(allowed) {
 }
 
 /**
- * @param {BlockValue} value
+ * @param {Item} item
+ * @param {BlockValue} value What `item` holds
  * @param {Check} check
  * @returns {boolean}
  */
-function checkTypeData(value, check) {
+function checkTypeData(item, value, check) {
     if (!isKnown(value, check.opts)) {
         return false;
     }
 
     try {
-        toType(value);
+        toType(item);
         return false;
     } catch (error) {
         if (!(error instanceof InvalidType)) {
@@ -414,31 +395,41 @@ function isKnown(value, opts) {
 }
 
 /**
- * @param {Value[]} array
+ * @param {Item | undefined} item
+ * @returns {number | bigint}
+ */
+function limit(item) {
+    return unwrapFloat(/** @type {NumberValue} */ (unmark(item)));
+}
+
+/**
+ * @param {Item} outer
+ * @param {Value[]} array What `outer` holds
  * @param {TypeValue} type
  * @param {TypeValue | null} self
  * @param {Check} check
  * @returns {boolean}
  */
-function checkArray(array, type, self, check) {
+function checkArray(outer, array, type, self, check) {
     const { items, contents } = type;
     const { isUnknown, isPartial } = check.opts;
     const isWhole = !isPartial?.(array);
-    const min = type.min !== null && unwrapFloat(type.min) > items.length ? type.min : items.length;
-    const max = contents === null ? items.length : type.max;
+    const isMinHigher = type.min !== null && unwrapFloat(type.min) > items.length;
+    const min = isMinHigher ? readItem(type, "min") : items.length;
+    const max = contents === null ? items.length : readItem(type, "max");
     const { length } = array;
     if (
-        ((isWhole && length < unwrapFloat(min)) || (max !== null && length > unwrapFloat(max))) &&
+        ((isWhole && length < limit(min)) || (max !== undefined && length > limit(max))) &&
         fail(check, "value", describeCount(min, max, "item"), `${length}`)
     ) {
         return true;
     }
 
-    for (const [index, item] of array.entries()) {
+    for (const index of array.keys()) {
         // An item can be further along than it seems if others are missing.
         const listed = items[index];
         const itemType = listed === undefined ? contents : isWhole ? listed : null;
-        if (itemType !== null && checkInside(array, index, item, itemType, self, check)) {
+        if (itemType !== null && checkInside(outer, index, itemType, self, check)) {
             return true;
         }
     }
@@ -453,13 +444,7 @@ function checkArray(array, type, self, check) {
             }
             if (
                 seen.has(key) &&
-                fail(
-                    check,
-                    "duplicate",
-                    "nothing",
-                    writeValue(readItem(array, index) ?? item),
-                    index,
-                )
+                fail(check, "duplicate", "nothing", writeValue(readItem(outer, index)), index)
             ) {
                 return true;
             }
@@ -470,12 +455,13 @@ function checkArray(array, type, self, check) {
 }
 
 /**
- * @param {BlockValue} block
+ * @param {Item} outer
+ * @param {BlockValue} block What `outer` holds
  * @param {TypeValue} type
  * @param {Check} check
  * @returns {boolean}
  */
-function checkBlock(block, type, check) {
+function checkBlock(outer, block, type, check) {
     const { listed, min, max } = type;
     const isWhole = !check.opts.isPartial?.(block);
     if (isWhole) {
@@ -495,17 +481,22 @@ function checkBlock(block, type, check) {
     if (
         ((isWhole && min !== null && size < unwrapFloat(min)) ||
             (max !== null && size > unwrapFloat(max))) &&
-        fail(check, "value", describeCount(min, max, "key"), `${size}`)
+        fail(
+            check,
+            "value",
+            describeCount(readItem(type, "min"), readItem(type, "max"), "key"),
+            `${size}`,
+        )
     ) {
         return true;
     }
 
     const isStrict = type.get("strict") === true;
-    for (const [name, value] of block) {
+    for (const name of block.keys()) {
         // Most keys are listed, so they do not go through `findKeyTypes`, which makes an array.
         const listedType = listed.get(name);
         if (listedType !== undefined) {
-            if (checkInside(block, name, value, listedType, type, check)) {
+            if (checkInside(outer, name, listedType, type, check)) {
                 return true;
             }
             continue;
@@ -513,14 +504,14 @@ function checkBlock(block, type, check) {
 
         const keyTypes = findKeyTypes(type, name);
         for (const keyType of keyTypes) {
-            if (checkInside(block, name, value, keyType, type, check)) {
+            if (checkInside(outer, name, keyType, type, check)) {
                 return true;
             }
         }
         if (
             isStrict &&
             keyTypes.length === 0 &&
-            fail(check, "unknown", "nothing", writeValue(value), name)
+            fail(check, "unknown", "nothing", writeValue(readItem(outer, name)), name)
         ) {
             return true;
         }
@@ -626,18 +617,18 @@ function matchesText(text, type) {
 /**
  * Writes the limits of a length, such as `1 to 3 items`.
  *
- * @param {NumberValue | null} min
- * @param {NumberValue | null} max
+ * @param {Item | undefined} min
+ * @param {Item | undefined} max
  * @param {string} noun What is counted
  * @returns {string}
  */
 function describeCount(min, max, noun) {
-    const low = min === null ? "0" : primitiveToString(min);
-    if (max === null) {
+    const low = min === undefined ? "0" : shownText(min);
+    if (max === undefined) {
         return `at least ${low} ${noun}${low === "1" ? "" : "s"}`;
     }
 
-    const high = primitiveToString(max);
+    const high = shownText(max);
     const count = `${high} ${noun}${high === "1" ? "" : "s"}`;
     if (low === high) {
         return count;

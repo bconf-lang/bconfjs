@@ -65,16 +65,24 @@ export declare function isSensitive(
 /** An evaluated value, with its mark if it is sensitive. */
 export type Item = Value | MarkedValue;
 
+/**
+ * What a message can show. A `Value` alone is a type error, because its mark would be lost: read it
+ * with `readItem`.
+ */
+type Shown<T> = T &
+    ([MarkedValue] extends [T] ? unknown : [T] extends [MarkedValue] ? unknown : never);
+
 /** @internal */
-export declare function unmark(item: Item): Value;
+export declare function unmark<T>(item: T | MarkedValue): Exclude<T, MarkedValue> | Value;
 
 /** @internal */
 export declare function copyMarks<T extends object>(from: object, to: T): T;
 
 /** @internal */
 export declare function readItem(
-    container: readonly Value[] | ReadonlyMap<string, Value>,
+    outer: Item | ReadonlyMap<string, Value>,
     key: string | number,
+    container?: Value | ReadonlyMap<string, Value>,
 ): Item | undefined;
 
 /** @internal */
@@ -85,13 +93,16 @@ export declare function writeItem(
 ): void;
 
 /** @internal */
-export declare function hasMarks(value: Value): boolean;
+export declare function collect(items: Item[]): Value[];
+
+/** @internal */
+export declare function hasMarks(value: Value | ReadonlyMap<string, Value>): boolean;
 
 /** @internal */
 export declare function convertItem(value: unknown): Item;
 
 /** @internal */
-export declare function shownText(item: Item): string;
+export declare function shownText<T extends Item | undefined>(item: Shown<T>): string;
 
 /**
  * Converts any runtime value to the plain JavaScript value it represents. Blocks and floats also
@@ -106,7 +117,13 @@ export declare function fromPlain(value: unknown): Value;
 export declare function unwrapFloat<T extends Value>(value: T): Exclude<T, FloatValue> | number;
 
 /** @internal */
+export declare function isFrozen(container: object): boolean;
+
+/** @internal */
 export declare function freeze<T extends Value>(value: T): T;
+
+/** @internal */
+export declare function freezeItem(item: Item): Item;
 
 /** @internal */
 export declare function own<T extends Value[] | BlockValue>(container: T): T;
@@ -115,7 +132,14 @@ export declare function own<T extends Value[] | BlockValue>(container: T): T;
 export declare function primitiveToString(value: Value): string | undefined;
 
 /** @internal */
-export declare function writeValue(item: Item): string;
+export declare function writeValue<T extends Item | undefined>(item: Shown<T>): string;
+
+/**
+ * The same as `writeValue`, for a value that cannot be sensitive.
+ *
+ * @internal
+ */
+export declare function writeLiteral(value: Value): string;
 
 /** @internal */
 export declare function comparable(value: Value): Exclude<Value, FloatValue>;

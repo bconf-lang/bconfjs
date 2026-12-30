@@ -86,7 +86,7 @@ function modifier(types, run, { min = types.length, max = types.length } = {}) {
             const type = /** @type {ArgumentType} */ (types[index] ?? types.at(-1));
             if (!hasType(value, type)) {
                 const expected = type === "list" ? "`string | array`" : `\`${type}\``;
-                wrongType(ctx, index, expected, writeValue(readItem(args, index) ?? value));
+                wrongType(ctx, index, expected, writeValue(readItem(args, index)));
             }
         }
         return run(/** @type {Arguments<T>} */ (args), ctx);
@@ -121,7 +121,7 @@ function conversion(target, convert) {
             convert(args[0]) ??
             invalidArgument(
                 ctx,
-                `Cannot convert ${writeValue(readItem(args, 0) ?? null)} to \`${target}\``,
+                `Cannot convert ${writeValue(readItem(args, 0))} to \`${target}\``,
                 argumentAt(ctx, 0),
             )
         );
@@ -202,7 +202,7 @@ function sortedEntries(block) {
 export const ref = modifier(["string"], async (args, ctx) => {
     const value = await ctx.lookup(args[0]);
     return value === undefined
-        ? ctx.fail(`Undefined key ${quoteLiteral(shownText(readItem(args, 0) ?? null))}`, {
+        ? ctx.fail(`Undefined key ${quoteLiteral(shownText(readItem(args, 0)))}`, {
               code: "eval.undefined-key",
           })
         : value;
@@ -215,14 +215,18 @@ export const defined = modifier(
 
 export const env = modifier(
     ["string", "string"],
-    (/** @type {[string, string?]} */ [name, fallback], ctx) => {
+    (/** @type {string[]} */ args, ctx) => {
+        const [name = "", fallback] = args;
         const value = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
-        return value === undefined
-            ? (fallback ??
-                  ctx.fail(`Environment variable ${quoteLiteral(name)} is not set`, {
-                      code: "eval.missing-env",
-                  }))
-            : ctx.sensitive(value);
+        if (value !== undefined) {
+            return ctx.sensitive(value);
+        }
+
+        const shown = quoteLiteral(shownText(readItem(args, 0)));
+        return (
+            fallback ??
+            ctx.fail(`Environment variable ${shown} is not set`, { code: "eval.missing-env" })
+        );
     },
     { min: 1 },
 );
@@ -269,7 +273,7 @@ export const contains = modifier(["list", "any"], (args, ctx) => {
 
     return typeof item === "string"
         ? source.includes(item)
-        : wrongType(ctx, 1, "`string`", writeValue(readItem(args, 1) ?? item));
+        : wrongType(ctx, 1, "`string`", writeValue(readItem(args, 1)));
 });
 
 export const len = modifier(["list"], ([value]) =>
@@ -293,7 +297,7 @@ export const trim = modifier(
         if (side !== "start" && side !== "end" && side !== "both") {
             return invalidArgument(
                 ctx,
-                `Expected \`"start" | "end" | "both"\`, found ${writeValue(readItem(args, 1) ?? side)}`,
+                `Expected \`"start" | "end" | "both"\`, found ${writeValue(readItem(args, 1))}`,
                 argumentAt(ctx, 1),
             );
         }
@@ -322,7 +326,7 @@ export const clamp = modifier(["number", "number", "number"], (args, ctx) => {
     if (isLess(high, low)) {
         return invalidArgument(
             ctx,
-            `Expected a minimum of at most ${writeValue(readItem(args, 2) ?? high)}, found ${writeValue(readItem(args, 1) ?? low)}`,
+            `Expected a minimum of at most ${writeValue(readItem(args, 2))}, found ${writeValue(readItem(args, 1))}`,
             argumentAt(ctx, 1),
         );
     }

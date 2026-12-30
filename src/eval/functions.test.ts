@@ -1035,6 +1035,7 @@ describe("Custom function context", () => {
         const modifiers: Record<string, ModifierFn> = {
             get: ([source, name]) => (source as BlockValue).get(name as string) ?? null,
             id: ([value = null]) => value,
+            hidden: ([source]) => (source as BlockValue).variables?.get("$k") ?? null,
             wrap: ([value = null]) => ({ value }),
             vault: (_args, ctx) => ({ user: "admin", pass: ctx.sensitive("sk-live-12345") }),
             count: ([key], ctx) => ctx.sensitive((key as string).length, false),
@@ -1043,6 +1044,10 @@ describe("Custom function context", () => {
             get: async ([node], ctx) => {
                 const resolved = (await ctx.resolve(node as Expression)) as BlockValue;
                 return resolved.get("k");
+            },
+            exported: async ([node], ctx) => {
+                const path = (await ctx.resolve(node as Expression)) as string;
+                return (await ctx.load(path)).exports.get("$key");
             },
         };
 
@@ -1061,6 +1066,8 @@ describe("Custom function context", () => {
             ["a value in a copied array", "not($items[-1])", HIDDEN],
             ["a value a modifier reads", 'not(get($block, "k"))', HIDDEN],
             ["a value a directive reads", 'not(@get { k = env("KEY") })', HIDDEN],
+            ["a variable a modifier reads", 'not(hidden({ $k = env("KEY") }))', HIDDEN],
+            ["an export a directive reads", 'not(@exported "db.bconf")', HIDDEN],
             ["a value in a new block", "not($wrapped.value)", HIDDEN],
             ["a value from ref()", 'not(ref("top"))', HIDDEN],
             ["a value from an import", "not($file.pass)", HIDDEN],
@@ -1100,11 +1107,37 @@ describe("Custom function context", () => {
                 '@schema { a = @type array :: int }\na = [1, env("KEY")]',
                 'Expected `int` for `a[1]`, found `"sk-**********"`',
             ],
+            ['a = env(env("KEY"))', "Environment variable `sk-**********` is not set"],
+            ['a = @exported env("KEY")', "Cannot load `sk-**********`"],
+            // A type keeps the marks of the values it is made from.
+            ['@schema { a = env("KEY") }\na = 1', 'Expected `"sk-**********"` for `a`, found `1`'],
+            [
+                '$names = [env("KEY"), "x"]\n@schema { a = @type string : { values = $names } }\na = ""',
+                'Expected `"sk-**********" | "x"` for `a`, found `""`',
+            ],
+            [
+                '$t = @type int : { min = int(env("PIN")) }\n@schema { a = $t }\na = 1',
+                "Expected a number of at least 48******** for `a`, found `1`",
+            ],
+            [
+                'a = @type array : { min = 9; max = env("KEY") }',
+                'Expected `int : { min = 0 } | null` for `max`, found `"sk-**********"`',
+            ],
+            [
+                '$t = { kind = "int"; default = env("KEY") }\n@schema { a = $t }',
+                'Expected `int` for `default`, found `"sk-**********"`',
+            ],
+            [
+                '@schema { a = @type type }\na = { kind = env("KEY") }',
+                'Expected a kind of type for `a.kind`, found `"sk-**********"`',
+            ],
         ])("hides them in %j", async (source, reason) => {
             const fails = (specifier: string): never => {
                 throw new Error(`No ${specifier}`);
             };
-            const error = await getRejection(evalSource(source, { env, loadFile: fails }));
+            const error = await getRejection(
+                evalSource(source, { env, directives, loadFile: fails }),
+            );
             expect(error.reason).toBe(reason);
         });
 
@@ -1139,6 +1172,7 @@ describe("Custom function context", () => {
         "lookup",
         "node",
         "resolve",
+        "resolveMarked",
         "scoped",
         "sensitive",
         "state",

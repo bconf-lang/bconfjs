@@ -99,6 +99,11 @@ export type FunctionContext = {
     /** Evaluates an expression, word, or document, which becomes a block. */
     resolve(node: Expression | WordNode | DocumentNode): Promise<Value>;
     /**
+     * The same as `resolve`, but tells whether the value is sensitive. It then does not count as a
+     * sensitive value that the function got, so the function has to mark what it makes from it.
+     */
+    resolveMarked(node: Expression | WordNode | DocumentNode): Promise<MarkedValue>;
+    /**
      * Loads and evaluates a file relative to the calling document. When the loader fails, it throws
      * `eval.file-load-failed`, or with `optional` resolves to `undefined`. Other errors, including
      * those from files it imports, are always thrown.

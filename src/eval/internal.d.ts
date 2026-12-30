@@ -27,12 +27,12 @@ export type Source = {
     exports: Map<string, Value>;
 };
 
-/** The sensitive values that a call got, which decide whether its result is sensitive. */
+/** What a call got that is sensitive, which decides whether its result is. */
 export type Received = {
     /** Whether it got a value that is sensitive itself. */
     isSensitive: boolean;
-    /** Arrays and blocks that are not, but have such values in them. */
-    containers: Value[] | null;
+    /** Whether it got an array or block with such a value in it. */
+    hasParts: boolean;
 };
 
 /**

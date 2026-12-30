@@ -45,11 +45,12 @@ export class MarkedValue {
 }
 
 /**
- * @param {Value | MarkedValue} item
- * @returns {Value}
+ * @template T
+ * @param {T | MarkedValue} item
+ * @returns {Exclude<T, MarkedValue> | Value}
  */
 export function unmark(item) {
-    return item instanceof MarkedValue ? item.value : item;
+    return item instanceof MarkedValue ? item.value : /** @type {Exclude<T, MarkedValue>} */ (item);
 }
 
 /**
@@ -86,18 +87,46 @@ export function isSensitive(container, key) {
 }
 
 /**
- * Reads a value with its mark.
+ * Reads a value with its mark. Everything in a sensitive value is sensitive.
  *
- * @param {Value[] | Map<string, Value>} container
+ * @param {Value | MarkedValue | Map<string, Value>} outer
  * @param {string | number} key
+ * @param {Value | Map<string, Value>} [container] What holds it, if that is not `outer` itself but
+ *   its variables or a copy
  * @returns {Value | MarkedValue | undefined}
  */
-export function readItem(container, key) {
-    const value = Array.isArray(container)
-        ? container[/** @type {number} */ (key)]
-        : container.get(/** @type {string} */ (key));
-    const shown = marksOf(container)?.get(key);
-    return shown === undefined || value === undefined ? value : new MarkedValue(value, true, shown);
+export function readItem(outer, key, container = unmark(outer)) {
+    /** @type {Value | undefined} */
+    let value;
+    if (Array.isArray(container)) {
+        value = container[/** @type {number} */ (key)];
+    } else if (container instanceof Map) {
+        value = container.get(/** @type {string} */ (key));
+    }
+    if (value === undefined) {
+        return undefined;
+    }
+
+    const shown = marksOf(/** @type {object} */ (container))?.get(key);
+    if (shown !== undefined) {
+        return new MarkedValue(value, true, shown);
+    }
+    return outer instanceof MarkedValue && outer.isSensitive ? new MarkedValue(value) : value;
+}
+
+/**
+ * Creates an array from values with their marks.
+ *
+ * @param {(Value | MarkedValue)[]} items
+ * @returns {Value[]}
+ */
+export function collect(items) {
+    /** @type {Value[]} */
+    const values = [];
+    for (const [index, item] of items.entries()) {
+        writeItem(values, index, item);
+    }
+    return values;
 }
 
 /**
@@ -128,11 +157,12 @@ export function writeItem(container, key, item) {
 /**
  * Whether there is a sensitive value anywhere in a value.
  *
- * @param {Value} value
+ * @param {Value | Map<string, Value>} value
  * @returns {boolean}
  */
 export function hasMarks(value) {
-    if (!Array.isArray(value) && !(value instanceof BlockValue)) {
+    // Most values are primitives, so `typeof` comes first.
+    if (typeof value !== "object" || !(Array.isArray(value) || value instanceof Map)) {
         return false;
     }
 
@@ -147,11 +177,11 @@ export function hasMarks(value) {
         return value.some(hasMarks);
     }
     for (const item of value.values()) {
-        if (typeof item === "object" && hasMarks(item)) {
+        if (hasMarks(item)) {
             return true;
         }
     }
-    return false;
+    return value instanceof BlockValue && value.variables !== null && hasMarks(value.variables);
 }
 
 /** A float. Numbers and bigints are integers, so that `5.0` and `5` stay different. */
@@ -298,10 +328,12 @@ export function typeOf(value) {
 }
 
 /**
- * @param {Value[] | BlockValue} container
+ * Whether a value is an array or block that never changes, which only the evaluator makes.
+ *
+ * @param {object} container
  * @returns {boolean}
  */
-function isFrozen(container) {
+export function isFrozen(container) {
     return /** @type {{ [FROZEN]?: boolean }} */ (container)[FROZEN] === true;
 }
 
@@ -347,6 +379,16 @@ export function freeze(value) {
     }
 
     return value;
+}
+
+/**
+ * @param {Value | MarkedValue} item
+ * @returns {Value | MarkedValue}
+ */
+export function freezeItem(item) {
+    return item instanceof MarkedValue
+        ? new MarkedValue(freeze(item.value), item.isSensitive, item.shown)
+        : freeze(item);
 }
 
 /**
@@ -550,11 +592,11 @@ function hideText(text) {
 /**
  * The text of a primitive, as a message shows it.
  *
- * @param {Value | MarkedValue} item
+ * @param {Value | MarkedValue | undefined} item
  * @returns {string}
  */
 export function shownText(item) {
-    const text = primitiveToString(unmark(item)) ?? "";
+    const text = primitiveToString(unmark(item) ?? null) ?? "";
     return item instanceof MarkedValue && item.isSensitive ? (item.shown ?? hideText(text)) : text;
 }
 
@@ -562,26 +604,27 @@ export function shownText(item) {
  * Writes a value for an error message: a primitive as bconf writes it, or the type of a container.
  * A long string is cut off.
  *
- * @param {Value | MarkedValue} item
+ * @param {Value | MarkedValue | undefined} item
  * @returns {string}
  */
 export function writeValue(item) {
-    const value = unmark(item);
+    const value = unmark(item) ?? null;
     if (Array.isArray(value) || value instanceof BlockValue) {
         return `\`${typeOf(value)}\``;
     }
 
-    if (typeof value !== "string") {
-        return quoteLiteral(shownText(item));
-    }
-
     const full = shownText(item);
+    if (typeof value !== "string") {
+        return quoteLiteral(full);
+    }
 
     // Matches code points, so that a surrogate pair is not split.
     const [start = ""] = /^.{0,200}/su.exec(full) ?? [];
     const text = start === full ? full : `${start}…`;
     return quoteLiteral(JSON.stringify(text).replaceAll("${", "\\${"));
 }
+
+export { writeValue as writeLiteral };
 
 /**
  * Returns what `===` and `Set` can compare. A whole float becomes the integer it is equal to.

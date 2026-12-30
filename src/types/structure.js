@@ -1,6 +1,7 @@
 /**
  * @import {NumberValue} from "../eval/internal.d.ts"
  * @import {Value} from "../eval/types.d.ts"
+ * @import {Item} from "../eval/values.js"
  * @import {
  *   Entry,
  *   Mismatch,
@@ -14,11 +15,18 @@
 import {
     BlockValue,
     FloatValue,
+    collect,
     comparable,
     compareCodePoints,
     freeze,
+    freezeItem,
     primitiveToString,
+    readItem,
+    shownText,
+    unmark,
     unwrapFloat,
+    writeItem,
+    writeLiteral,
     writeValue,
 } from "../eval/values.js";
 import { findMismatch, isOfKind, writeAllowed } from "./check.js";
@@ -40,17 +48,18 @@ export class InvalidType extends Error {
 }
 
 /**
- * Calls `read`, and adds `key` to the path of the error if the value is not valid.
+ * Calls `read` for a value inside another one, and adds its key to the path of the error if it is
+ * not valid.
  *
  * @template T
- * @param {(value: Value) => T} read
- * @param {Value} value
+ * @param {(item: Item) => T} read
+ * @param {Item} outer
  * @param {string | number} key Key or index of the value
  * @returns {T}
  */
-function readAt(read, value, key) {
+function readAt(read, outer, key) {
     try {
-        return read(value);
+        return read(readItem(outer, key) ?? null);
     } catch (error) {
         if (error instanceof InvalidType) {
             error.mismatch.path.unshift(key);
@@ -65,53 +74,45 @@ function readAt(read, value, key) {
  * @returns {Entry["read"]}
  */
 function expectValue(expected, isValid) {
-    return (value) => {
-        if (!isValid(value)) {
-            throw new InvalidType("value", expected, writeValue(value));
+    return (item) => {
+        if (!isValid(unmark(item))) {
+            throw new InvalidType("value", expected, writeValue(item));
         }
-        return value;
+        return item;
     };
 }
 
 /**
- * @template {Value} T
  * @param {string} expected
- * @param {(item: Value) => T} read Reads each item
- * @returns {(value: Value) => T[]}
+ * @param {Entry["read"]} read Reads each item
+ * @returns {(outer: Item) => Value[]}
  */
 function listOf(expected, read) {
-    return (value) => {
+    return (outer) => {
+        const value = unmark(outer);
         if (!Array.isArray(value)) {
-            throw new InvalidType("value", expected, writeValue(value));
+            throw new InvalidType("value", expected, writeValue(outer));
         }
-        return value.map((item, index) => readAt(read, item, index));
+        return collect(value.map((_, index) => readAt(read, outer, index)));
     };
 }
 
-/**
- * @param {Value} value
- * @returns {Value}
- */
-function readPrimitive(value) {
-    if (primitiveToString(value) === undefined) {
-        throw new InvalidType("value", "a primitive", writeValue(value));
-    }
-    return value;
-}
+const readPrimitive = expectValue("a primitive", (value) => primitiveToString(value) !== undefined);
 
 /**
- * @param {Value} value
+ * @param {Item} item
  * @returns {BlockValue}
  */
-function readKeys(value) {
+function readKeys(item) {
+    const value = unmark(item);
     if (!(value instanceof BlockValue)) {
-        throw new InvalidType("value", "a block of types", writeValue(value));
+        throw new InvalidType("value", "a block of types", writeValue(item));
     }
 
     // Only data written by hand has types that change here, so most of the time nothing is copied.
     let keys = value;
     for (const [name, data] of value) {
-        const type = readAt(toType, data, name);
+        const type = readAt(toType, item, name);
         if (type !== data) {
             keys = keys === value ? new BlockValue(value) : keys;
             keys.set(name, type);
@@ -123,34 +124,41 @@ function readKeys(value) {
 const readNames = listOf("an array of strings", expectValue("`string`", isString));
 
 /**
- * @param {Value} value
+ * @param {Item} outer
  * @returns {Value[]}
  */
-function readOptional(value) {
-    const names = /** @type {string[]} */ (readNames(value));
+function readOptional(outer) {
+    const names = readNames(outer);
+    const items = names.map((name, index) => readItem(names, index) ?? name);
     const seen = new Set();
-    for (const [index, name] of names.entries()) {
+    for (const [index, item] of items.entries()) {
+        const name = unmark(item);
         if (seen.has(name)) {
-            throw new InvalidType("duplicate", "nothing", writeValue(name), index);
+            throw new InvalidType("duplicate", "nothing", writeValue(item), index);
         }
         seen.add(name);
     }
-    names.sort(compareCodePoints);
-    return names;
+    /**
+     * @param {Item} item
+     * @returns {string}
+     */
+    const nameOf = (item) => /** @type {string} */ (unmark(item));
+    items.sort((left, right) => compareCodePoints(nameOf(left), nameOf(right)));
+    return collect(items);
 }
 
 const readParts = listOf("an array of texts and types", (part) =>
-    typeof part === "string" ? part : toType(part),
+    typeof unmark(part) === "string" ? part : toType(part),
 );
 
 /**
  * Reads the parts of a pattern key.
  *
- * @param {Value} value
+ * @param {Item} item
  * @returns {Value[]}
  */
-function readPatternKey(value) {
-    const parts = readParts(value);
+function readPatternKey(item) {
+    const parts = readParts(item);
     for (const [index, part] of parts.entries()) {
         if (part instanceof TypeValue) {
             if (!onlyMatchesStrings(part)) {
@@ -224,12 +232,15 @@ const LENGTH = {
 const readValues = listOf("an array of primitives or `null`", readPrimitive);
 /** @type {Entry} */
 const VALUES = {
-    read: (value) => (value === null ? null : readValues(value)),
+    read: (item) => (unmark(item) === null ? null : readValues(item)),
     default: null,
     isDetail: true,
 };
 /** @type {Entry} */
-const CONTENTS = { read: (value) => (value === null ? null : toType(value)), default: null };
+const CONTENTS = {
+    read: (item) => (unmark(item) === null ? null : toType(item)),
+    default: null,
+};
 
 /** @type {Shape} */
 const PATTERN = new Map([
@@ -238,11 +249,12 @@ const PATTERN = new Map([
 ]);
 /** @type {Entry} */
 const PATTERNS = {
-    read: listOf("an array of pattern keys", (value) => {
+    read: listOf("an array of pattern keys", (item) => {
+        const value = unmark(item);
         if (!(value instanceof BlockValue)) {
-            throw new InvalidType("value", "`block`", writeValue(value));
+            throw new InvalidType("value", "`block`", writeValue(item));
         }
-        return new BlockValue(readEntries(value, PATTERN));
+        return readEntries(item, value, PATTERN, new BlockValue());
     }),
     default: [],
 };
@@ -254,12 +266,12 @@ const PATTERNS = {
 function shapeWith(entries = {}) {
     return new Map(
         Object.entries({
-            kind: { read: (value) => value, isRequired: true },
+            kind: { read: (item) => item, isRequired: true },
             ...entries,
             desc: TEXT,
-            default: { read: freeze, isDetail: true },
+            default: { read: freezeItem, isDetail: true },
             examples: {
-                read: listOf("`array`", freeze),
+                read: listOf("`array`", freezeItem),
                 default: [],
                 isDetail: true,
             },
@@ -387,15 +399,16 @@ export const BUILTIN_TYPES = new Map(
 /**
  * Turns a value into a valid type, or throws `InvalidType`.
  *
- * @param {Value} value
+ * @param {Item} item
  * @returns {TypeValue}
  */
-export function toType(value) {
+export function toType(item) {
+    const value = unmark(item);
     if (value instanceof TypeValue) {
         return value;
     }
     if (!(value instanceof BlockValue)) {
-        throw new InvalidType("value", "a type", writeValue(value));
+        throw new InvalidType("value", "a type", writeValue(item));
     }
 
     const kind = value.get("kind");
@@ -403,18 +416,23 @@ export function toType(value) {
     if (typeof kind !== "string" || shape === undefined) {
         throw kind === undefined
             ? new InvalidType("missing", "", "nothing", "kind")
-            : new InvalidType("value", "a kind of type", writeValue(kind), "kind");
+            : new InvalidType(
+                  "value",
+                  "a kind of type",
+                  writeValue(readItem(item, "kind")),
+                  "kind",
+              );
     }
 
-    const type = new TypeValue(readEntries(value, shape));
+    const type = readEntries(item, value, shape, new TypeValue());
     checkLimits(type);
     checkContents(type);
 
     if (!type.hasOpenSelf) {
-        checkExample(type, type.get("default"), "default");
+        checkExample(type, readItem(type, "default"), "default");
         const examples = /** @type {Value[]} */ (type.get("examples") ?? NONE);
-        for (const [index, example] of examples.entries()) {
-            checkExample(type, example, "examples", index);
+        for (const index of examples.keys()) {
+            checkExample(type, readItem(examples, index), "examples", index);
         }
     }
     return freeze(type);
@@ -423,22 +441,23 @@ export function toType(value) {
 /**
  * Reads the entries of a block, without the ones that are equal to their default.
  *
- * @param {BlockValue} block
+ * @template {BlockValue} T
+ * @param {Item} outer
+ * @param {BlockValue} block What `outer` holds
  * @param {Shape} shape
- * @returns {[string, Value][]}
+ * @param {T} result
+ * @returns {T}
  */
-function readEntries(block, shape) {
-    /** @type {[string, Value][]} */
-    const result = [];
-    for (const [name, value] of block) {
+function readEntries(outer, block, shape, result) {
+    for (const name of block.keys()) {
         const entry = shape.get(name);
         if (entry === undefined) {
-            throw new InvalidType("unknown", "nothing", writeValue(value), name);
+            throw new InvalidType("unknown", "nothing", writeValue(readItem(outer, name)), name);
         }
 
-        const kept = readAt(entry.read, value, name);
-        if (entry.default === undefined || !isSame(kept, entry.default)) {
-            result.push([name, kept]);
+        const kept = readAt(entry.read, outer, name);
+        if (entry.default === undefined || !isSame(unmark(kept), entry.default)) {
+            writeItem(result, name, kept);
         }
     }
 
@@ -496,8 +515,8 @@ function isSame(left, right) {
 function checkLimits(type) {
     const { min, max } = type;
     if (min !== null && max !== null && unwrapFloat(min) > unwrapFloat(max)) {
-        const expected = `at most \`max\` (${primitiveToString(max)})`;
-        throw new InvalidType("value", expected, writeValue(min), "min");
+        const expected = `at most \`max\` (${shownText(readItem(type, "max"))})`;
+        throw new InvalidType("value", expected, writeValue(readItem(type, "min")), "min");
     }
 
     const values = /** @type {Value[] | null} */ (type.get("values") ?? null);
@@ -505,8 +524,8 @@ function checkLimits(type) {
         return;
     }
 
-    for (const [index, value] of values.entries()) {
-        checkExample(type, value, "values", index);
+    for (const index of values.keys()) {
+        checkExample(type, readItem(values, index), "values", index);
     }
     type.allowed = new Set(values.map(comparable));
 }
@@ -541,19 +560,22 @@ function checkContents(type) {
                 items.some((item) => item.hasOpenSelf) || contents?.hasOpenSelf === true;
             const count = `the number of items (${items.length})`;
             if (max !== null && unwrapFloat(max) < items.length) {
-                throw new InvalidType("value", `at least ${count}`, writeValue(max), "max");
+                const found = writeValue(readItem(type, "max"));
+                throw new InvalidType("value", `at least ${count}`, found, "max");
             }
             if (min !== null && contents === null && unwrapFloat(min) > items.length) {
-                throw new InvalidType("value", `at most ${count}`, writeValue(min), "min");
+                const found = writeValue(readItem(type, "min"));
+                throw new InvalidType("value", `at most ${count}`, found, "min");
             }
             break;
         }
         case "block": {
             const { listed, patterns } = type;
             const optional = new Set(type.optional);
-            for (const name of optional) {
+            for (const [index, name] of type.optional.entries()) {
                 if (!listed.has(name)) {
-                    throw new InvalidType("value", "a listed key", writeValue(name), "optional");
+                    const found = writeValue(readItem(type.optional, index));
+                    throw new InvalidType("value", "a listed key", found, "optional");
                 }
             }
 
@@ -561,12 +583,12 @@ function checkContents(type) {
             const { length } = type.required;
             if (max !== null && unwrapFloat(max) < length) {
                 const expected = `at least the number of required keys (${length})`;
-                throw new InvalidType("value", expected, writeValue(max), "max");
+                throw new InvalidType("value", expected, writeValue(readItem(type, "max")), "max");
             }
 
             for (const [index, pattern] of patterns.entries()) {
                 if (findPattern(patterns, pattern.get("key") ?? null) !== index) {
-                    const found = writeValue(pattern);
+                    const found = writeLiteral(pattern);
                     throw new InvalidType("duplicate", "nothing", found, "patterns", index);
                 }
             }
@@ -589,12 +611,12 @@ export function findPattern(patterns, key) {
  * Checks a `default`, an example or one of the `values`.
  *
  * @param {TypeValue} type
- * @param {Value | undefined} value
+ * @param {Item | undefined} item
  * @param {(string | number)[]} path
  * @returns {void}
  */
-function checkExample(type, value, ...path) {
-    const found = value === undefined ? undefined : findMismatch(value, type);
+function checkExample(type, item, ...path) {
+    const found = item === undefined ? undefined : findMismatch(item, type);
     if (found !== undefined) {
         const { kind, expected } = found;
         throw new InvalidType(kind, expected, found.found, ...path, ...found.path);

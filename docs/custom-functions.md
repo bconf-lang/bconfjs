@@ -135,8 +135,25 @@ Both kinds of function get the same context as their second argument. Call its m
 | `resolve(node)`          | Evaluates an expression or document, and resolves to a runtime value.                                                                                                    |
 | `load(specifier, opts?)` | Loads and evaluates a file relative to the calling document, and resolves to `{ block, exports }`. With `opts.optional`, it resolves to `undefined` if the loader fails. |
 | `warn(message)`          | Logs a warning at the call through `logger`.                                                                                                                             |
+| `mask(text)`             | Hides a secret in errors and warnings, as `env()` does. See [Secrets](#secrets).                                                                                         |
 | `export(name, value)`    | Adds a variable, including its `$`, to the document's exports.                                                                                                           |
 | `after(callback)`        | Calls `callback(block)` after evaluation, imports included, with the call's block in its final state.                                                                    |
 | `scoped()`               | A context for a new private block. `run(statements)` fills it; nothing reaches the document.                                                                             |
 | `loc`, `filename`        | Where the call is.                                                                                                                                                       |
 | `env`, `state`           | The options with the same names.                                                                                                                                         |
+
+## Secrets
+
+Errors and warnings show `***` instead of the value of an environment variable that `env()` read, also when it is part of a longer string:
+
+```js
+await bconf.parse('port = int(env("TOKEN"))', { env: { TOKEN: "sk-1234567890" } });
+// BconfError: Cannot convert string `***` to an integer at 1:8
+```
+
+A function that gets a secret from somewhere else can hide it with `ctx.mask(text)`. If a modifier returns a string for an argument that contains a secret, as `trim()` does, that string is hidden too.
+
+- Values with fewer than 4 characters, `true` and `false` are not hidden. Values with fewer than 8 characters are only hidden where they are a whole word.
+- A value is not found if something else encoded it, such as a space that is `%20` in a URL.
+- `error.cause` is left out if its message contains a secret.
+- `error.filename` is not changed, so it shows a secret that is part of the path of an imported file.

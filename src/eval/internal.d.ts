@@ -9,6 +9,8 @@ export type Session = {
     evaluator: Evaluator;
     /** Callbacks to run after evaluation finishes. */
     after: (() => MaybePromise<void>)[];
+    /** Text that messages must not show. */
+    secrets: Set<string>;
 };
 
 /**

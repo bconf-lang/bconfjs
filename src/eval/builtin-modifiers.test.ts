@@ -84,6 +84,81 @@ describe("Built-in modifiers", () => {
             });
             expect(own).toStrictEqual({ value: "own" });
         });
+
+        test.each([
+            [
+                "a direct argument",
+                'a = int(env("KEY"))',
+                "Cannot convert string `***` to an integer",
+            ],
+            [
+                "a part of a string",
+                '$k = env("KEY")\na = int("Bearer ${$k}!")',
+                "Cannot convert string `Bearer ***!` to an integer",
+            ],
+            [
+                "a number",
+                'a = not(int(env("PIN")))',
+                "not() argument 1 must be a boolean but found int (***)",
+            ],
+            [
+                "a string with escapes",
+                'a = int(env("QUOTED"))',
+                "Cannot convert string `***` to an integer",
+            ],
+            [
+                "the result of another modifier",
+                'a = int(upper(env("KEY")))',
+                "Cannot convert string `***` to an integer",
+            ],
+            [
+                "a schema error",
+                '@schema { a = @type int }\na = env("KEY")',
+                "Expected an integer at `a` but found string `***`",
+            ],
+            [
+                "a file that cannot be loaded",
+                '...@import "https://host/${env("KEY")}"',
+                "Failed to load `https://host/***`: No https://host/***",
+            ],
+        ])("hides the value in %s", async (_name, source, reason) => {
+            const error = await getRejection(
+                evalSource(source, {
+                    env: { KEY: "sk-live-12345", PIN: "48151623", QUOTED: 'a"b\\c`d${e}\n' },
+                    loadFile: (specifier) => {
+                        throw new Error(`No ${specifier}`);
+                    },
+                }),
+            );
+
+            expect(error.reason).toEqual(reason);
+            expect(error.cause).toBeUndefined();
+        });
+
+        test.each([
+            // Too short, or no secret.
+            ["80a", 'a = int(env("X"))', "Cannot convert string `80a` to an integer"],
+            [
+                "true",
+                '$x = env("X")\na = int("true")',
+                "Cannot convert string `true` to an integer",
+            ],
+            // Only a part of a word.
+            [
+                "prod",
+                '$x = env("X")\na = int("production")',
+                "Cannot convert string `production` to an integer",
+            ],
+            // The fallback is in the document.
+            [
+                undefined,
+                'a = int(env("X", "fallback"))',
+                "Cannot convert string `fallback` to an integer",
+            ],
+        ])("does not hide text because of %j", async (value, source, reason) => {
+            const env = value === undefined ? {} : { X: value };
+            expect((await getRejection(evalSource(source, { env }))).reason).toBe(reason);
+        });
     });
 
     describe("number()", () => {

@@ -97,6 +97,11 @@ export type FunctionContext = {
     load(specifier: string, opts: { optional?: boolean }): Promise<ImportedFile | undefined>;
     /** Logs a warning at the call through the `logger` option. */
     warn(message: string): void;
+    /**
+     * Shows `***` instead of a secret in the errors and warnings of this evaluation. `env()` does
+     * this with every environment variable it reads.
+     */
+    mask(text: string): void;
     /** Adds a variable, including its `$`, to the document's exports. */
     export(name: string, value: ValueInput): void;
     /**

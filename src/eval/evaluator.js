@@ -138,7 +138,11 @@ export class Evaluator {
          * @returns {BconfError}
          */
         const failure = (code, reason, cause) =>
-            new BconfError(code, reason, { loc: node && locate(node.start), filename, cause });
+            createError(session, code, reason, {
+                loc: node && locate(node.start),
+                filename,
+                cause,
+            });
 
         if (this.#loadFile === undefined) {
             throw failure(
@@ -186,11 +190,8 @@ export class Evaluator {
 
         const chain = [...outer, file.id];
         if (outer.includes(file.id)) {
-            throw new BconfError(
-                "eval.circular-file",
-                `Circular file evaluation: ${chain.join(" -> ")}`,
-                { filename: file.id },
-            );
+            const reason = `Circular file evaluation: ${chain.join(" -> ")}`;
+            throw createError(session, "eval.circular-file", reason, { filename: file.id });
         }
 
         let document = this.#documents.get(file.id);
@@ -204,7 +205,7 @@ export class Evaluator {
 
     /** @returns {Session} */
     #createSession() {
-        return { evaluator: this, after: [] };
+        return { evaluator: this, after: [], secrets: new Set() };
     }
 }
 
@@ -271,10 +272,83 @@ async function finish({ filename, session }, evaluateEntry) {
     } catch (error) {
         throw error instanceof BconfError
             ? error
-            : new BconfError("eval.internal", `Evaluation failed: ${messageOf(error)}`, {
+            : createError(session, "eval.internal", `Evaluation failed: ${messageOf(error)}`, {
                   filename,
                   cause: error,
               });
+    }
+}
+
+/**
+ * Creates an error that does not contain a secret.
+ *
+ * @param {Session} session
+ * @param {ErrorCode} code
+ * @param {string} reason
+ * @param {NonNullable<ConstructorParameters<typeof BconfError>[2]>} opts
+ * @returns {BconfError}
+ */
+function createError(session, code, reason, opts) {
+    return new BconfError(code, hideSecrets(reason, session), {
+        ...opts,
+        // Logging an error also prints its cause.
+        cause: containsSecret(opts.cause, session) ? undefined : opts.cause,
+    });
+}
+
+/**
+ * @param {unknown} error
+ * @param {Session} session
+ * @returns {boolean}
+ */
+function containsSecret(error, session) {
+    if (error === undefined || session.secrets.size === 0) {
+        return false;
+    }
+
+    const message = messageOf(error);
+    return (
+        hideSecrets(message, session) !== message ||
+        (error instanceof Error && containsSecret(error.cause, session))
+    );
+}
+
+/**
+ * Replaces every secret in a message. A short one is only replaced where it is a whole word, so
+ * that `prod` does not hide a part of `production`.
+ *
+ * @param {string} message
+ * @param {Session} session
+ * @returns {string}
+ */
+function hideSecrets(message, { secrets }) {
+    if (secrets.size === 0) {
+        return message;
+    }
+
+    // The longest one comes first, because it can contain another one.
+    const sorted = Array.from(secrets);
+    sorted.sort((left, right) => right.length - left.length);
+    const patterns = sorted.map((secret) => {
+        const pattern = secret.replaceAll(/[\\^$.*+?()[\]{}|/]/g, String.raw`\$&`);
+        return secret.length < 8
+            ? String.raw`(?<![\p{L}\p{N}])${pattern}(?![\p{L}\p{N}])`
+            : pattern;
+    });
+    return message.replaceAll(new RegExp(patterns.join("|"), "gu"), "***");
+}
+
+/**
+ * @param {string} text
+ * @param {Session} session
+ * @returns {void}
+ */
+function addSecret(text, { secrets }) {
+    // These are no secrets, and hiding them would make other messages unclear.
+    if (text.length > 3 && text !== "true" && text !== "false") {
+        secrets.add(text);
+        // A message can have it with escapes.
+        secrets.add(quoteLiteral(text).slice(1, -1));
     }
 }
 
@@ -337,8 +411,12 @@ class Scope {
      * @returns {BconfError}
      */
     error(code, reason, node, opts) {
-        const { filename, locate } = this.source;
-        return new BconfError(code, reason, { ...opts, loc: locate(node.start), filename });
+        const { filename, locate, session } = this.source;
+        return createError(session, code, reason, {
+            ...opts,
+            loc: locate(node.start),
+            filename,
+        });
     }
 }
 
@@ -563,7 +641,17 @@ async function evaluateModifier(node, scope) {
 
     const args = await evaluateList(node.args, scope);
     // `undefined` is only a result for directives.
-    return /** @type {Value} */ (await call(modifier, args, node, scope));
+    const result = /** @type {Value} */ (await call(modifier, args, node, scope));
+
+    // What a modifier makes out of a secret, such as `trim()`, is one too.
+    const { session } = scope.source;
+    if (
+        typeof result === "string" &&
+        args.some((arg) => typeof arg === "string" && hideSecrets(arg, session) !== arg)
+    ) {
+        addSecret(result, session);
+    }
+    return result;
 }
 
 /**
@@ -1062,7 +1150,16 @@ class FunctionContextImpl {
      */
     warn(message) {
         const { evaluator, source } = this.#scope;
-        evaluator.logger?.warn?.(formatReason(message, this.loc, source.filename));
+        const reason = hideSecrets(message, source.session);
+        evaluator.logger?.warn?.(formatReason(reason, this.loc, source.filename));
+    }
+
+    /**
+     * @param {string} text
+     * @returns {void}
+     */
+    mask(text) {
+        addSecret(text, this.#scope.source.session);
     }
 
     /**

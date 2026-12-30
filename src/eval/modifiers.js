@@ -209,12 +209,19 @@ export const defined = modifier(
 
 export const env = modifier(
     ["string", "string"],
-    (/** @type {[string, string?]} */ [name, fallback], ctx) =>
-        (Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined) ??
-        fallback ??
-        ctx.fail(`Environment variable ${quoteLiteral(name)} is not set`, {
-            code: "eval.missing-env",
-        }),
+    (/** @type {[string, string?]} */ [name, fallback], ctx) => {
+        const value = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
+        if (value !== undefined) {
+            ctx.mask(value);
+        }
+        return (
+            value ??
+            fallback ??
+            ctx.fail(`Environment variable ${quoteLiteral(name)} is not set`, {
+                code: "eval.missing-env",
+            })
+        );
+    },
     { min: 1 },
 );
 

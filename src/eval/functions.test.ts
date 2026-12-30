@@ -1040,12 +1040,35 @@ describe("Custom function context", () => {
         "load",
         "loc",
         "lookup",
+        "mask",
         "node",
         "resolve",
         "scoped",
         "state",
         "warn",
     ]);
+
+    test("mask() hides a secret in errors, their causes and warnings", async () => {
+        const warn = vi.fn();
+        const inner = new Error("Denied for hunter2-long");
+        const failing = (cause: unknown): Promise<BconfError> =>
+            getRejection(
+                evalSource("value = vault()", {
+                    logger: { warn },
+                    modifiers: {
+                        vault: (_args, ctx) => {
+                            ctx.mask("hunter2-long");
+                            ctx.warn("Read hunter2-long");
+                            throw new Error("Failed", { cause });
+                        },
+                    },
+                }),
+            );
+
+        expect((await failing(inner)).cause).toBeUndefined();
+        expect((await failing(undefined)).cause).toEqual(new Error("Failed"));
+        expect(warn).toHaveBeenCalledWith("Read *** at 1:9");
+    });
 
     test("modifiers and directives receive only the public members", async () => {
         let fromModifier = new Set<string>();

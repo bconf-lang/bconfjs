@@ -27,8 +27,23 @@ export type Source = {
     exports: Map<string, Value>;
 };
 
-/** A key path segment whose name is known. Quoted keys are evaluated to an identifier. */
-export type PathSegment = IdentifierNode | VariableKeyComponent | IndexKeyComponent;
+/** The sensitive values that a call got, which decide whether its result is sensitive. */
+export type Received = {
+    /** Whether it got a value that is sensitive itself. */
+    isSensitive: boolean;
+    /** Arrays and blocks that are not, but have such values in them. */
+    containers: Value[] | null;
+};
+
+/**
+ * A key path segment whose name is known. Quoted keys are evaluated to an identifier, with the name
+ * that messages show.
+ */
+export type PathSegment =
+    | (IdentifierNode & { shown: string })
+    | IdentifierNode
+    | VariableKeyComponent
+    | IndexKeyComponent;
 
 /** An integer, or a float in its wrapper. */
 export type NumberValue = number | bigint | FloatValue;

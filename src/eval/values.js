@@ -14,6 +14,146 @@ const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
 /** Set on an array or block that never changes, so that it can be shared instead of copied. */
 const FROZEN = Symbol("frozen");
 
+/**
+ * Set on an array or map that holds sensitive values, which are stored as they are: a map from the
+ * key or index of each to the text a message shows instead, or to `null` to hide all of it.
+ */
+const MARKS = Symbol("marks");
+
+/** Whether there is a sensitive value anywhere in a frozen array or block. */
+const HAS_MARKS = Symbol("hasMarks");
+
+/**
+ * A value on its way to where it is stored, or to where an error shows it. It is never in an array
+ * or block.
+ */
+export class MarkedValue {
+    /** @type {Value} */ value;
+    /** @type {boolean} */ isSensitive;
+    /** @type {string | null} */ shown;
+
+    /**
+     * @param {Value} value
+     * @param {boolean} [sensitive]
+     * @param {string | null} [shown] What a message shows, or `null` to hide all of it
+     */
+    constructor(value, sensitive = true, shown = null) {
+        this.value = value;
+        this.isSensitive = sensitive;
+        this.shown = shown;
+    }
+}
+
+/**
+ * @param {Value | MarkedValue} item
+ * @returns {Value}
+ */
+export function unmark(item) {
+    return item instanceof MarkedValue ? item.value : item;
+}
+
+/**
+ * @param {object} container
+ * @returns {Map<unknown, string | null> | undefined}
+ */
+function marksOf(container) {
+    return /** @type {{ [MARKS]?: Map<unknown, string | null> }} */ (container)[MARKS];
+}
+
+/**
+ * @template {object} T
+ * @param {object} from
+ * @param {T} to
+ * @returns {T}
+ */
+export function copyMarks(from, to) {
+    const marks = marksOf(from);
+    if (marks !== undefined) {
+        /** @type {{ [MARKS]?: Map<unknown, string | null> }} */ (to)[MARKS] = new Map(marks);
+    }
+    return to;
+}
+
+/**
+ * Whether the value at a key or index is sensitive.
+ *
+ * @param {Value[] | Map<string, Value>} container
+ * @param {string | number} key
+ * @returns {boolean}
+ */
+export function isSensitive(container, key) {
+    return marksOf(container)?.has(key) === true;
+}
+
+/**
+ * Reads a value with its mark.
+ *
+ * @param {Value[] | Map<string, Value>} container
+ * @param {string | number} key
+ * @returns {Value | MarkedValue | undefined}
+ */
+export function readItem(container, key) {
+    const value = Array.isArray(container)
+        ? container[/** @type {number} */ (key)]
+        : container.get(/** @type {string} */ (key));
+    const shown = marksOf(container)?.get(key);
+    return shown === undefined || value === undefined ? value : new MarkedValue(value, true, shown);
+}
+
+/**
+ * Stores a value, and its mark next to it.
+ *
+ * @param {Value[] | Map<string, Value>} container
+ * @param {string | number} key
+ * @param {Value | MarkedValue} item
+ * @returns {void}
+ */
+export function writeItem(container, key, item) {
+    const value = unmark(item);
+    if (Array.isArray(container)) {
+        container[/** @type {number} */ (key)] = value;
+    } else {
+        container.set(/** @type {string} */ (key), value);
+    }
+
+    if (item instanceof MarkedValue && item.isSensitive) {
+        const holder = /** @type {{ [MARKS]?: Map<unknown, string | null> }} */ (container);
+        holder[MARKS] ??= new Map();
+        holder[MARKS].set(key, item.shown);
+    } else {
+        marksOf(container)?.delete(key);
+    }
+}
+
+/**
+ * Whether there is a sensitive value anywhere in a value.
+ *
+ * @param {Value} value
+ * @returns {boolean}
+ */
+export function hasMarks(value) {
+    if (!Array.isArray(value) && !(value instanceof BlockValue)) {
+        return false;
+    }
+
+    if (isFrozen(value)) {
+        return /** @type {{ [HAS_MARKS]?: boolean }} */ (value)[HAS_MARKS] === true;
+    }
+
+    if ((marksOf(value)?.size ?? 0) > 0) {
+        return true;
+    }
+    if (Array.isArray(value)) {
+        return value.some(hasMarks);
+    }
+    for (const item of value.values()) {
+        if (typeof item === "object" && hasMarks(item)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** A float. Numbers and bigints are integers, so that `5.0` and `5` stay different. */
 export class FloatValue {
     /** @type {number} */ value;
@@ -65,6 +205,7 @@ export class FloatValue {
 export class BlockValue extends Map {
     /** @type {Map<string, Value> | null} */ variables;
     /** @type {boolean} */ [FROZEN] = false;
+    /** @type {Map<unknown, string | null> | undefined} */ [MARKS] = undefined;
 
     /**
      * @param {Iterable<readonly [string, Value]> | null} [entries]
@@ -73,6 +214,9 @@ export class BlockValue extends Map {
     constructor(entries = null, variables = null) {
         super(entries);
         this.variables = variables;
+        if (entries instanceof BlockValue) {
+            copyMarks(entries, this);
+        }
     }
 
     /** @returns {ResolvedObject} The entries as an object, without the variables */
@@ -167,6 +311,9 @@ function isFrozen(container) {
  * @returns {T}
  */
 function markFrozen(container) {
+    if (hasMarks(container)) {
+        /** @type {{ [HAS_MARKS]?: boolean }} */ (container)[HAS_MARKS] = true;
+    }
     /** @type {{ [FROZEN]?: boolean }} */ (container)[FROZEN] = true;
     return container;
 }
@@ -183,7 +330,7 @@ export function freeze(value) {
     if (Array.isArray(value) && !isFrozen(value)) {
         const items = value.map(freeze);
         const isSame = items.every((item, index) => item === value[index]);
-        return markFrozen(isSame ? value : items);
+        return markFrozen(isSame ? value : copyMarks(value, items));
     }
 
     if (value instanceof BlockValue && !isFrozen(value)) {
@@ -213,7 +360,9 @@ export function own(container) {
         return container;
     }
 
-    return Array.isArray(container) ? container.slice() : new BlockValue(container);
+    return Array.isArray(container)
+        ? copyMarks(container, container.slice())
+        : new BlockValue(container);
 }
 
 /**
@@ -269,6 +418,10 @@ export function fromPlain(value, path = "", parents) {
         return null;
     }
 
+    if (value instanceof MarkedValue) {
+        return value.value;
+    }
+
     if (value instanceof FloatValue) {
         if (!Number.isFinite(value.value)) {
             throw unsupported(path, String(value.value));
@@ -293,6 +446,18 @@ export function fromPlain(value, path = "", parents) {
 }
 
 /**
+ * Like `fromPlain`, but keeps the mark of the value itself.
+ *
+ * @param {unknown} value
+ * @param {string} [path]
+ * @param {Set<object>} [parents]
+ * @returns {Value | MarkedValue}
+ */
+export function convertItem(value, path, parents) {
+    return value instanceof MarkedValue ? value : fromPlain(value, path, parents);
+}
+
+/**
  * @param {object} value
  * @param {string} path
  * @param {Set<object>} parents
@@ -304,7 +469,11 @@ function convertContainer(value, path, parents) {
         const items = [];
         // Unlike `map`, this visits holes, which are rejected like any other `undefined`.
         for (let index = 0; index < value.length; index += 1) {
-            items.push(fromPlain(value[index], `${path}[${index}]`, parents));
+            writeItem(
+                items,
+                index,
+                convertItem(readItem(value, index), `${path}[${index}]`, parents),
+            );
         }
         return items;
     }
@@ -314,12 +483,13 @@ function convertContainer(value, path, parents) {
      * @param {Map<string, Value>} target
      */
     const convertEntries = (entries, target) => {
-        for (const [key, entry] of entries) {
+        for (const [key, plain] of entries) {
+            const entry = entries === target ? readItem(target, key) : plain;
             if (key === "") {
                 throw unsupported(path, "an empty key");
             }
             const entryPath = path === "" ? key : `${path}.${key}`;
-            target.set(key, fromPlain(entry, entryPath, parents));
+            writeItem(target, key, convertItem(entry, entryPath, parents));
         }
     };
 
@@ -366,24 +536,50 @@ export function primitiveToString(value) {
 }
 
 /**
+ * What a message shows of a sensitive text: up to three of the first characters, and never more
+ * than a quarter of them.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function hideText(text) {
+    const chars = Array.from(text);
+    return chars.fill("*", Math.min(3, Math.floor(chars.length / 4))).join("");
+}
+
+/**
+ * The text of a primitive, as a message shows it.
+ *
+ * @param {Value | MarkedValue} item
+ * @returns {string}
+ */
+export function shownText(item) {
+    const text = primitiveToString(unmark(item)) ?? "";
+    return item instanceof MarkedValue && item.isSensitive ? (item.shown ?? hideText(text)) : text;
+}
+
+/**
  * Writes a value for an error message: a primitive as bconf writes it, or the type of a container.
  * A long string is cut off.
  *
- * @param {Value} value
+ * @param {Value | MarkedValue} item
  * @returns {string}
  */
-export function writeValue(value) {
+export function writeValue(item) {
+    const value = unmark(item);
     if (Array.isArray(value) || value instanceof BlockValue) {
         return `\`${typeOf(value)}\``;
     }
 
     if (typeof value !== "string") {
-        return quoteLiteral(value);
+        return quoteLiteral(shownText(item));
     }
 
+    const full = shownText(item);
+
     // Matches code points, so that a surrogate pair is not split.
-    const [start = ""] = /^.{0,200}/su.exec(value) ?? [];
-    const text = start === value ? value : `${start}…`;
+    const [start = ""] = /^.{0,200}/su.exec(full) ?? [];
+    const text = start === full ? full : `${start}…`;
     return quoteLiteral(JSON.stringify(text).replaceAll("${", "\\${"));
 }
 

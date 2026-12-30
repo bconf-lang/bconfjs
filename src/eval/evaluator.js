@@ -21,6 +21,7 @@
  * } from "../parser/ast.d.ts"
  * @import {
  *   PathSegment,
+ *   Received,
  *   Session,
  *   Source
  * } from "./internal.d.ts"
@@ -39,6 +40,7 @@
  *   Value,
  *   ValueInput
  * } from "./types.d.ts"
+ * @import {Item} from "./values.js"
  */
 
 import { BconfError, formatReason } from "../diagnostics/errors.js";
@@ -49,12 +51,19 @@ import { parseDocument, parseKeyPath } from "../parser/parser.js";
 import {
     FloatValue,
     BlockValue,
+    MarkedValue,
+    convertItem,
     freeze,
+    fromPlain,
+    hasMarks,
     own,
     primitiveToString,
+    readItem,
+    shownText,
     toPlain,
-    fromPlain,
     typeOf,
+    unmark,
+    writeItem,
     writeValue,
 } from "./values.js";
 
@@ -125,13 +134,13 @@ export class Evaluator {
      * Loads and evaluates a file that keeps runtime values. Resolves to `undefined` only when
      * `optional` is set and the loader fails; any other error is still thrown.
      *
-     * @param {string} specifier
+     * @param {string | MarkedValue} path
      * @param {Source} from Where the file is loaded from
      * @param {{ start: number }} [node] Node to report if it cannot be loaded
      * @param {boolean} [optional]
      * @returns {Promise<ImportedFile | undefined>}
      */
-    async loadFrom(specifier, { session, filename, locate, chain: outer }, node, optional) {
+    async loadFrom(path, { session, filename, locate, chain: outer }, node, optional) {
         /**
          * @param {ErrorCode} code
          * @param {string} reason
@@ -141,10 +150,12 @@ export class Evaluator {
         const failure = (code, reason, cause) =>
             new BconfError(code, reason, { loc: node && locate(node.start), filename, cause });
 
+        const specifier = /** @type {string} */ (unmark(path));
+        const name = quoteLiteral(shownText(path));
         if (this.#loadFile === undefined) {
             throw failure(
                 "eval.no-file-loader",
-                `No file loader is configured${specifier ? ` for ${quoteLiteral(specifier)}` : ""}`,
+                `No file loader is configured${specifier ? ` for ${name}` : ""}`,
             );
         }
 
@@ -172,7 +183,8 @@ export class Evaluator {
 
             throw failure(
                 "eval.file-load-failed",
-                `Cannot load ${quoteLiteral(specifier)}: ${messageOf(error)}`,
+                // The loader's message can have the path in it, and is still in the cause.
+                `Cannot load ${name}${path === specifier ? `: ${messageOf(error)}` : ""}`,
                 error,
             );
         }
@@ -181,7 +193,7 @@ export class Evaluator {
         try {
             text = typeof file.source === "string" ? file.source : decoder.decode(file.source);
         } catch (error) {
-            const reason = `File ${quoteLiteral(specifier)} is not valid UTF-8`;
+            const reason = `File ${name} is not valid UTF-8`;
             throw failure("syntax.unexpected", reason, error);
         }
 
@@ -310,16 +322,16 @@ class Scope {
 
     /**
      * @param {string} name
-     * @returns {Value | undefined}
+     * @returns {Item | undefined}
      */
     get(name) {
         /** @type {Scope | null} */
         let scope = this;
 
         while (scope !== null) {
-            const value = scope.block.variables?.get(name);
-            if (value !== undefined) {
-                return value;
+            const { variables } = scope.block;
+            if (variables?.has(name)) {
+                return readItem(variables, name);
             }
             scope = scope.parent;
         }
@@ -372,13 +384,15 @@ async function evaluateStatements(statements, scope) {
                 break;
             }
             case "spread": {
-                const value = await evaluate(statement.source, scope);
+                const item = await evaluate(statement.source, scope);
+                const value = unmark(item);
                 if (!(value instanceof BlockValue)) {
-                    throw typeMismatch(statement.source, "`block`", value, scope);
+                    throw typeMismatch(statement.source, "`block`", item, scope);
                 }
 
-                for (const [name, entry] of freeze(value)) {
-                    block.set(name, entry);
+                const frozen = freeze(value);
+                for (const name of frozen.keys()) {
+                    writeItem(block, name, itemInside(item, frozen, name));
                 }
                 break;
             }
@@ -397,7 +411,7 @@ async function evaluateStatements(statements, scope) {
  *
  * @param {Expression | WordNode} node
  * @param {Scope} scope
- * @returns {MaybePromise<Value>}
+ * @returns {MaybePromise<Item>}
  */
 function evaluate(node, scope) {
     switch (node.type) {
@@ -437,7 +451,7 @@ function evaluate(node, scope) {
  *
  * @param {WordNode} node
  * @param {Scope} scope
- * @returns {MaybePromise<Value>}
+ * @returns {MaybePromise<Item>}
  */
 function evaluateWord(node, scope) {
     const { value } = node;
@@ -494,16 +508,22 @@ async function evaluateList(nodes, scope) {
         }
 
         if (node.type !== "spread") {
-            values.push(value);
+            if (value instanceof MarkedValue) {
+                writeItem(values, values.length, value);
+            } else {
+                values.push(value);
+            }
             continue;
         }
 
-        if (!Array.isArray(value)) {
+        const items = unmark(value);
+        if (!Array.isArray(items)) {
             throw typeMismatch(node.source, "`array`", value, scope);
         }
 
-        for (const item of freeze(value)) {
-            values.push(item);
+        const frozen = freeze(items);
+        for (const index of frozen.keys()) {
+            writeItem(values, values.length, itemInside(value, frozen, index));
         }
     }
 
@@ -511,20 +531,39 @@ async function evaluateList(nodes, scope) {
 }
 
 /**
+ * Reads a value inside another one. Everything in a sensitive value is sensitive.
+ *
+ * @param {Item} outer
+ * @param {Value[] | Map<string, Value>} container What `outer` holds
+ * @param {string | number} key
+ * @returns {Item}
+ */
+function itemInside(outer, container, key) {
+    const item = readItem(container, key) ?? null;
+    return outer instanceof MarkedValue && !(item instanceof MarkedValue)
+        ? new MarkedValue(item)
+        : item;
+}
+
+/**
  * @param {StringLiteralNode} node
  * @param {Scope} scope
- * @returns {Promise<string>}
+ * @returns {Promise<Item>}
  */
 async function evaluateString(node, scope) {
     let text = "";
+    /** @type {string | null} The same text as a message shows it, if a part is sensitive */
+    let shown = null;
 
     for (const chunk of node.chunks) {
         switch (chunk.type) {
             case "textChunk":
                 text += chunk.text;
+                shown = shown === null ? null : shown + chunk.text;
                 break;
             case "escapeSequenceChunk":
                 text += chunk.value;
+                shown = shown === null ? null : shown + chunk.value;
                 break;
             case "embeddedValueChunk": {
                 let value = evaluate(chunk.value, scope);
@@ -532,12 +571,15 @@ async function evaluateString(node, scope) {
                     value = await value;
                 }
 
-                const embedded = primitiveToString(value);
+                const embedded = primitiveToString(unmark(value));
                 if (embedded === undefined) {
                     const expected = "`string | number | boolean | null`";
                     throw typeMismatch(chunk, expected, value, scope);
                 }
 
+                if (shown !== null || value instanceof MarkedValue) {
+                    shown = (shown ?? text) + shownText(value);
+                }
                 text += embedded;
                 break;
             }
@@ -546,13 +588,13 @@ async function evaluateString(node, scope) {
         }
     }
 
-    return text;
+    return shown === null ? text : new MarkedValue(text, true, shown);
 }
 
 /**
  * @param {ModifierNode} node
  * @param {Scope} scope
- * @returns {Promise<Value>}
+ * @returns {Promise<Item>}
  */
 async function evaluateModifier(node, scope) {
     const { name } = node;
@@ -563,8 +605,49 @@ async function evaluateModifier(node, scope) {
     }
 
     const args = await evaluateList(node.args, scope);
+    /** @type {Received} */
+    const received = { isSensitive: false, containers: null };
+    if (hasMarks(args)) {
+        for (const index of args.keys()) {
+            receive(readItem(args, index) ?? null, received);
+        }
+    }
     // `undefined` is only a result for directives.
-    return /** @type {Value} */ (await call(modifier, args, node, scope));
+    return /** @type {Item} */ (await call(modifier, args, node, scope, received));
+}
+
+/**
+ * Notes that a call gets a value.
+ *
+ * @param {Item} item
+ * @param {Received} received
+ * @returns {Value}
+ */
+function receive(item, received) {
+    const value = unmark(item);
+    if (item instanceof MarkedValue) {
+        received.isSensitive = true;
+    } else if (hasMarks(value)) {
+        (received.containers ??= []).push(value);
+    }
+    return value;
+}
+
+/**
+ * Marks what a call returns or exports if it got something sensitive, unless the function says what
+ * it is. An array or block that it got and passes on has its own marks.
+ *
+ * @param {Item} item
+ * @param {Received} received
+ * @returns {Item}
+ */
+function markResult(item, { isSensitive, containers }) {
+    if (item instanceof MarkedValue) {
+        return item.isSensitive ? item : item.value;
+    }
+    return isSensitive || (containers !== null && !containers.includes(item))
+        ? new MarkedValue(item)
+        : item;
 }
 
 /**
@@ -576,14 +659,17 @@ async function evaluateModifier(node, scope) {
  * @param {T} args
  * @param {ModifierNode | DirectiveNode} node
  * @param {Scope} scope
- * @returns {Promise<Value | undefined>} `undefined` if a directive has no result
+ * @param {Received} received
+ * @returns {Promise<Item | undefined>} `undefined` if a directive has no result
  */
-async function call(run, args, node, scope) {
+async function call(run, args, node, scope, received) {
     const isDirective = node.type === "directive";
 
     try {
-        const result = await run(args, new FunctionContextImpl(node, scope));
-        return result === undefined && isDirective ? undefined : fromPlain(result);
+        const result = await run(args, new FunctionContextImpl(node, scope, received));
+        return result === undefined && isDirective
+            ? undefined
+            : markResult(convertItem(result), received);
     } catch (error) {
         throw error instanceof BconfError
             ? error
@@ -599,14 +685,15 @@ async function call(run, args, node, scope) {
 /**
  * @param {ResolverNode} node
  * @param {Scope} scope
- * @returns {Promise<Value>}
+ * @returns {Promise<Item>}
  */
 async function evaluateResolver(node, scope) {
     for (const { condition, value } of node.branches) {
         if (condition !== undefined) {
-            const matches = await evaluate(condition, scope);
+            const item = await evaluate(condition, scope);
+            const matches = unmark(item);
             if (typeof matches !== "boolean") {
-                throw typeMismatch(condition, "`boolean`", matches, scope);
+                throw typeMismatch(condition, "`boolean`", item, scope);
             }
 
             if (!matches) {
@@ -627,7 +714,7 @@ async function evaluateResolver(node, scope) {
  * @param {DirectiveNode} node
  * @param {Scope} scope
  * @param {boolean} [statement]
- * @returns {Promise<Value>}
+ * @returns {Promise<Item>}
  */
 async function evaluateDirective(node, scope, statement = false) {
     const { name } = node;
@@ -644,7 +731,10 @@ async function evaluateDirective(node, scope, statement = false) {
 
     const { run, discardable = false } =
         typeof directive === "function" ? { run: directive } : directive;
-    const value = await call(run, node.args, node, scope);
+    const value = await call(run, node.args, node, scope, {
+        isSensitive: false,
+        containers: null,
+    });
 
     if (value !== undefined && statement && !discardable) {
         throw scope.error(
@@ -687,12 +777,13 @@ async function resolveQuotedKeys(segments, scope) {
             throw invalidNode(segment, scope);
         }
 
-        const name = await evaluateString(segment, scope);
+        const item = await evaluateString(segment, scope);
+        const name = /** @type {string} */ (unmark(item));
         if (name === "") {
             throw scope.error("eval.invalid-key", "A key cannot be an empty string", segment);
         }
 
-        path.push({ type: "identifier", name, start: segment.start });
+        path.push({ type: "identifier", name, shown: shownText(item), start: segment.start });
     }
 
     return path;
@@ -705,7 +796,7 @@ async function resolveQuotedKeys(segments, scope) {
  *
  * @param {Scope} scope Scope of the block the statement is in
  * @param {PathSegment[]} path
- * @param {Value} value
+ * @param {Item} value
  * @returns {void}
  */
 function assign(scope, path, value) {
@@ -719,7 +810,8 @@ function assign(scope, path, value) {
             return;
         }
 
-        const existing = readSegment(container, segment);
+        const item = readSegment(container, segment);
+        const existing = item === undefined ? undefined : unmark(item);
         /** @type {Value[] | BlockValue} */
         let child;
 
@@ -737,7 +829,8 @@ function assign(scope, path, value) {
         }
 
         if (child !== existing) {
-            writeSegment(container, segment, child, scope);
+            const marked = item instanceof MarkedValue ? new MarkedValue(child) : child;
+            writeSegment(container, segment, marked, scope);
         }
         container = child;
     }
@@ -746,55 +839,63 @@ function assign(scope, path, value) {
 /**
  * @param {Value[] | BlockValue} container
  * @param {PathSegment} segment
- * @param {Value} value
+ * @param {Item} item
  * @param {Scope} scope
  * @returns {void}
  */
-function writeSegment(container, segment, value, scope) {
+function writeSegment(container, segment, item, scope) {
     if (Array.isArray(container)) {
         const index = segment.type === "indexKey" ? segment.index : Number.NaN;
         const slot = index < 0 ? container.length + index : index;
         if (!(slot >= 0 && slot < container.length)) {
             throw missing(container, segment, scope);
         }
-        container[slot] = value;
+        writeItem(container, slot, item);
         return;
     }
 
     if (segment.type === "variableKey") {
         container.variables ??= new Map();
-        container.variables.set(segment.name, value);
+        writeItem(container.variables, segment.name, item);
     } else if (segment.type === "identifier") {
-        container.set(segment.name, value);
+        writeItem(container, segment.name, item);
     }
 }
 
 /**
- * @param {Value} value
+ * @param {Item} outer
  * @param {PathSegment} segment
- * @returns {Value | undefined}
+ * @returns {Item | undefined}
  */
-function readSegment(value, segment) {
+function readSegment(outer, segment) {
+    const value = unmark(outer);
+    /** @type {Value[] | Map<string, Value> | null} */
+    let container = null;
+    /** @type {string | number} */
+    let key;
     if (segment.type === "indexKey") {
-        return Array.isArray(value) ? value.at(segment.index) : undefined;
+        container = Array.isArray(value) ? value : null;
+        key = segment.index < 0 ? (container?.length ?? 0) + segment.index : segment.index;
+    } else {
+        key = segment.name;
+        if (value instanceof BlockValue) {
+            container = segment.type === "variableKey" ? value.variables : value;
+        }
     }
 
-    if (!(value instanceof BlockValue)) {
-        return undefined;
-    }
-
-    return segment.type === "variableKey"
-        ? value.variables?.get(segment.name)
-        : value.get(segment.name);
+    const item = container === null ? undefined : readItem(container, key);
+    return item === undefined || outer === value || item instanceof MarkedValue
+        ? item
+        : new MarkedValue(item);
 }
 
 /**
  * @param {Value} start
  * @param {PathSegment[]} path
- * @returns {Value | undefined}
+ * @returns {Item | undefined}
  */
 function findValue(start, path) {
-    /** @type {Value | undefined} */
+    /** @type {Item | undefined} */
     let value = start;
 
     for (const segment of path) {
@@ -810,7 +911,7 @@ function findValue(start, path) {
 /**
  * @param {VariablePathNode} node
  * @param {Scope} scope
- * @returns {MaybePromise<Value>}
+ * @returns {MaybePromise<Item>}
  */
 function evaluateVariable(node, scope) {
     const path = resolvePath(node.segments, scope);
@@ -824,7 +925,7 @@ function evaluateVariable(node, scope) {
  * @param {VariablePathNode} node
  * @param {PathSegment[]} path
  * @param {Scope} scope
- * @returns {Value}
+ * @returns {Item}
  */
 function readVariable(node, path, scope) {
     const first = path[0];
@@ -840,12 +941,22 @@ function readVariable(node, path, scope) {
     for (const segment of path.slice(1)) {
         const next = readSegment(value, segment);
         if (next === undefined) {
-            throw missing(value, segment, scope);
+            throw missing(unmark(value), segment, scope);
         }
         value = next;
     }
 
-    return freeze(value);
+    return freezeItem(value);
+}
+
+/**
+ * @param {Item} item
+ * @returns {Item}
+ */
+function freezeItem(item) {
+    return item instanceof MarkedValue
+        ? new MarkedValue(freeze(item.value), true, item.shown)
+        : freeze(item);
 }
 
 /**
@@ -879,7 +990,7 @@ function missing(value, segment, scope) {
         );
     }
 
-    const { name } = segment;
+    const name = "shown" in segment ? segment.shown : segment.name;
     const kind = segment.type === "variableKey" ? "variable" : "key";
     if (!(value instanceof BlockValue)) {
         const reason = `Cannot read ${kind} ${quoteLiteral(name)} of \`${typeOf(value)}\``;
@@ -896,7 +1007,7 @@ function missing(value, segment, scope) {
 /**
  * @param {{ start: number }} node
  * @param {string} expected
- * @param {Value} found
+ * @param {Item} found
  * @param {Scope} scope
  * @returns {BconfError}
  */
@@ -931,18 +1042,23 @@ function invalidNode(node, scope) {
 class FunctionContextImpl {
     /** @type {Scope} */
     #scope;
+    /** @type {Received} */
+    #received;
     /** @type {ModifierNode | DirectiveNode} */
     node;
 
     /**
-     * Everything else is read from the scope when it is used, so a call only allocates two fields.
+     * Everything else is read from the scope when it is used, so a call only allocates three
+     * fields.
      *
      * @param {ModifierNode | DirectiveNode} node
      * @param {Scope} scope
+     * @param {Received} received
      */
-    constructor(node, scope) {
+    constructor(node, scope, received) {
         this.node = node;
         this.#scope = scope;
+        this.#received = received;
     }
 
     /** @returns {Record<string, string | undefined>} */
@@ -980,6 +1096,15 @@ class FunctionContextImpl {
     }
 
     /**
+     * @param {ValueInput} value
+     * @param {boolean} [isSensitive]
+     * @returns {MarkedValue}
+     */
+    sensitive(value, isSensitive) {
+        return new MarkedValue(fromPlain(value), isSensitive);
+    }
+
+    /**
      * @param {string} path
      * @returns {Promise<Value | undefined>}
      */
@@ -989,7 +1114,8 @@ class FunctionContextImpl {
         try {
             ({ segments } = parseKeyPath(path));
         } catch (error) {
-            return this.fail(`Invalid key path ${quoteLiteral(path)}`, {
+            const shown = shownText(this.#received.isSensitive ? new MarkedValue(path) : path);
+            return this.fail(`Invalid key path ${quoteLiteral(shown)}`, {
                 code: "eval.invalid-key",
                 cause: error,
             });
@@ -999,7 +1125,7 @@ class FunctionContextImpl {
         const scope = new Scope(source.root, null, { ...source, locate: () => this.loc });
         const value = findValue(source.root, await resolvePath(segments, scope));
         // Frozen like every other read, so a function that returns it cannot share live state.
-        return value === undefined ? undefined : freeze(value);
+        return value === undefined ? undefined : receive(freezeItem(value), this.#received);
     }
 
     /**
@@ -1013,7 +1139,7 @@ class FunctionContextImpl {
     async resolve(node) {
         const scope = this.#scope;
         if (node.type !== "doc") {
-            return evaluate(node, scope);
+            return receive(await evaluate(node, scope), this.#received);
         }
 
         const { source } = scope;
@@ -1029,29 +1155,35 @@ class FunctionContextImpl {
                   };
         const block = new BlockValue();
         await evaluateStatements(node.body, new Scope(block, scope, inner));
-        return block;
+        return receive(block, this.#received);
     }
 
     /**
      * @overload
-     * @param {string} specifier
+     * @param {string | MarkedValue} specifier
      * @returns {Promise<ImportedFile>}
      */
     /**
      * @overload
-     * @param {string} specifier
+     * @param {string | MarkedValue} specifier
      * @param {{ optional?: boolean }} opts
      * @returns {Promise<ImportedFile | undefined>}
      */
     /**
-     * @param {string} specifier
+     * @param {string | MarkedValue} specifier
      * @param {{ optional?: boolean }} [opts]
      * @returns {Promise<ImportedFile | undefined>}
      */
     async load(specifier, opts) {
         const { evaluator, source } = this.#scope;
         const file = await evaluator.loadFrom(specifier, source, this.node, opts?.optional);
-        return file && { block: freeze(file.block), exports: file.exports };
+        if (file === undefined) {
+            return undefined;
+        }
+
+        const block = freeze(file.block);
+        receive(block, this.#received);
+        return { block, exports: file.exports };
     }
 
     /**
@@ -1075,7 +1207,8 @@ class FunctionContextImpl {
             );
         }
 
-        this.#scope.source.exports.set(name, freeze(fromPlain(value)));
+        const item = markResult(convertItem(value), this.#received);
+        writeItem(this.#scope.source.exports, name, freezeItem(item));
     }
 
     /**
@@ -1093,7 +1226,7 @@ class FunctionContextImpl {
     /** @returns {ScopedContext} */
     scoped() {
         const scope = new Scope(new BlockValue(), this.#scope, this.#scope.source);
-        return Object.assign(new FunctionContextImpl(this.node, scope), {
+        return Object.assign(new FunctionContextImpl(this.node, scope, this.#received), {
             /**
              * @param {Statement[]} statements
              * @returns {Promise<void>}

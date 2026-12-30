@@ -43,6 +43,7 @@ describe("subpath exports", () => {
             "FloatValue",
             "default",
             "fromPlain",
+            "isSensitive",
             "toPlain",
             "typeOf",
             "version",
@@ -58,7 +59,7 @@ describe("subpath exports", () => {
             "typeDirective",
         ]);
         // The rest is what the root has, `allTypeDirectives`, and 26 modifiers.
-        expect(names).toHaveLength(6 + 7 + 1 + 26);
+        expect(names).toHaveLength(7 + 7 + 1 + 26);
         expect(Object.keys(await import("bconfjs/tooling"))).toStrictEqual([
             "Evaluator",
             "Lexer",

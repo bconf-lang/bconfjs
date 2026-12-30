@@ -1,4 +1,5 @@
 import type { Value } from "../eval/types.d.ts";
+import type { Item } from "../eval/values.js";
 import type { FindMismatchesOpts, Mismatch } from "./types.d.ts";
 
 export type { FindMismatchesOpts, Mismatch };
@@ -13,6 +14,10 @@ export type Check = {
      */
     isBranch?: boolean;
     opts: FindMismatchesOpts;
+    /** Whether there is anything sensitive in the value. */
+    hasMarks?: boolean;
+    /** The mark of the value that is checked, if it or something around it is sensitive. */
+    marked?: Item | undefined;
 };
 
 /** An entry in the data of a type. */

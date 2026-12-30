@@ -19,7 +19,7 @@ export {
     type as typeDirective,
 } from "./eval/directives.js";
 export * from "./eval/modifiers.js";
-export { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./eval/values.js";
+export { BlockValue, FloatValue, fromPlain, isSensitive, toPlain, typeOf } from "./eval/values.js";
 
 /** What the type system needs, to spread into the `directives` option. */
 export const allTypeDirectives = { type, schema, declare };

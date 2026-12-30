@@ -7,7 +7,7 @@ import type {
 } from "./diagnostics/types.d.ts";
 import type { DirectiveFn, EvaluatorOpts, ModifierFn, ResolvedObject } from "./eval/types.d.ts";
 
-export { BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./eval/values.js";
+export { BlockValue, FloatValue, fromPlain, isSensitive, toPlain, typeOf } from "./eval/values.js";
 export type * from "./public-types.d.ts";
 
 /**

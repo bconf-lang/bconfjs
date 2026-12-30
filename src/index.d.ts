@@ -5,6 +5,7 @@ export {
     BlockValue,
     FloatValue,
     fromPlain,
+    isSensitive,
     toPlain,
     typeOf,
 } from "./core.js";

@@ -13,10 +13,14 @@
 import { quoteLiteral } from "../diagnostics/utils.js";
 import {
     BlockValue,
+    MarkedValue,
     codePointLength,
     comparable,
     constrainedEqual,
+    hasMarks,
+    isSensitive,
     primitiveToString,
+    readItem,
     typeOf,
     unwrapFloat,
     writeValue,
@@ -61,7 +65,13 @@ export function describeMismatch({ kind, path, expected, found }) {
 export function findMismatch(value, type) {
     /** @type {Mismatch[]} */
     const found = [];
-    checkValue(value, type, null, { found, isFirstOnly: true, opts: {} });
+    checkValue(value, type, null, {
+        found,
+        isFirstOnly: true,
+        opts: {},
+        hasMarks: hasMarks(value),
+        marked: undefined,
+    });
     return found[0];
 }
 
@@ -100,7 +110,16 @@ function fail(check, kind, expected, found, ...path) {
  * @returns {boolean}
  */
 function failType(value, type, check) {
-    return check.isBranch || fail(check, "value", writeAllowed(type), writeValue(value));
+    return check.isBranch || fail(check, "value", writeAllowed(type), writeFound(value, check));
+}
+
+/**
+ * @param {Value} value
+ * @param {Check} check
+ * @returns {string}
+ */
+function writeFound(value, { marked = value }) {
+    return writeValue(marked);
 }
 
 /**
@@ -150,6 +169,7 @@ function checkValue(value, type, self, check) {
 /**
  * Checks a value inside another one.
  *
+ * @param {Value[] | BlockValue} container
  * @param {string | number} key Key or index of the value
  * @param {Value} value
  * @param {TypeValue} type
@@ -157,10 +177,17 @@ function checkValue(value, type, self, check) {
  * @param {Check} check
  * @returns {boolean}
  */
-function checkInside(key, value, type, self, check) {
-    const { found } = check;
+function checkInside(container, key, value, type, self, check) {
+    const { found, marked } = check;
+    const isMarked = check.hasMarks === true && isSensitive(container, key);
+    if (isMarked || marked !== undefined) {
+        check.marked = isMarked ? readItem(container, key) : new MarkedValue(value);
+    }
     const { length } = found;
     const isDone = checkValue(value, type, self, check);
+    if (check.marked !== marked) {
+        check.marked = marked;
+    }
     for (let index = length; index < found.length; index += 1) {
         found[index]?.path.unshift(key);
     }
@@ -219,7 +246,9 @@ function checkSimple(value, type, check) {
     if (allowed !== null && !allowed.has(comparable(value))) {
         // The values are read from the type, because the set has whole floats as integers.
         const expected = /** @type {Value[]} */ (type.get("values"));
-        return check.isBranch || fail(check, "value", writeAllowed(expected), writeValue(value));
+        return (
+            check.isBranch || fail(check, "value", writeAllowed(expected), writeFound(value, check))
+        );
     }
 
     if (isWithinLimits(value, type)) {
@@ -241,7 +270,7 @@ function checkSimple(value, type, check) {
     } else if (low === high) {
         expected = writeValue(min);
     }
-    return fail(check, "value", expected, writeValue(value));
+    return fail(check, "value", expected, writeFound(value, check));
 }
 
 /**
@@ -272,7 +301,7 @@ function checkUnion(value, type, self, check) {
     const expected = hasKindOf(type, value)
         ? "a value that matches one of the types"
         : writeAllowed(type);
-    return fail(check, "value", expected, writeValue(value));
+    return fail(check, "value", expected, writeFound(value, check));
 }
 
 /**
@@ -409,7 +438,7 @@ function checkArray(array, type, self, check) {
         // An item can be further along than it seems if others are missing.
         const listed = items[index];
         const itemType = listed === undefined ? contents : isWhole ? listed : null;
-        if (itemType !== null && checkInside(index, item, itemType, self, check)) {
+        if (itemType !== null && checkInside(array, index, item, itemType, self, check)) {
             return true;
         }
     }
@@ -422,7 +451,16 @@ function checkArray(array, type, self, check) {
             if ((key !== null && typeof key === "object") || isUnknown?.(item)) {
                 continue;
             }
-            if (seen.has(key) && fail(check, "duplicate", "nothing", writeValue(item), index)) {
+            if (
+                seen.has(key) &&
+                fail(
+                    check,
+                    "duplicate",
+                    "nothing",
+                    writeValue(readItem(array, index) ?? item),
+                    index,
+                )
+            ) {
                 return true;
             }
             seen.add(key);
@@ -467,7 +505,7 @@ function checkBlock(block, type, check) {
         // Most keys are listed, so they do not go through `findKeyTypes`, which makes an array.
         const listedType = listed.get(name);
         if (listedType !== undefined) {
-            if (checkInside(name, value, listedType, type, check)) {
+            if (checkInside(block, name, value, listedType, type, check)) {
                 return true;
             }
             continue;
@@ -475,7 +513,7 @@ function checkBlock(block, type, check) {
 
         const keyTypes = findKeyTypes(type, name);
         for (const keyType of keyTypes) {
-            if (checkInside(name, value, keyType, type, check)) {
+            if (checkInside(block, name, value, keyType, type, check)) {
                 return true;
             }
         }

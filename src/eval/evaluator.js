@@ -60,8 +60,10 @@ import {
     hasOwnMarks,
     own,
     isFrozen,
+    join,
     primitiveToString,
     readItem,
+    readKey,
     shownText,
     toPlain,
     typeOf,
@@ -397,7 +399,7 @@ async function evaluateStatements(statements, scope) {
 
                 const frozen = freeze(value);
                 for (const name of frozen.keys()) {
-                    writeItem(block, name, readItem(item, name, frozen) ?? null);
+                    writeItem(block, readKey(item, name), readItem(item, name, frozen) ?? null);
                 }
                 break;
             }
@@ -538,22 +540,19 @@ async function evaluateList(nodes, scope) {
 /**
  * @param {StringLiteralNode} node
  * @param {Scope} scope
- * @returns {Promise<Item>}
+ * @returns {Promise<string | MarkedValue>}
  */
 async function evaluateString(node, scope) {
+    /** @type {string | MarkedValue} */
     let text = "";
-    /** @type {string | null} The same text as a message shows it, if a part is sensitive */
-    let shown = null;
 
     for (const chunk of node.chunks) {
         switch (chunk.type) {
             case "textChunk":
-                text += chunk.text;
-                shown = shown === null ? null : shown + chunk.text;
+                text = join(text, chunk.text);
                 break;
             case "escapeSequenceChunk":
-                text += chunk.value;
-                shown = shown === null ? null : shown + chunk.value;
+                text = join(text, chunk.value);
                 break;
             case "embeddedValueChunk": {
                 let value = evaluate(chunk.value, scope);
@@ -561,16 +560,11 @@ async function evaluateString(node, scope) {
                     value = await value;
                 }
 
-                const embedded = primitiveToString(unmark(value));
-                if (embedded === undefined) {
+                if (primitiveToString(unmark(value)) === undefined) {
                     const expected = "`string | number | boolean | null`";
                     throw typeMismatch(chunk, expected, value, scope);
                 }
-
-                if (shown !== null || value instanceof MarkedValue) {
-                    shown = (shown ?? text) + shownText(value);
-                }
-                text += embedded;
+                text = join(text, value);
                 break;
             }
             case "badExpression":
@@ -578,7 +572,7 @@ async function evaluateString(node, scope) {
         }
     }
 
-    return shown === null ? text : new MarkedValue(text, true, shown);
+    return text;
 }
 
 /**
@@ -758,13 +752,13 @@ async function resolveQuotedKeys(segments, scope) {
             throw invalidNode(segment, scope);
         }
 
-        const item = await evaluateString(segment, scope);
-        const name = /** @type {string} */ (unmark(item));
+        const key = await evaluateString(segment, scope);
+        const name = /** @type {string} */ (unmark(key));
         if (name === "") {
             throw scope.error("eval.invalid-key", "A key cannot be an empty string", segment);
         }
 
-        path.push({ type: "identifier", name, shown: shownText(item), start: segment.start });
+        path.push({ type: "identifier", name, key, start: segment.start });
     }
 
     return path;
@@ -839,7 +833,7 @@ function writeSegment(container, segment, item, scope) {
         container.variables ??= new Map();
         writeItem(container.variables, segment.name, item);
     } else if (segment.type === "identifier") {
-        writeItem(container, segment.name, item);
+        writeItem(container, segment.key ?? segment.name, item);
     }
 }
 
@@ -953,7 +947,10 @@ function missing(value, segment, scope) {
         );
     }
 
-    const name = "shown" in segment ? segment.shown : segment.name;
+    const name =
+        segment.type === "identifier" && segment.key !== undefined
+            ? shownText(segment.key)
+            : segment.name;
     const kind = segment.type === "variableKey" ? "variable" : "key";
     if (!(value instanceof BlockValue)) {
         const reason = `Cannot read ${kind} ${quoteLiteral(name)} of \`${typeOf(value)}\``;

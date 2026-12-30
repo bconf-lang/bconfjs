@@ -29,7 +29,7 @@ import {
     writeLiteral,
     writeValue,
 } from "../eval/values.js";
-import { findMismatch, isOfKind, writeAllowed } from "./check.js";
+import { findMismatch, isOfKind, pathPart, writeAllowed } from "./check.js";
 
 /** Thrown for data that is not a valid type. */
 export class InvalidType extends Error {
@@ -62,7 +62,7 @@ function readAt(read, outer, key) {
         return read(readItem(outer, key) ?? null);
     } catch (error) {
         if (error instanceof InvalidType) {
-            error.mismatch.path.unshift(key);
+            error.mismatch.path.unshift(pathPart(outer, key));
         }
         throw error;
     }
@@ -452,7 +452,8 @@ function readEntries(outer, block, shape, result) {
     for (const name of block.keys()) {
         const entry = shape.get(name);
         if (entry === undefined) {
-            throw new InvalidType("unknown", "nothing", writeValue(readItem(outer, name)), name);
+            const found = writeValue(readItem(outer, name));
+            throw new InvalidType("unknown", "nothing", found, pathPart(outer, name));
         }
 
         const kept = readAt(entry.read, outer, name);

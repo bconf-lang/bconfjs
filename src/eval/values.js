@@ -1,4 +1,5 @@
 /**
+ * @import {Mark} from "./internal.d.ts"
  * @import {
  *   ResolvedObject,
  *   ResolvedValue,
@@ -17,10 +18,7 @@ const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
  */
 const FROZEN = Symbol("frozen");
 
-/**
- * Set on an array or map that holds sensitive values, which are stored as they are: a map from the
- * key or index of each to the text a message shows instead, or to `null` to hide all of it.
- */
+/** Set on an array or map that holds sensitive values or keys: a map from the key or index of each. */
 const MARKS = Symbol("marks");
 
 /**
@@ -54,11 +52,19 @@ export function unmark(item) {
 }
 
 /**
+ * @param {unknown} item
+ * @returns {item is MarkedValue}
+ */
+function isHidden(item) {
+    return item instanceof MarkedValue && item.isSensitive;
+}
+
+/**
  * @param {object} container
- * @returns {Map<unknown, string | null> | undefined}
+ * @returns {Map<unknown, Mark> | undefined}
  */
 function marksOf(container) {
-    return /** @type {{ [MARKS]?: Map<unknown, string | null> }} */ (container)[MARKS];
+    return /** @type {{ [MARKS]?: Map<unknown, Mark> }} */ (container)[MARKS];
 }
 
 /**
@@ -70,7 +76,7 @@ function marksOf(container) {
 export function copyMarks(from, to) {
     const marks = marksOf(from);
     if (marks !== undefined) {
-        /** @type {{ [MARKS]?: Map<unknown, string | null> }} */ (to)[MARKS] = new Map(marks);
+        /** @type {{ [MARKS]?: Map<unknown, Mark> }} */ (to)[MARKS] = new Map(marks);
     }
     return to;
 }
@@ -83,7 +89,7 @@ export function copyMarks(from, to) {
  * @returns {boolean}
  */
 export function isSensitive(container, key) {
-    return marksOf(container)?.has(key) === true;
+    return marksOf(container)?.get(key)?.item !== undefined;
 }
 
 /**
@@ -105,11 +111,39 @@ export function readItem(outer, key, container = unmark(outer)) {
         return value;
     }
 
-    const shown = marks?.get(key);
-    if (shown !== undefined) {
-        return new MarkedValue(value, true, shown);
+    const item = marks?.get(key)?.item;
+    if (item !== undefined) {
+        return new MarkedValue(value, true, item.shown);
     }
-    return outer instanceof MarkedValue && outer.isSensitive ? new MarkedValue(value) : value;
+    return isHidden(outer) ? new MarkedValue(value) : value;
+}
+
+/**
+ * Returns a key with its mark. Every key in a sensitive value is sensitive.
+ *
+ * @param {Value | MarkedValue | Map<string, Value>} outer
+ * @param {string} key
+ * @returns {string | MarkedValue}
+ */
+export function readKey(outer, key) {
+    return (
+        marksOf(/** @type {object} */ (unmark(outer)))?.get(key)?.key ??
+        (isHidden(outer) ? new MarkedValue(key) : key)
+    );
+}
+
+/**
+ * Joins two primitives to a text. It is sensitive if one of them is, but shows the other one.
+ *
+ * @param {Value | MarkedValue} left
+ * @param {Value | MarkedValue} right
+ * @returns {string | MarkedValue}
+ */
+export function join(left, right) {
+    const text = `${primitiveToString(unmark(left))}${primitiveToString(unmark(right))}`;
+    return isHidden(left) || isHidden(right)
+        ? new MarkedValue(text, true, shownText(left) + shownText(right))
+        : text;
 }
 
 /**
@@ -128,26 +162,29 @@ export function collect(items) {
 }
 
 /**
- * Stores a value, and its mark next to it.
+ * Stores a value, and the marks of it and its key next to it.
  *
  * @param {Value[] | Map<string, Value>} container
- * @param {string | number} key
+ * @param {string | number | MarkedValue} keyItem
  * @param {Value | MarkedValue} item
  * @returns {void}
  */
-export function writeItem(container, key, item) {
-    const isMarked = item instanceof MarkedValue;
-    const value = isMarked ? item.value : item;
+export function writeItem(container, keyItem, item) {
+    const key = unmark(keyItem);
+    const value = unmark(item);
     if (Array.isArray(container)) {
         container[/** @type {number} */ (key)] = value;
     } else {
         container.set(/** @type {string} */ (key), value);
     }
 
-    if (isMarked && item.isSensitive) {
-        const holder = /** @type {{ [MARKS]?: Map<unknown, string | null> }} */ (container);
+    if (isHidden(item) || isHidden(keyItem)) {
+        const holder = /** @type {{ [MARKS]?: Map<unknown, Mark> }} */ (container);
         holder[MARKS] ??= new Map();
-        holder[MARKS].set(key, item.shown);
+        holder[MARKS].set(key, {
+            item: isHidden(item) ? item : undefined,
+            key: isHidden(keyItem) ? keyItem : undefined,
+        });
     } else {
         marksOf(container)?.delete(key);
     }
@@ -245,7 +282,7 @@ export class FloatValue {
 export class BlockValue extends Map {
     /** @type {Map<string, Value> | null} */ variables;
     /** @type {false | "plain" | "sensitive"} */ [FROZEN] = false;
-    /** @type {Map<unknown, string | null> | undefined} */ [MARKS] = undefined;
+    /** @type {Map<unknown, Mark> | undefined} */ [MARKS] = undefined;
 
     /**
      * @param {Iterable<readonly [string, Value]> | null} [entries]
@@ -540,7 +577,8 @@ function convertContainer(value, path, parents) {
                 throw unsupported(path, "an empty key");
             }
             const entryPath = path === "" ? key : `${path}.${key}`;
-            writeItem(target, key, convertItem(entry, entryPath, parents));
+            const keyItem = entries === target ? readKey(target, key) : key;
+            writeItem(target, keyItem, convertItem(entry, entryPath, parents));
         }
     };
 
@@ -606,7 +644,7 @@ function hideText(text) {
  */
 export function shownText(item) {
     const text = primitiveToString(unmark(item) ?? null) ?? "";
-    return item instanceof MarkedValue && item.isSensitive ? (item.shown ?? hideText(text)) : text;
+    return isHidden(item) ? (item.shown ?? hideText(text)) : text;
 }
 
 /**

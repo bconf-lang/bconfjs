@@ -29,6 +29,7 @@ import {
     MarkedValue,
     copyMarks,
     readItem,
+    readKey,
     shownText,
     unmark,
     writeValue,
@@ -72,7 +73,11 @@ async function readOption(ctx, index, node, option, type) {
 
     for (const [name, value] of values) {
         if (name !== option) {
-            invalidArgument(ctx, `Unknown option ${quoteLiteral(name)}`, findEntry(node, name));
+            invalidArgument(
+                ctx,
+                `Unknown option ${quoteLiteral(shownText(readKey(item, name)))}`,
+                findEntry(node, name),
+            );
         }
 
         if (typeof value !== type) {

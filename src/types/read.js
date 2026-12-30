@@ -4,7 +4,10 @@
  *   FunctionContext,
  *   Value
  * } from "../eval/types.d.ts"
- * @import {Item} from "../eval/values.js"
+ * @import {
+ *   Item,
+ *   MarkedValue
+ * } from "../eval/values.js"
  * @import {
  *   ArrayLiteralNode,
  *   BlockLiteralNode,
@@ -24,8 +27,12 @@ import { quoteLiteral } from "../diagnostics/utils.js";
 import { describeNode, findEntry } from "../eval/arguments.js";
 import {
     BlockValue,
+    collect,
+    join,
     primitiveToString,
     readItem,
+    readKey,
+    shownText,
     unmark,
     writeItem,
     writeValue,
@@ -88,7 +95,7 @@ async function readDetails(base, args, at, ctx) {
         }
         for (const name of details.keys()) {
             if (!shape?.get(name)?.isDetail) {
-                const reason = `Unknown detail ${quoteLiteral(name)} of ${writeAllowed(base)}`;
+                const reason = `Unknown detail ${quoteLiteral(shownText(readKey(item, name)))} of ${writeAllowed(base)}`;
                 return invalidType(reason, findEntry(second, name), ctx);
             }
             writeItem(result, name, readItem(item, name) ?? null);
@@ -333,7 +340,7 @@ async function readBlock(node, ctx) {
         if (statement.type === "spread") {
             const source = await readSpread(statement.source, "block", ctx);
             for (const [name, type] of source.listed) {
-                keys.set(name, type);
+                writeItem(keys, readKey(source.listed, name), type);
                 optional.delete(name);
             }
             for (const name of source.optional) {
@@ -371,10 +378,15 @@ async function readBlock(node, ctx) {
             return invalidType(`Expected a key with a type, found ${found}`, statement, ctx);
         }
 
-        const parts = key.type === "identifier" ? [key.name] : await readKey(key, ctx);
-        const [name] = parts;
+        const parts = key.type === "identifier" ? [key.name] : await readParts(key, ctx);
+        const [first = ""] = parts;
+        const name = unmark(first);
         if (parts.length === 1 && typeof name === "string") {
-            keys.set(name, await readExpression(value, ctx));
+            writeItem(
+                keys,
+                /** @type {string | MarkedValue} */ (first),
+                await readExpression(value, ctx),
+            );
             if (op === "?=") {
                 optional.add(name);
             } else {
@@ -388,7 +400,7 @@ async function readBlock(node, ctx) {
         }
         setPattern(
             new BlockValue([
-                ["key", parts],
+                ["key", collect(parts)],
                 ["type", await readExpression(value, ctx)],
             ]),
         );
@@ -398,7 +410,7 @@ async function readBlock(node, ctx) {
         new BlockValue([
             ["kind", "block"],
             ["keys", keys],
-            ["optional", [...optional]],
+            ["optional", collect(Array.from(optional, (name) => readKey(keys, name)))],
             ["patterns", patterns],
             ["contents", contents],
         ]),
@@ -410,11 +422,10 @@ async function readBlock(node, ctx) {
  *
  * @param {StringLiteralNode} node
  * @param {FunctionContext} ctx
- * @returns {Promise<(string | TypeValue)[]>} Its texts and types, or only one text if it is not a
- *   pattern
+ * @returns {Promise<Item[]>} Its texts and types, or only one text if it is not a pattern
  */
-async function readKey(node, ctx) {
-    /** @type {(string | TypeValue)[]} */
+async function readParts(node, ctx) {
+    /** @type {Item[]} */
     const parts = [];
     for (const chunk of node.chunks) {
         /** @type {Item} */
@@ -445,10 +456,10 @@ async function readKey(node, ctx) {
         }
 
         const previous = parts.at(-1);
-        if (typeof previous === "string") {
-            parts[parts.length - 1] = previous + text;
+        if (previous !== undefined && typeof unmark(previous) === "string") {
+            parts[parts.length - 1] = join(previous, part);
         } else if (text !== "") {
-            parts.push(text);
+            parts.push(join("", part));
         }
     }
 

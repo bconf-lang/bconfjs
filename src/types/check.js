@@ -18,6 +18,7 @@ import {
     comparable,
     constrainedEqual,
     readItem,
+    readKey,
     shownText,
     typeOf,
     unmark,
@@ -152,6 +153,17 @@ function checkValue(item, type, self, check) {
 }
 
 /**
+ * A key as a message shows it in a path.
+ *
+ * @param {Item | ReadonlyMap<string, Value>} outer
+ * @param {string | number} key
+ * @returns {string | number}
+ */
+export function pathPart(outer, key) {
+    return typeof key === "number" ? key : shownText(readKey(outer, key));
+}
+
+/**
  * Checks a value inside another one.
  *
  * @param {Item} outer An array or block
@@ -166,7 +178,7 @@ function checkInside(outer, key, type, self, check) {
     const { length } = found;
     const isDone = checkValue(readItem(outer, key) ?? null, type, self, check);
     for (let index = length; index < found.length; index += 1) {
-        found[index]?.path.unshift(key);
+        found[index]?.path.unshift(pathPart(outer, key));
     }
     return isDone;
 }
@@ -470,7 +482,14 @@ function checkBlock(outer, block, type, check) {
             const required = block.has(name) ? undefined : listed.get(name);
             if (
                 required &&
-                (check.isBranch || fail(check, "missing", writeAllowed(required), "nothing", name))
+                (check.isBranch ||
+                    fail(
+                        check,
+                        "missing",
+                        writeAllowed(required),
+                        "nothing",
+                        pathPart(listed, name),
+                    ))
             ) {
                 return true;
             }
@@ -511,7 +530,13 @@ function checkBlock(outer, block, type, check) {
         if (
             isStrict &&
             keyTypes.length === 0 &&
-            fail(check, "unknown", "nothing", writeValue(readItem(outer, name)), name)
+            fail(
+                check,
+                "unknown",
+                "nothing",
+                writeValue(readItem(outer, name)),
+                pathPart(outer, name),
+            )
         ) {
             return true;
         }

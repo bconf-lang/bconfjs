@@ -1131,6 +1131,12 @@ describe("Custom function context", () => {
                 '@schema { a = @type type }\na = { kind = env("KEY") }',
                 'Expected a kind of type for `a.kind`, found `"sk-**********"`',
             ],
+            [
+                '@schema { a = @type block :: (@type int) }\n$b = { "${env("KEY")}" = "x" }\na = { ...$b }',
+                'Expected `int` for `a.sk-**********`, found `"x"`',
+            ],
+            ['@schema { "${env("KEY")}" = 1 }', "Missing key `sk-**********` of type `1`"],
+            ['a = @type int : { "${env("KEY")}" = 1 }', "Unknown detail `sk-**********` of `int`"],
         ])("hides them in %j", async (source, reason) => {
             const fails = (specifier: string): never => {
                 throw new Error(`No ${specifier}`);

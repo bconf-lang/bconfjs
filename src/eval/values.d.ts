@@ -88,9 +88,18 @@ export declare function readItem(
 /** @internal */
 export declare function writeItem(
     container: Value[] | Map<string, Value>,
-    key: string | number,
+    key: string | number | MarkedValue,
     item: Item,
 ): void;
+
+/** @internal */
+export declare function readKey(
+    outer: Item | ReadonlyMap<string, Value>,
+    key: string,
+): string | MarkedValue;
+
+/** @internal */
+export declare function join(left: Item, right: Item): string | MarkedValue;
 
 /** @internal */
 export declare function collect(items: Item[]): Value[];

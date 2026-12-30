@@ -2,7 +2,7 @@ import type { IdentifierNode, IndexKeyComponent, VariableKeyComponent } from "..
 import type { SourceLocation } from "../diagnostics/types.d.ts";
 import type { Evaluator } from "./evaluator.js";
 import type { MaybePromise, Value } from "./types.d.ts";
-import type { BlockValue, FloatValue } from "./values.js";
+import type { BlockValue, FloatValue, MarkedValue } from "./values.js";
 
 /** State shared by every file, import and custom document of one evaluation. */
 export type Session = {
@@ -35,13 +35,12 @@ export type Received = {
     hasParts: boolean;
 };
 
-/**
- * A key path segment whose name is known. Quoted keys are evaluated to an identifier, with the name
- * that messages show.
- */
+/** What is sensitive of an entry: its value, its key, or both. */
+export type Mark = { item: MarkedValue | undefined; key: MarkedValue | undefined };
+
+/** A key path segment whose name is known. Quoted keys are evaluated to an identifier. */
 export type PathSegment =
-    | (IdentifierNode & { shown: string })
-    | IdentifierNode
+    | (IdentifierNode & { key?: string | MarkedValue })
     | VariableKeyComponent
     | IndexKeyComponent;
 

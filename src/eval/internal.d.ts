@@ -1,3 +1,4 @@
+import type { Masking } from "./masking.js";
 import type { IdentifierNode, IndexKeyComponent, VariableKeyComponent } from "../parser/ast.d.ts";
 import type { SourceLocation } from "../diagnostics/types.d.ts";
 import type { Evaluator } from "./evaluator.js";
@@ -9,8 +10,7 @@ export type Session = {
     evaluator: Evaluator;
     /** Callbacks to run after evaluation finishes. */
     after: (() => MaybePromise<void>)[];
-    /** Text that messages must not show. */
-    secrets: Set<string>;
+    masking: Masking;
 };
 
 /**

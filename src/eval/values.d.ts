@@ -62,7 +62,7 @@ export declare function freeze<T extends Value>(value: T): T;
 export declare function own<T extends Value[] | BlockValue>(container: T): T;
 
 /** @internal */
-export declare function primitiveToString(value: Value): string | undefined;
+export declare function primitiveToString(value: unknown): string | undefined;
 
 /** @internal */
 export declare function describeValue(value: Value): string;

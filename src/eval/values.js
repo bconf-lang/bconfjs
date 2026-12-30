@@ -356,7 +356,7 @@ function unsupported(path, found) {
  * The text of a primitive value when it is embedded in a string, or `undefined` when the value is
  * not a primitive.
  *
- * @param {Value} value
+ * @param {unknown} value
  * @returns {string | undefined}
  */
 export function primitiveToString(value) {

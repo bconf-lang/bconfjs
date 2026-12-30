@@ -46,6 +46,7 @@ import { LineIndex } from "../diagnostics/lines.js";
 import { quoteLiteral } from "../diagnostics/utils.js";
 import { literalType } from "../lexer/literals.js";
 import { parseDocument, parseKeyPath } from "../parser/parser.js";
+import { Masking } from "./masking.js";
 import {
     FloatValue,
     BlockValue,
@@ -138,7 +139,7 @@ export class Evaluator {
          * @returns {BconfError}
          */
         const failure = (code, reason, cause) =>
-            createError(session, code, reason, {
+            new BconfError(code, session.masking.hide(reason), {
                 loc: node && locate(node.start),
                 filename,
                 cause,
@@ -174,9 +175,11 @@ export class Evaluator {
             }
 
             const place = filename ? ` from ${quoteLiteral(filename)}` : "";
+            const reason = `Failed to load ${quoteLiteral(specifier)}${place}`;
             throw failure(
                 "eval.file-load-failed",
-                `Failed to load ${quoteLiteral(specifier)}${place}: ${messageOf(error)}`,
+                // The loader's message can have the specifier in it, and is still in the cause.
+                session.masking.has(specifier) ? reason : `${reason}: ${messageOf(error)}`,
                 error,
             );
         }
@@ -190,8 +193,8 @@ export class Evaluator {
 
         const chain = [...outer, file.id];
         if (outer.includes(file.id)) {
-            const reason = `Circular file evaluation: ${chain.join(" -> ")}`;
-            throw createError(session, "eval.circular-file", reason, { filename: file.id });
+            const reason = `Circular file evaluation: ${chain.map((id) => session.masking.show(id)).join(" -> ")}`;
+            throw new BconfError("eval.circular-file", reason, { filename: file.id });
         }
 
         let document = this.#documents.get(file.id);
@@ -205,7 +208,7 @@ export class Evaluator {
 
     /** @returns {Session} */
     #createSession() {
-        return { evaluator: this, after: [], secrets: new Set() };
+        return { evaluator: this, after: [], masking: new Masking() };
     }
 }
 
@@ -272,83 +275,10 @@ async function finish({ filename, session }, evaluateEntry) {
     } catch (error) {
         throw error instanceof BconfError
             ? error
-            : createError(session, "eval.internal", `Evaluation failed: ${messageOf(error)}`, {
+            : new BconfError("eval.internal", `Evaluation failed: ${messageOf(error)}`, {
                   filename,
                   cause: error,
               });
-    }
-}
-
-/**
- * Creates an error that does not contain a secret.
- *
- * @param {Session} session
- * @param {ErrorCode} code
- * @param {string} reason
- * @param {NonNullable<ConstructorParameters<typeof BconfError>[2]>} opts
- * @returns {BconfError}
- */
-function createError(session, code, reason, opts) {
-    return new BconfError(code, hideSecrets(reason, session), {
-        ...opts,
-        // Logging an error also prints its cause.
-        cause: containsSecret(opts.cause, session) ? undefined : opts.cause,
-    });
-}
-
-/**
- * @param {unknown} error
- * @param {Session} session
- * @returns {boolean}
- */
-function containsSecret(error, session) {
-    if (error === undefined || session.secrets.size === 0) {
-        return false;
-    }
-
-    const message = messageOf(error);
-    return (
-        hideSecrets(message, session) !== message ||
-        (error instanceof Error && containsSecret(error.cause, session))
-    );
-}
-
-/**
- * Replaces every secret in a message. A short one is only replaced where it is a whole word, so
- * that `prod` does not hide a part of `production`.
- *
- * @param {string} message
- * @param {Session} session
- * @returns {string}
- */
-function hideSecrets(message, { secrets }) {
-    if (secrets.size === 0) {
-        return message;
-    }
-
-    // The longest one comes first, because it can contain another one.
-    const sorted = Array.from(secrets);
-    sorted.sort((left, right) => right.length - left.length);
-    const patterns = sorted.map((secret) => {
-        const pattern = secret.replaceAll(/[\\^$.*+?()[\]{}|/]/g, String.raw`\$&`);
-        return secret.length < 8
-            ? String.raw`(?<![\p{L}\p{N}])${pattern}(?![\p{L}\p{N}])`
-            : pattern;
-    });
-    return message.replaceAll(new RegExp(patterns.join("|"), "gu"), "***");
-}
-
-/**
- * @param {string} text
- * @param {Session} session
- * @returns {void}
- */
-function addSecret(text, { secrets }) {
-    // These are no secrets, and hiding them would make other messages unclear.
-    if (text.length > 3 && text !== "true" && text !== "false") {
-        secrets.add(text);
-        // A message can have it with escapes.
-        secrets.add(quoteLiteral(text).slice(1, -1));
     }
 }
 
@@ -412,7 +342,7 @@ class Scope {
      */
     error(code, reason, node, opts) {
         const { filename, locate, session } = this.source;
-        return createError(session, code, reason, {
+        return new BconfError(code, session.masking.hide(reason), {
             ...opts,
             loc: locate(node.start),
             filename,
@@ -594,15 +524,20 @@ async function evaluateList(nodes, scope) {
  * @returns {Promise<string>}
  */
 async function evaluateString(node, scope) {
+    const { masking } = scope.source.session;
     let text = "";
+    // The same text as a message shows it.
+    let shown = "";
 
     for (const chunk of node.chunks) {
         switch (chunk.type) {
             case "textChunk":
                 text += chunk.text;
+                shown += chunk.text;
                 break;
             case "escapeSequenceChunk":
                 text += chunk.value;
+                shown += chunk.value;
                 break;
             case "embeddedValueChunk": {
                 let value = evaluate(chunk.value, scope);
@@ -616,6 +551,7 @@ async function evaluateString(node, scope) {
                 }
 
                 text += embedded;
+                shown += masking.show(embedded);
                 break;
             }
             case "badExpression":
@@ -623,6 +559,7 @@ async function evaluateString(node, scope) {
         }
     }
 
+    masking.add(text, shown);
     return text;
 }
 
@@ -643,13 +580,12 @@ async function evaluateModifier(node, scope) {
     // `undefined` is only a result for directives.
     const result = /** @type {Value} */ (await call(modifier, args, node, scope));
 
-    // What a modifier makes out of a secret, such as `trim()`, is one too.
-    const { session } = scope.source;
-    if (
-        typeof result === "string" &&
-        args.some((arg) => typeof arg === "string" && hideSecrets(arg, session) !== arg)
-    ) {
-        addSecret(result, session);
+    // What a modifier makes out of a hidden value is hidden too.
+    const { masking } = scope.source.session;
+    if (name === "env" || args.some((arg) => masking.has(arg))) {
+        for (const value of Array.isArray(result) ? result : [result]) {
+            masking.addValue(value);
+        }
     }
     return result;
 }
@@ -658,7 +594,7 @@ async function evaluateModifier(node, scope) {
  * Calls a modifier or directive and converts its result. Anything it throws that is not a bconf
  * error is reported at the call.
  *
- * @template T
+ * @template {readonly unknown[]} T
  * @param {(args: T, ctx: FunctionContext) => unknown} run
  * @param {T} args
  * @param {ModifierNode | DirectiveNode} node
@@ -672,14 +608,19 @@ async function call(run, args, node, scope) {
         const result = await run(args, new FunctionContextImpl(node, scope));
         return result === undefined && isDirective ? undefined : fromPlain(result);
     } catch (error) {
-        throw error instanceof BconfError
-            ? error
-            : scope.error(
-                  "eval.function-failed",
-                  `${isDirective ? "Directive" : "Modifier"} ${quoteLiteral(node.name)} failed: ${messageOf(error)}`,
-                  node,
-                  { cause: error },
-              );
+        if (error instanceof BconfError) {
+            throw error;
+        }
+
+        const { masking } = scope.source.session;
+        const reason = `${isDirective ? "Directive" : "Modifier"} ${quoteLiteral(node.name)} failed`;
+        throw scope.error(
+            "eval.function-failed",
+            // The message can have an argument in it, and is still in the cause.
+            args.some((arg) => masking.has(arg)) ? reason : `${reason}: ${messageOf(error)}`,
+            node,
+            { cause: error },
+        );
     }
 }
 
@@ -1150,16 +1091,9 @@ class FunctionContextImpl {
      */
     warn(message) {
         const { evaluator, source } = this.#scope;
-        const reason = hideSecrets(message, source.session);
-        evaluator.logger?.warn?.(formatReason(reason, this.loc, source.filename));
-    }
-
-    /**
-     * @param {string} text
-     * @returns {void}
-     */
-    mask(text) {
-        addSecret(text, this.#scope.source.session);
+        evaluator.logger?.warn?.(
+            formatReason(source.session.masking.hide(message), this.loc, source.filename),
+        );
     }
 
     /**

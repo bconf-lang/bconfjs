@@ -1037,9 +1037,8 @@ describe("Custom function context", () => {
 
     describe("sensitive values", () => {
         const env = { KEY: "sk-live-12345", PIN: "4815162342" };
-        const loadFile = (): LoadedFile => ({
-            id: "db.bconf",
-            source: '@export { $key = env("KEY") }\npass = env("KEY")\nname = "db"',
+        const loadFile = makeLoader({
+            "db.bconf": '@export { $key = env("KEY") }\npass = env("KEY")\nname = "db"',
         });
         const modifiers: Record<string, ModifierFn> = {
             get: ([source, name]) => (source as BlockValue).get(name as string) ?? null,
@@ -1147,12 +1146,7 @@ describe("Custom function context", () => {
             ['@schema { "${env("KEY")}" = 1 }', "Missing key `sk-**********` of type `1`"],
             ['a = @type int : { "${env("KEY")}" = 1 }', "Unknown detail `sk-**********` of `int`"],
         ])("hides them in %j", async (source, reason) => {
-            const fails = (specifier: string): never => {
-                throw new Error(`No ${specifier}`);
-            };
-            const error = await getRejection(
-                evalSource(source, { env, directives, loadFile: fails }),
-            );
+            const error = await getRejection(evalSource(source, { env, directives, loadFile }));
             expect(error.reason).toBe(reason);
         });
 

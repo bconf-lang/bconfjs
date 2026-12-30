@@ -115,10 +115,12 @@ export function readItem(outer, key, container = unmark(outer)) {
  * @returns {string | MarkedValue}
  */
 export function readKey(outer, key) {
-    return (
-        marksOf(/** @type {object} */ (unmark(outer)))?.get(key)?.key ??
-        (isSensitive(outer) ? new MarkedValue(key) : key)
-    );
+    const container = /** @type {object} */ (unmark(outer));
+    const marked = marksOf(container)?.get(key)?.key;
+    if (marked !== undefined) {
+        return new MarkedValue(key, true, marked.shown);
+    }
+    return isSensitive(outer) ? new MarkedValue(key) : key;
 }
 
 /**

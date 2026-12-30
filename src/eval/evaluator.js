@@ -50,12 +50,13 @@ import { Masking } from "./masking.js";
 import {
     FloatValue,
     BlockValue,
-    describeValue,
     freeze,
     own,
     primitiveToString,
     toPlain,
     fromPlain,
+    typeOf,
+    writeValue,
 } from "./values.js";
 
 // `ignoreBOM` keeps a leading BOM so the lexer discards exactly one.
@@ -155,7 +156,7 @@ export class Evaluator {
         if (outer.length > this.#maxImportDepth) {
             throw failure(
                 "eval.too-deep",
-                `Imports are nested deeper than ${this.#maxImportDepth} files`,
+                `Imports are nested deeper than ${this.#maxImportDepth} file${this.#maxImportDepth === 1 ? "" : "s"}`,
             );
         }
 
@@ -174,8 +175,7 @@ export class Evaluator {
                 return undefined;
             }
 
-            const place = filename ? ` from ${quoteLiteral(filename)}` : "";
-            const reason = `Failed to load ${quoteLiteral(specifier)}${place}`;
+            const reason = `Cannot load ${quoteLiteral(specifier)}`;
             throw failure(
                 "eval.file-load-failed",
                 // The loader's message can have the specifier in it, and is still in the cause.
@@ -188,12 +188,14 @@ export class Evaluator {
         try {
             text = typeof file.source === "string" ? file.source : decoder.decode(file.source);
         } catch (error) {
-            throw failure("syntax.unexpected", "Invalid UTF-8", error);
+            const reason = `File ${quoteLiteral(specifier)} is not valid UTF-8`;
+            throw failure("syntax.unexpected", reason, error);
         }
 
         const chain = [...outer, file.id];
         if (outer.includes(file.id)) {
-            const reason = `Circular file evaluation: ${chain.map((id) => session.masking.show(id)).join(" -> ")}`;
+            const cycle = chain.slice(chain.indexOf(file.id)).map(quoteLiteral);
+            const reason = session.masking.hide(`Circular import: ${cycle.join(" -> ")}`);
             throw new BconfError("eval.circular-file", reason, { filename: file.id });
         }
 
@@ -382,7 +384,7 @@ async function evaluateStatements(statements, scope) {
             case "spread": {
                 const value = await evaluate(statement.source, scope);
                 if (!(value instanceof BlockValue)) {
-                    throw typeMismatch(statement.source, "Spread source", "a block", value, scope);
+                    throw typeMismatch(statement.source, "`block`", value, scope);
                 }
 
                 for (const [name, entry] of freeze(value)) {
@@ -459,14 +461,14 @@ function evaluateWord(node, scope) {
     if (type === "Integer" || type === "Float") {
         throw scope.error(
             "syntax.number-out-of-range",
-            `Numeric word ${quoteLiteral(node.text)} is out of range`,
+            `Number ${quoteLiteral(node.text)} is out of range`,
             node,
         );
     }
 
     throw scope.error(
         "eval.type-mismatch",
-        `Expected a value but found word ${quoteLiteral(node.text)}`,
+        `Expected a value, found word ${quoteLiteral(node.text)}`,
         node,
     );
 }
@@ -507,7 +509,7 @@ async function evaluateList(nodes, scope) {
         }
 
         if (!Array.isArray(value)) {
-            throw typeMismatch(node.source, "Spread source", "an array", value, scope);
+            throw typeMismatch(node.source, "`array`", value, scope);
         }
 
         for (const item of freeze(value)) {
@@ -547,7 +549,8 @@ async function evaluateString(node, scope) {
 
                 const embedded = primitiveToString(value);
                 if (embedded === undefined) {
-                    throw typeMismatch(chunk, "Embedded value", "a primitive value", value, scope);
+                    const expected = "`string | number | boolean | null`";
+                    throw typeMismatch(chunk, expected, value, scope);
                 }
 
                 text += embedded;
@@ -634,7 +637,7 @@ async function evaluateResolver(node, scope) {
         if (condition !== undefined) {
             const matches = await evaluate(condition, scope);
             if (typeof matches !== "boolean") {
-                throw typeMismatch(condition, "Resolver condition", "a boolean", matches, scope);
+                throw typeMismatch(condition, "`boolean`", matches, scope);
             }
 
             if (!matches) {
@@ -645,7 +648,7 @@ async function evaluateResolver(node, scope) {
         return evaluate(value, scope);
     }
 
-    throw scope.error("eval.resolver-no-match", "Resolver did not match any branch", node);
+    throw scope.error("eval.resolver-no-match", "Every condition is `false`", node);
 }
 
 /**
@@ -677,7 +680,7 @@ async function evaluateDirective(node, scope, statement = false) {
     if (value !== undefined && statement && !discardable) {
         throw scope.error(
             "eval.function-failed",
-            `Directive ${quoteLiteral(name)} must produce no result as a statement but produced ${describeValue(value)}`,
+            `The result of ${quoteLiteral(name)} is not used`,
             node,
         );
     }
@@ -717,11 +720,7 @@ async function resolveQuotedKeys(segments, scope) {
 
         const name = await evaluateString(segment, scope);
         if (name === "") {
-            throw scope.error(
-                "eval.invalid-key",
-                "Quoted key cannot resolve to an empty string",
-                segment,
-            );
+            throw scope.error("eval.invalid-key", "A key cannot be an empty string", segment);
         }
 
         path.push({ type: "identifier", name, start: segment.start });
@@ -899,41 +898,43 @@ function isPathSegment(segment) {
 function missing(value, segment, scope) {
     if (segment.type === "indexKey") {
         const { index } = segment;
-        return Array.isArray(value)
-            ? scope.error(
-                  "eval.undefined-key",
-                  `Array index ${index} is out of bounds for an array of length ${value.length}`,
-                  segment,
-              )
-            : typeMismatch(segment, `Value indexed with \`${index}\``, "an array", value, scope);
+        if (!Array.isArray(value)) {
+            const reason = `Cannot read item \`${index}\` of \`${typeOf(value)}\``;
+            return scope.error("eval.type-mismatch", reason, segment);
+        }
+        const items = value.length === 1 ? "item" : "items";
+        return scope.error(
+            "eval.undefined-key",
+            `Undefined item \`${index}\`: the array has ${value.length} ${items}`,
+            segment,
+        );
     }
 
     const { name } = segment;
+    const kind = segment.type === "variableKey" ? "variable" : "key";
     if (!(value instanceof BlockValue)) {
-        return typeMismatch(segment, `Value accessed with \`${name}\``, "a block", value, scope);
+        const reason = `Cannot read ${kind} ${quoteLiteral(name)} of \`${typeOf(value)}\``;
+        return scope.error("eval.type-mismatch", reason, segment);
     }
 
-    return segment.type === "variableKey"
-        ? scope.error(
-              "eval.undefined-variable",
-              `Undefined variable ${quoteLiteral(name)}`,
-              segment,
-          )
-        : scope.error("eval.undefined-key", `Undefined key ${quoteLiteral(name)}`, segment);
+    return scope.error(
+        kind === "variable" ? "eval.undefined-variable" : "eval.undefined-key",
+        `Undefined ${kind} ${quoteLiteral(name)}`,
+        segment,
+    );
 }
 
 /**
  * @param {{ start: number }} node
- * @param {string} subject
  * @param {string} expected
- * @param {Value} actual
+ * @param {Value} found
  * @param {Scope} scope
  * @returns {BconfError}
  */
-function typeMismatch(node, subject, expected, actual, scope) {
+function typeMismatch(node, expected, found, scope) {
     return scope.error(
         "eval.type-mismatch",
-        `${subject} must be ${expected} but found ${describeValue(actual)}`,
+        `Expected ${expected}, found ${writeValue(found)}`,
         node,
     );
 }
@@ -1019,8 +1020,7 @@ class FunctionContextImpl {
         try {
             ({ segments } = parseKeyPath(path));
         } catch (error) {
-            const reason = error instanceof BconfError ? error.reason : messageOf(error);
-            return this.fail(`Invalid key path ${quoteLiteral(path)}: ${reason}`, {
+            return this.fail(`Invalid key path ${quoteLiteral(path)}`, {
                 code: "eval.invalid-key",
                 cause: error,
             });
@@ -1104,7 +1104,7 @@ class FunctionContextImpl {
     export(name, value) {
         if (!name.startsWith("$")) {
             throw new TypeError(
-                `Expected an export name starting with \`$\` but found ${quoteLiteral(name)}`,
+                `Expected a name that starts with \`$\`, found ${quoteLiteral(name)}`,
             );
         }
 

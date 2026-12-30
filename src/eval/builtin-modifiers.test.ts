@@ -47,7 +47,7 @@ describe("Built-in modifiers", () => {
             ],
             [
                 "eval.invalid-key",
-                "Quoted key cannot resolve to an empty string",
+                "A key cannot be an empty string",
                 String.raw`$x = ""; value = ref("\"\${$x}\".a")`,
             ],
         ])("reports a failed embedded value at the call: %s", async (code, reason, source) => {
@@ -61,9 +61,7 @@ describe("Built-in modifiers", () => {
         test("reports an invalid key path at the call", async () => {
             const error = await getRejection(evalSource('x = 1\nvalue = defined("a..b")'));
             expect(error.code).toBe("eval.invalid-key");
-            expect(error.message).toBe(
-                "Invalid key path `a..b`: Expected a key but found `.` at 2:9",
-            );
+            expect(error.message).toBe("Invalid key path `a..b` at 2:9");
         });
     });
 
@@ -86,46 +84,38 @@ describe("Built-in modifiers", () => {
         });
 
         test.each([
-            [
-                "a string",
-                'a = int(env("KEY"))',
-                "Cannot convert string `sk-**********` to an integer",
-            ],
+            ["a string", 'a = int(env("KEY"))', 'Cannot convert `"sk-**********"` to `int`'],
             [
                 "only the variable in a longer string",
                 '$k = env("KEY")\n$auth = "Bearer ${$k}!"\na = int($auth)',
-                "Cannot convert string `Bearer sk-**********!` to an integer",
+                'Cannot convert `"Bearer sk-**********!"` to `int`',
             ],
-            [
-                "a number",
-                'a = not(int(env("PIN")))',
-                "not() argument 1 must be a boolean but found int (4***)",
-            ],
-            ["a short value", 'a = int(env("SHORT"))', "Cannot convert string `***` to an integer"],
+            ["a number", 'a = not(int(env("PIN")))', "Expected `boolean`, found `4***`"],
+            ["a short value", 'a = int(env("SHORT"))', 'Cannot convert `"***"` to `int`'],
             [
                 "a string with escapes",
                 'a = int(env("QUOTED"))',
-                'Cannot convert string `a"b**********` to an integer',
+                'Cannot convert `"a\\"b**********"` to `int`',
             ],
             [
                 "what a modifier makes out of it",
                 'a = int(upper(env("KEY")))',
-                "Cannot convert string `SK-**********` to an integer",
+                'Cannot convert `"SK-**********"` to `int`',
             ],
             [
                 "every item a modifier makes out of it",
                 '$parts = split(env("KEY"))\na = int($parts[1])',
-                "Cannot convert string `l***` to an integer",
+                'Cannot convert `"l***"` to `int`',
             ],
             [
                 "a schema error",
                 '@schema { a = @type int }\na = env("KEY")',
-                "Expected an integer at `a` but found string `sk-**********`",
+                'Expected `int` for `a`, found `"sk-**********"`',
             ],
             [
                 "a path, without the message of the loader",
                 '...@import "https://host/${env("KEY")}"',
-                "Failed to load `https://host/sk-**********`",
+                "Cannot load `https://host/sk-**********`",
             ],
             [
                 "an argument, without the message of the function",
@@ -179,12 +169,12 @@ describe("Built-in modifiers", () => {
         });
 
         test.each([
-            ["true", 'a = int(env("X"))', "Cannot convert string `true` to an integer"],
-            ["", 'a = int(env("X"))', "Cannot convert string `` to an integer"],
+            ["true", 'a = int(env("X"))', 'Cannot convert `"true"` to `int`'],
+            ["", 'a = int(env("X"))', 'Cannot convert `""` to `int`'],
             [
                 "prod",
                 '$x = env("X")\na = int("production")',
-                "Cannot convert string `production` to an integer",
+                'Cannot convert `"production"` to `int`',
             ],
         ])("does not hide text because of %j", async (value, source, reason) => {
             const error = await getRejection(evalSource(source, { env: { X: value } }));
@@ -218,32 +208,38 @@ describe("Built-in modifiers", () => {
 
     describe("coalesce()", () => {
         test("rejects when every argument is null", async () => {
-            await rejectSource("value = coalesce(null, null)", /non-null/);
+            await rejectSource("value = coalesce(null, null)", /Every argument is `null`/);
         });
     });
 
     describe("len()", () => {
         test("rejects invalid len arguments", async () => {
-            await rejectSource("value = len({})", /must be a string or array/);
+            await rejectSource("value = len({})", /Expected `string \| array`, found `block`/);
         });
     });
 
     describe("trim()", () => {
         test("rejects an invalid side", async () => {
-            await rejectSource('value = trim("x", "all")', /side must be/);
+            await rejectSource(
+                'value = trim("x", "all")',
+                /Expected `"start" \| "end" \| "both"`, found `"all"`/,
+            );
         });
     });
 
     describe("clamp()", () => {
         test("rejects a minimum above the maximum", async () => {
-            await rejectSource("value = clamp(5, 10, 1)", /min must be less than or equal to max/);
+            await rejectSource(
+                "value = clamp(5, 10, 1)",
+                /Expected a minimum of at most `1`, found `10`/,
+            );
         });
     });
 
     describe("Conversion errors", () => {
         test.each([
-            ['number(" 1")', "Cannot convert string ` 1` to a number"],
-            ["float([])", "Cannot convert an array to a float"],
+            ['number(" 1")', 'Cannot convert `" 1"` to `number`'],
+            ["float([])", "Cannot convert `array` to `float`"],
         ])("explains why %s fails", async (expression, reason) => {
             const error = await getRejection(evalSource(`value = ${expression}`));
 
@@ -280,17 +276,42 @@ describe("Built-in modifiers", () => {
 
     describe("Argument counts", () => {
         test.each([
-            ["value = len()", /expects 1/],
-            ["value = all()", /at least 1/],
-            ['value = trim("a", "b", "c")', /expects 1-2/],
-            ["value = not(true, false)", /expects 1/],
-            ["value = keys({}, {})", /expects 1/],
-            ["value = values()", /expects 1/],
-            ["value = entries()", /expects 1/],
-            ["value = lower()", /expects 1/],
-            ['value = upper("a", "b")', /expects 1/],
+            ["value = len()", /Expected 1 argument, found 0/],
+            ["value = all()", /Expected at least 1 argument, found 0/],
+            ['value = trim("a", "b", "c")', /Expected 1 or 2 arguments, found 3/],
+            ["value = not(true, false)", /Expected 1 argument, found 2/],
+            ["value = keys({}, {})", /Expected 1 argument, found 2/],
+            ["value = values()", /Expected 1 argument, found 0/],
+            ["value = entries()", /Expected 1 argument, found 0/],
+            ["value = lower()", /Expected 1 argument, found 0/],
+            ['value = upper("a", "b")', /Expected 1 argument, found 2/],
         ])("rejects invalid arity for %j", async (source, message) => {
             await rejectSource(source, message);
+        });
+    });
+
+    describe("Error positions", () => {
+        test.each([
+            ['gt(1, "a")', 'Expected `number`, found `"a"`', 'gt(1, "a")'.indexOf('"')],
+            ['contains("a", 1)', "Expected `string`, found `1`", 'contains("a", 1)'.indexOf("1")],
+            ["clamp(1, 5, 3)", "Expected a minimum of at most `3`, found `5`", 9],
+            ["int([])", "Cannot convert `array` to `int`", 4],
+            // A spread before the argument, or one that is it, hides where it is written.
+            ["gt(...[1], true)", "Expected `number`, found `true`", 0],
+            ["not(...[1])", "Expected `boolean`, found `1`", 0],
+        ])("reports %s at the argument", async (expression, reason, offset) => {
+            const error = await getRejection(evalSource(`v = ${expression}`));
+
+            expect(error.reason).toBe(reason);
+            expect(error.loc?.offset).toBe("v = ".length + offset);
+        });
+
+        test("cuts off a long string and writes an embedding as text", async () => {
+            const long = await getRejection(evalSource(`v = not("${"😀".repeat(201)}")`));
+            expect(long.reason).toBe(`Expected \`boolean\`, found \`"${"😀".repeat(200)}…"\``);
+
+            const embedding = await getRejection(evalSource("v = not('${a}`')"));
+            expect(embedding.reason).toBe('Expected `boolean`, found `"\\${a}\\`"`');
         });
     });
 });

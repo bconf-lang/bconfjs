@@ -147,7 +147,7 @@ Errors and warnings hide what comes from `env()`, because they often end up in l
 
 ```js
 await bconf.parse('port = int("id-${env("TOKEN")}")', { env: { TOKEN: "sk-1234567890" } });
-// BconfError: Cannot convert string `id-sk-**********` to an integer at 1:8
+// BconfError: Cannot convert `"id-sk-**********"` to `int` at 1:8
 ```
 
 - What a modifier returns is hidden too if one of its arguments is hidden.

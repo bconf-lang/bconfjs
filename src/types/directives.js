@@ -19,7 +19,7 @@ export { readType as typeDirective } from "./read.js";
 export async function schemaDirective(args, ctx) {
     const type = await readType(args, ctx);
     if (type.hasOpenSelf) {
-        const reason = "Expected `self` inside a block type but found it outside one";
+        const reason = "`self` can only be used inside a block type";
         invalidType(reason, args[0] ?? ctx.node, ctx);
     }
 

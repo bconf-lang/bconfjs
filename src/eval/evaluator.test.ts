@@ -97,7 +97,7 @@ describe("Loading files", () => {
 
         const invalid = await getRejection(evaluator.load("invalid"));
         expect(invalid.code).toBe("syntax.unexpected");
-        expect(invalid.reason).toBe("Invalid UTF-8");
+        expect(invalid.reason).toBe("File `invalid` is not valid UTF-8");
         expect(invalid.cause).toBeInstanceOf(TypeError);
     });
 
@@ -233,7 +233,7 @@ describe("Loading files", () => {
                 },
             },
             "eval.file-load-failed",
-            "Failed to load `./a`: nope",
+            "Cannot load `./a`: nope",
             undefined,
         ],
         [
@@ -245,7 +245,7 @@ describe("Loading files", () => {
                 },
             },
             "eval.file-load-failed",
-            "Failed to load `./a` from `/m`: nope",
+            "Cannot load `./a`: nope",
             "/m",
         ],
     ])(
@@ -266,7 +266,7 @@ describe("Loading files", () => {
         );
 
         expect(error.code).toBe("eval.file-load-failed");
-        expect(error.reason).toBe("Failed to load `./a`: nope");
+        expect(error.reason).toBe("Cannot load `./a`: nope");
     });
 });
 
@@ -473,7 +473,7 @@ describe("Circular files", () => {
         const error = await getRejection(evaluator.load("/a"));
 
         expect(error.code).toBe("eval.circular-file");
-        expect(error.message).toBe("Circular file evaluation: /a -> /b -> /a");
+        expect(error.message).toBe("Circular import: `/a` -> `/b` -> `/a`");
         expect(error.filename).toBe("/a");
     });
 
@@ -507,6 +507,12 @@ describe("Import depth", () => {
         expect(error.reason).toBe("Imports are nested deeper than 20 files");
         expect(error.loc).toMatchObject({ row: 2, col: 4 });
         expect(error.filename).toBe("/20");
+    });
+
+    test("writes a limit of one in the singular", async () => {
+        const opts = { loadFile: makeImportChain(2), maxImportDepth: 1 };
+        const { reason } = await getRejection(evalSource(main, opts));
+        expect(reason).toBe("Imports are nested deeper than 1 file");
     });
 
     test.each([0, 1, 2, 30])("can be set to %i", async (maxImportDepth) => {

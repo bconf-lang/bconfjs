@@ -11,33 +11,25 @@ function loc(
 
 describe("BconfError", () => {
     test("builds message, reason, and structured fields", () => {
-        const error = new BconfError(
-            "syntax.unexpected",
-            "Expected a value but found end of input",
-            {
-                loc: loc(8),
-                filename: "main.bconf",
-            },
-        );
+        const error = new BconfError("syntax.unexpected", "Expected a value, found end of input", {
+            loc: loc(8),
+            filename: "main.bconf",
+        });
 
         expect(error.name).toBe("BconfError");
         expect(error.code).toBe("syntax.unexpected");
-        expect(error.reason).toBe("Expected a value but found end of input");
-        expect(error.message).toBe("Expected a value but found end of input at main.bconf:1:9");
+        expect(error.reason).toBe("Expected a value, found end of input");
+        expect(error.message).toBe("Expected a value, found end of input at main.bconf:1:9");
         expect(error.loc).toStrictEqual(loc(8));
         expect(error.filename).toBe("main.bconf");
     });
 
     test("omits the filename when none is provided", () => {
-        const error = new BconfError(
-            "syntax.unexpected",
-            "Expected a value but found end of input",
-            {
-                loc: loc(4),
-            },
-        );
+        const error = new BconfError("syntax.unexpected", "Expected a value, found end of input", {
+            loc: loc(4),
+        });
 
-        expect(error.message).toBe("Expected a value but found end of input at 1:5");
+        expect(error.message).toBe("Expected a value, found end of input at 1:5");
     });
 
     test("preserves the cause", () => {
@@ -48,23 +40,19 @@ describe("BconfError", () => {
     });
 
     test("toDiagnostic returns serializable diagnostic fields", () => {
-        const related = [{ reason: "opened here", loc: loc(1) }];
-        const error = new BconfError(
-            "syntax.unclosed",
-            "Unclosed block: expected `}` before end of input",
-            {
-                loc: loc(5),
-                filename: "main.bconf",
-                related,
-            },
-        );
+        const related = [{ reason: "Opened here", loc: loc(1) }];
+        const error = new BconfError("syntax.unclosed", "Expected `}`, found end of input", {
+            loc: loc(5),
+            filename: "main.bconf",
+            related,
+        });
 
         const diagnostic = error.toDiagnostic();
 
         expect(diagnostic).toStrictEqual({
             severity: "error",
             code: "syntax.unclosed",
-            reason: "Unclosed block: expected `}` before end of input",
+            reason: "Expected `}`, found end of input",
             loc: loc(5),
             filename: "main.bconf",
             related,

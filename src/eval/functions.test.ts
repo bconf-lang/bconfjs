@@ -264,7 +264,7 @@ describe("Custom modifiers", () => {
         );
         expect(error.code).toBe("eval.function-failed");
         expect(error.reason).toBe(
-            "Modifier `bad` failed: Expected a value but found nothing at `[1]`",
+            "Modifier `bad` failed: Expected a value for `[1]`, found nothing",
         );
     });
 
@@ -276,7 +276,7 @@ describe("Custom modifiers", () => {
         );
         expect(error.code).toBe("eval.function-failed");
         expect(error.message).toBe(
-            "Modifier `echo` failed: Expected a value but found nothing at 1:9",
+            "Modifier `echo` failed: Expected a value, found nothing at 1:9",
         );
     });
 
@@ -740,9 +740,7 @@ describe("Custom directives", () => {
 
         const error = await getRejection(evalSource("@nil", { directives }));
         expect(error.code).toBe("eval.function-failed");
-        expect(error.reason).toBe(
-            "Directive `@nil` must produce no result as a statement but produced null",
-        );
+        expect(error.reason).toBe("The result of `@nil` is not used");
     });
 
     test("looks up directives as own properties only", async () => {
@@ -771,27 +769,25 @@ describe("Custom directives", () => {
                 );
                 expect(error.code).toBe("eval.function-failed");
                 expect(error.reason).toBe(
-                    "Directive `@probe` failed: Expected a value but found a function at `nested`",
+                    "Directive `@probe` failed: Expected a value for `nested`, found a function",
                 );
             },
         );
 
-        test.each<[string, Value, string]>([
-            ["a string", "text", "a string"],
-            ["an int", 1, "int (1)"],
-            ["a float", new FloatValue(1.5), "float (1.5)"],
-            ["a boolean", true, "boolean (true)"],
-            ["a null", null, "null"],
-            ["an array", [1], "an array"],
-            ["a block", new BlockValue(new Map([["key", 1]])), "a block"],
-        ])("rejects %s produced by a statement directive", async (label, result, produced) => {
+        test.each<[string, Value]>([
+            ["a string", "text"],
+            ["an int", 1],
+            ["a float", new FloatValue(1.5)],
+            ["a boolean", true],
+            ["a null", null],
+            ["an array", [1]],
+            ["a block", new BlockValue(new Map([["key", 1]]))],
+        ])("rejects %s produced by a statement directive", async (label, result) => {
             const error = await getRejection(
                 evalSource("@probe", { directives: { probe: () => result } }),
             );
             expect(error.code, label).toBe("eval.function-failed");
-            expect(error.reason, label).toBe(
-                `Directive \`@probe\` must produce no result as a statement but produced ${produced}`,
-            );
+            expect(error.reason, label).toBe("The result of `@probe` is not used");
         });
     });
 
@@ -820,9 +816,7 @@ describe("Custom directives", () => {
             );
 
             expect(error.code).toBe("eval.function-failed");
-            expect(error.reason).toBe(
-                "Directive `@probe` must produce no result as a statement but produced int (1)",
-            );
+            expect(error.reason).toBe("The result of `@probe` is not used");
         });
     });
 
@@ -970,7 +964,7 @@ describe("Word arguments", () => {
             );
 
             expect(error.code).toBe("eval.type-mismatch");
-            expect(error.reason).toBe(`Expected a value but found word \`${wordText}\``);
+            expect(error.reason).toBe(`Expected a value, found word \`${wordText}\``);
         },
     );
 
@@ -995,7 +989,7 @@ describe("Word arguments", () => {
             );
 
             expect(error.code).toBe("syntax.number-out-of-range");
-            expect(error.reason).toBe(`Numeric word \`${wordText}\` is out of range`);
+            expect(error.reason).toBe(`Number \`${wordText}\` is out of range`);
         },
     );
 });
@@ -1228,9 +1222,7 @@ describe("Custom function context", () => {
         );
 
         expect(error.code).toBe("eval.file-load-failed");
-        expect(error.reason).toBe(
-            "Failed to load `./missing.bconf` from `/dir/main.bconf`: disk failure",
-        );
+        expect(error.reason).toBe("Cannot load `./missing.bconf`: disk failure");
         expect(error.filename).toBe("/dir/main.bconf");
         expect(error.cause).toBeInstanceOf(Error);
     });
@@ -1250,8 +1242,8 @@ describe("Custom function context", () => {
     });
 
     test.each([
-        ["$bad", new Date(0), "Expected a value but found an instance of Date"],
-        ["bad", 1, "Expected an export name starting with `$` but found `bad`"],
+        ["$bad", new Date(0), "Expected a value, found an instance of `Date`"],
+        ["bad", 1, "Expected a name that starts with `$`, found `bad`"],
     ])("export rejects %j = %o at the call", async (name, value, reason) => {
         const error = await getRejection(
             evalSource("a = 1\nvalue = exportValue()", {
@@ -1407,7 +1399,7 @@ describe("Custom function context", () => {
             );
 
             expect(error.code).toBe("eval.invalid-key");
-            expect(error.reason).toBe("Invalid key path `x..y`: Expected a key but found `.`");
+            expect(error.reason).toBe("Invalid key path `x..y`");
         });
 
         test("works from a directive", async () => {

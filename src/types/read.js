@@ -19,10 +19,11 @@
 
 // Reads the types written in a document into the data that structure.js describes.
 
-import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
-import { BlockValue, describeValue, primitiveToString } from "../eval/values.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
+import { describeNode, findEntry } from "../eval/arguments.js";
+import { BlockValue, primitiveToString, writeValue } from "../eval/values.js";
 import { literalType } from "../lexer/literals.js";
-import { describeMismatch } from "./check.js";
+import { describeMismatch, writeAllowed } from "./check.js";
 import {
     BUILTIN_TYPES,
     InvalidType,
@@ -69,18 +70,16 @@ async function readDetails(base, args, at, ctx) {
     if (hasDetails) {
         // Most likely contents, which need `::` when there are no details.
         if (second === undefined || (second.type === "word" && second.value === null)) {
-            return wrongArgument("a block of details after `:`", second, ctx);
+            return wrongArgument("a block of details", second, ctx);
         }
 
         const details = await ctx.resolve(second);
         if (!(details instanceof BlockValue)) {
-            const reason = `Expected a block of details but found ${describeValue(details)}`;
-            return invalidType(reason, second, ctx);
+            return invalidType(`Expected \`block\`, found ${writeValue(details)}`, second, ctx);
         }
         for (const [name, value] of details) {
             if (!shape?.get(name)?.isDetail) {
-                const kind = quoteLiteral(base.kind);
-                const reason = `Expected a detail of ${kind} but found ${quoteLiteral(name)}`;
+                const reason = `Unknown detail ${quoteLiteral(name)} of ${writeAllowed(base)}`;
                 return invalidType(reason, findEntry(second, name), ctx);
             }
             result.set(name, value);
@@ -90,13 +89,12 @@ async function readDetails(base, args, at, ctx) {
     const separator = hasDetails ? args[2] : first;
     if (separator !== undefined) {
         if (hasDetails && !isWord(separator, ":")) {
-            return wrongArgument("`:` after the details", separator, ctx);
+            return wrongArgument("`:`", separator, ctx);
         }
 
         const contents = await readType(args.slice(hasDetails ? 3 : 1), ctx);
         if (!shape?.has("contents")) {
-            const kind = quoteLiteral(base.kind);
-            return invalidType(`Expected no contents for ${kind} but found some`, separator, ctx);
+            return invalidType(`${writeAllowed(base)} cannot have contents`, separator, ctx);
         }
         result.set("contents", contents);
     }
@@ -110,31 +108,6 @@ async function readDetails(base, args, at, ctx) {
  */
 function isWord(node, text) {
     return node?.type === "word" && node.text === text;
-}
-
-/**
- * Finds where a detail is written. One that comes from a variable or spread has no place of its
- * own.
- *
- * @param {Node | StringChunk} details
- * @param {string | number | undefined} name
- * @returns {{ start: number }}
- */
-function findEntry(details, name) {
-    /** @type {{ start: number }} */
-    let found = details;
-    for (const statement of details.type === "block" ? details.body : []) {
-        const [key, ...rest] = statement.type === "keyValue" ? statement.path.segments : [];
-        if (
-            statement.type === "keyValue" &&
-            key?.type === "identifier" &&
-            key.name === name &&
-            rest.length === 0
-        ) {
-            found = statement.value ?? statement;
-        }
-    }
-    return found;
 }
 
 /**
@@ -178,7 +151,7 @@ export function invalidType(reason, at, ctx) {
  */
 function wrongArgument(expected, found, ctx) {
     const actual = found === undefined ? "nothing" : describeNode(found);
-    return ctx.fail(`${ctx.node.name}: expected ${expected} but found ${actual}`, {
+    return ctx.fail(`Expected ${expected}, found ${actual}`, {
         code: "eval.invalid-argument",
         at: found ?? ctx.node,
     });
@@ -196,8 +169,7 @@ async function readExpression(node, ctx) {
         case "word": {
             const type = BUILTIN_TYPES.get(node.text);
             if (type === undefined && literalType(node.text) === undefined) {
-                const reason = `Expected the name of a built-in type but found ${describeNode(node)}`;
-                return invalidType(reason, node, ctx);
+                return invalidType(`Unknown type ${quoteLiteral(node.text)}`, node, ctx);
             }
             return type ?? toLiteral(await ctx.resolve(node));
         }
@@ -263,8 +235,7 @@ async function readUnion(node, ctx) {
     const types = [];
     for (const { condition, value } of node.branches) {
         if (condition !== undefined) {
-            const reason = "Expected a branch without a condition but found one with a condition";
-            return invalidType(reason, condition, ctx);
+            return invalidType("A union branch cannot have a condition", condition, ctx);
         }
         types.push(await readExpression(value, ctx));
     }
@@ -292,7 +263,7 @@ async function readArray(node, ctx) {
     let contents = null;
     for (const item of node.values) {
         if (contents !== null) {
-            const reason = "Expected nothing after a spread of a type with contents but found more";
+            const reason = "Nothing can follow a spread of a type with contents";
             return invalidType(reason, item, ctx);
         }
 
@@ -320,7 +291,7 @@ async function readSpread(node, kind, ctx) {
     const source = await readExpression(node, ctx);
     if (source.kind !== kind) {
         const found = quoteLiteral(source.kind);
-        return invalidType(`Expected a type of the kind \`${kind}\` but found ${found}`, node, ctx);
+        return invalidType(`Expected a type of kind \`${kind}\`, found ${found}`, node, ctx);
     }
     return source;
 }
@@ -384,16 +355,12 @@ async function readBlock(node, ctx) {
             !(key?.type === "identifier" || key?.type === "string")
         ) {
             const found =
-                path === null
-                    ? `a ${statement.type}`
+                statement.type === "directive"
+                    ? `directive ${quoteLiteral(statement.name)}`
                     : value === null
                       ? "a key without a type"
                       : "a key path";
-            return invalidType(
-                `Expected a single key and its type but found ${found}`,
-                statement,
-                ctx,
-            );
+            return invalidType(`Expected a key with a type, found ${found}`, statement, ctx);
         }
 
         const parts = key.type === "identifier" ? [key.name] : await readKey(key, ctx);
@@ -409,7 +376,7 @@ async function readBlock(node, ctx) {
         }
 
         if (op === "?=") {
-            invalidType("Expected `=` after a pattern key but found `?=`", statement, ctx);
+            invalidType("Expected `=`, found `?=`", statement, ctx);
         }
         setPattern(
             new BlockValue([
@@ -455,9 +422,7 @@ async function readKey(node, ctx) {
         if (part instanceof BlockValue) {
             const type = convertAt(toType, part, chunk, ctx);
             if (!onlyMatchesStrings(type)) {
-                const reason =
-                    "Expected a type that only matches strings in a key but found another";
-                return invalidType(reason, chunk, ctx);
+                return invalidType("A type in a key must only match strings", chunk, ctx);
             }
             parts.push(type);
             continue;
@@ -465,13 +430,10 @@ async function readKey(node, ctx) {
 
         const text = primitiveToString(part);
         if (text === undefined) {
-            return ctx.fail(
-                `Expected a type or primitive in a key but found ${describeValue(part)}`,
-                {
-                    code: "eval.type-mismatch",
-                    at: chunk,
-                },
-            );
+            return ctx.fail(`Expected a type or a primitive, found ${writeValue(part)}`, {
+                code: "eval.type-mismatch",
+                at: chunk,
+            });
         }
 
         const previous = parts.at(-1);
@@ -483,7 +445,7 @@ async function readKey(node, ctx) {
     }
 
     if (parts.length === 0) {
-        return ctx.fail("Quoted key cannot resolve to an empty string", {
+        return ctx.fail("A key cannot be an empty string", {
             code: "eval.invalid-key",
             at: node,
         });

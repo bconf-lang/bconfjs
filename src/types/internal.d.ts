@@ -4,7 +4,16 @@ import type { FindMismatchesOpts, Mismatch } from "./types.d.ts";
 export type { FindMismatchesOpts, Mismatch };
 
 /** The state of comparing one value with a type. */
-export type Check = { found: Mismatch[]; isFirstOnly: boolean; opts: FindMismatchesOpts };
+export type Check = {
+    found: Mismatch[];
+    isFirstOnly: boolean;
+    /**
+     * Whether a branch of a union is being tried. Only whether it matches is used then, so the
+     * texts that take the longest to write are left out.
+     */
+    isBranch?: boolean;
+    opts: FindMismatchesOpts;
+};
 
 /** An entry in the data of a type. */
 export type Entry = {

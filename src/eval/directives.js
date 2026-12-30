@@ -13,10 +13,17 @@
 
 // Every export is a built-in directive, with the name it has in bconf.
 
-import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
 import { isRemote } from "../loaders/remote.js";
-import { TYPE_NAMES, expectCount, invalidArgument, wrongType } from "./arguments.js";
-import { BlockValue, describeValue } from "./values.js";
+import {
+    argumentAt,
+    describeNode,
+    expectCount,
+    findEntry,
+    invalidArgument,
+    wrongType,
+} from "./arguments.js";
+import { BlockValue, writeValue } from "./values.js";
 
 /** Every way to write a bconf version that this implementation supports. */
 const SUPPORTED_VERSIONS = ["0.7", "0.7.0", "0.7.1"];
@@ -45,29 +52,22 @@ function wrongNode(ctx, index, expected, node) {
 async function readOption(ctx, index, node, option, type) {
     // No word is a block, and resolving one that is not a value fails with a less exact error.
     if (node === undefined || node.type === "word") {
-        return wrongNode(ctx, index, TYPE_NAMES.block, node);
+        return wrongNode(ctx, index, "`block`", node);
     }
 
     const values = await ctx.resolve(node);
     if (!(values instanceof BlockValue)) {
-        return wrongType(ctx, index, TYPE_NAMES.block, describeValue(values));
+        return wrongType(ctx, index, "`block`", writeValue(values));
     }
 
     for (const [name, value] of values) {
         if (name !== option) {
-            invalidArgument(
-                ctx,
-                `only the option \`${option}\` is valid but found ${quoteLiteral(name)}`,
-                node,
-            );
+            invalidArgument(ctx, `Unknown option ${quoteLiteral(name)}`, findEntry(node, name));
         }
 
         if (typeof value !== type) {
-            invalidArgument(
-                ctx,
-                `option \`${option}\` must be a ${type} but found ${describeValue(value)}`,
-                node,
-            );
+            const message = `Expected \`${type}\`, found ${writeValue(value)}`;
+            invalidArgument(ctx, message, findEntry(node, name));
         }
     }
 
@@ -79,12 +79,15 @@ export const bconf = async (args, ctx) => {
     expectCount(ctx, args, 1);
     const [options] = args;
     const version = await readOption(ctx, 0, options, "version", "string");
-    return typeof version !== "string" || SUPPORTED_VERSIONS.includes(version)
-        ? undefined
-        : ctx.fail(
-              `Unsupported bconf version ${quoteLiteral(version)}: supported versions are ${SUPPORTED_VERSIONS.map(quoteLiteral).join(", ")}`,
-              { code: "eval.unsupported-version", at: options ?? ctx.node },
-          );
+    if (typeof version !== "string" || SUPPORTED_VERSIONS.includes(version)) {
+        return undefined;
+    }
+
+    const supported = SUPPORTED_VERSIONS.map((each) => JSON.stringify(each)).join(" | ");
+    return ctx.fail(`Expected \`${supported}\`, found ${writeValue(version)}`, {
+        code: "eval.unsupported-version",
+        at: findEntry(options ?? ctx.node, "version"),
+    });
 };
 
 /** @type {DirectiveFn} */
@@ -92,12 +95,12 @@ const importDirective = async (args, ctx) => {
     expectCount(ctx, args, 1, 2);
     const [pathNode, options] = args;
     if (pathNode === undefined || pathNode.type === "word") {
-        return wrongNode(ctx, 0, "a string path", pathNode);
+        return wrongNode(ctx, 0, "`string`", pathNode);
     }
 
     const path = await ctx.resolve(pathNode);
     if (typeof path !== "string") {
-        return wrongType(ctx, 0, "a string path", describeValue(path));
+        return wrongType(ctx, 0, "`string`", writeValue(path));
     }
 
     const { filename } = ctx;
@@ -113,9 +116,10 @@ const importDirective = async (args, ctx) => {
         if (!isLocal || fromRemote) {
             const reason = isLocal
                 ? "a remote file cannot import local files"
-                : "only paths and file:, http: and https: URLs can be imported";
+                : "only paths and `file:`, `http:` and `https:` URLs can be imported";
             return ctx.fail(`Cannot import ${quoteLiteral(path)}: ${reason}`, {
                 code: "eval.invalid-import",
+                at: argumentAt(ctx, 0) ?? ctx.node,
             });
         }
     }
@@ -142,14 +146,14 @@ const exportDirective = async (args, ctx) => {
     // The spec requires a literal block here.
     const [block] = args;
     if (block?.type !== "block") {
-        return wrongNode(ctx, 0, TYPE_NAMES.block, block);
+        return wrongNode(ctx, 0, "a literal block", block);
     }
 
     for (const statement of block.body) {
         const segments = statement.type === "keyValue" ? statement.path.segments : [];
         const [first] = segments;
         if (statement.type !== "keyValue" || first?.type !== "variableKey") {
-            return invalidArgument(ctx, "only variables can be exported", statement);
+            return invalidArgument(ctx, "Only variables can be exported", statement);
         }
 
         let source = ctx;
@@ -157,7 +161,7 @@ const exportDirective = async (args, ctx) => {
             await scoped.run([statement]);
             source = scoped;
         } else if (segments.length > 1) {
-            return invalidArgument(ctx, "a standalone export must be a single variable", statement);
+            return invalidArgument(ctx, "Cannot export a part of a variable", statement);
         }
 
         const value = await source.resolve({

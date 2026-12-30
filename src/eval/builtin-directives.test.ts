@@ -70,9 +70,8 @@ describe("Built-in directives", () => {
                 );
 
                 expect(error.code).toBe("eval.invalid-argument");
-                expect(error.reason).toBe(
-                    "@import: only the option `optional` is valid but found `other`",
-                );
+                expect(error.reason).toBe("Unknown option `other`");
+                expect(error.loc?.col).toBe(40);
                 expect(calls).toBe(0);
             });
 
@@ -82,9 +81,8 @@ describe("Built-in directives", () => {
                 );
 
                 expect(error.code).toBe("eval.invalid-argument");
-                expect(error.reason).toBe(
-                    "@import: option `optional` must be a boolean but found a string",
-                );
+                expect(error.reason).toBe('Expected `boolean`, found `"yes"`');
+                expect(error.loc?.col).toBe(39);
             });
 
             test("reports a BconfError from the loader at the import, even when optional", async () => {
@@ -149,30 +147,37 @@ describe("Built-in directives", () => {
             });
 
             test.each([
-                ["@import foo", "@import argument 1 must be a string path but found word `foo`"],
-                [
-                    '$s = "x"\n@import "./config.bconf" $s',
-                    "@import argument 2 must be a block but found a string",
-                ],
-            ])("reports the type mismatch in %j", async (source, reason) => {
+                ["@import foo", "Expected `string`, found word `foo`", 9],
+                ["@import 1.0", "Expected `string`, found `1.0`", 9],
+                ["@import null", "Expected `string`, found `null`", 9],
+                ["$n = 1\n@import $n", "Expected `string`, found `1`", 9],
+                ['@import "./config.bconf" "x"', 'Expected `block`, found `"x"`', 26],
+                ['$s = "x"\n@import "./config.bconf" $s', 'Expected `block`, found `"x"`', 26],
+                ['@export "a\\tb"', 'Expected a literal block, found `"a\\tb"`', 9],
+                ['@export "${1}"', "Expected a literal block, found `string`", 9],
+                ["@export []", "Expected a literal block, found `array`", 9],
+                ["@export true", "Expected a literal block, found `true`", 9],
+                ["$v = { $a = 1 }\n@export $v", "Expected a literal block, found variable `$v`", 9],
+            ])("reports the type mismatch in %j", async (source, reason, col) => {
                 const error = await getRejection(evalSource(source, withConfig));
 
                 expect(error.code).toBe("eval.type-mismatch");
                 expect(error.reason).toBe(reason);
+                expect(error.loc?.col).toBe(col);
             });
 
             test.each([
                 [
                     "//host/x",
-                    "Cannot import `//host/x`: only paths and file:, http: and https: URLs can be imported",
+                    "Cannot import `//host/x`: only paths and `file:`, `http:` and `https:` URLs can be imported",
                 ],
                 [
                     "\\\\server\\share",
-                    "Cannot import `\\\\\\\\server\\\\share`: only paths and file:, http: and https: URLs can be imported",
+                    "Cannot import `\\\\server\\share`: only paths and `file:`, `http:` and `https:` URLs can be imported",
                 ],
                 [
                     "file://host/x",
-                    "Cannot import `file://host/x`: only paths and file:, http: and https: URLs can be imported",
+                    "Cannot import `file://host/x`: only paths and `file:`, `http:` and `https:` URLs can be imported",
                 ],
             ])("rejects unsupported @import specifier %j", async (specifier, reason) => {
                 const calls: string[] = [];
@@ -188,6 +193,7 @@ describe("Built-in directives", () => {
 
                 expect(error.code).toBe("eval.invalid-import");
                 expect(error.reason).toBe(reason);
+                expect(error.loc?.col).toBe(9);
                 expect(calls).toStrictEqual([]);
             });
 
@@ -295,9 +301,23 @@ describe("Built-in directives", () => {
             const error = await getRejection(evalSource('@bconf { version = "0.07" }'));
 
             expect(error.code).toBe("eval.unsupported-version");
-            expect(error.reason).toBe(
-                "Unsupported bconf version `0.07`: supported versions are `0.7`, `0.7.0`, `0.7.1`",
-            );
+            expect(error.reason).toBe('Expected `"0.7" | "0.7.0" | "0.7.1"`, found `"0.07"`');
+            expect(error.loc?.col).toBe(20);
+        });
+
+        test.each([
+            ["a later key", '@bconf { version = "0.7"; version = "9" }', '"9"'],
+            ["not a later `?=`", '@bconf { version = "9"; version ?= "0.7" }', '"9"'],
+            [
+                "the block after a spread",
+                '$o = { version = "9" }\n@bconf { version = "0.7"; ...$o }',
+                '{ version = "0.7"',
+            ],
+        ])("reports an unsupported version at %s", async (_name, source, at) => {
+            const error = await getRejection(evalSource(source));
+
+            expect(error.reason).toMatch(/found `"9"`$/);
+            expect(error.loc?.offset).toBe(source.lastIndexOf(at));
         });
     });
 
@@ -319,6 +339,7 @@ describe("Built-in directives", () => {
             const error = await getRejection(evalSource("@export { $cfg.host }"));
 
             expect(error.code).toBe("eval.invalid-argument");
+            expect(error.reason).toBe("Cannot export a part of a variable");
         });
 
         test("rejects a directive in the export block", async () => {
@@ -340,13 +361,7 @@ describe("Built-in directives", () => {
             const simple = await getRejection(evalSource("@export { key = 1 }"));
             expect(simple.code).toBe("eval.invalid-argument");
             expect(simple.loc?.offset).toBe(10);
-        });
-
-        test("rejects a variable as the @export argument", async () => {
-            const error = await getRejection(evalSource("$v = { $a = 1 }\n@export $v"));
-
-            expect(error.code).toBe("eval.type-mismatch");
-            expect(error.reason).toBe("@export argument 1 must be a block but found a variable");
+            expect(simple.reason).toBe("Only variables can be exported");
         });
     });
 });

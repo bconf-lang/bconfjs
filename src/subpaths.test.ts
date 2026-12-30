@@ -90,7 +90,7 @@ describe("subpath exports", () => {
         const opts = { directives: { ...allTypeDirectives } };
 
         expect(await core.parse(`${source}1`, opts)).toStrictEqual({ port: 1 });
-        await expect(core.parse(`${source}"1"`, opts)).rejects.toThrow("Expected an integer");
+        await expect(core.parse(`${source}"1"`, opts)).rejects.toThrow("Expected `int`");
     });
 
     test("the root has the built-in functions, and options can replace them", async () => {
@@ -154,7 +154,7 @@ describe("subpath exports", () => {
         expect(document.type).toBe("doc");
         expect(result.diagnostics).toHaveLength(1);
         expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(result.diagnostics[0]?.reason).toBe("Expected a value but found end of input");
+        expect(result.diagnostics[0]?.reason).toBe("Expected a value, found end of input");
         expect(result.diagnostics[0]?.filename).toBe("test.bconf");
     });
 

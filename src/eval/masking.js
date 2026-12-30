@@ -3,7 +3,7 @@
 // Hides what comes from environment variables in messages, because those end up in logs.
 
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { primitiveToString } from "./values.js";
+import { primitiveToString, writeValue } from "./values.js";
 
 /** The values of one evaluation that messages must not show. */
 export class Masking {
@@ -55,7 +55,7 @@ export class Masking {
     }
 
     /**
-     * Hides the values in a message, where strings are in backticks and numbers in parentheses.
+     * Hides the values in a message, which are all in backticks.
      *
      * @param {string} message
      * @returns {string}
@@ -64,8 +64,8 @@ export class Masking {
         let result = message;
         for (const [text, shown] of this.#shown) {
             result = result
-                .replaceAll(quoteLiteral(text), () => quoteLiteral(shown))
-                .replaceAll(`(${text})`, () => `(${shown})`);
+                .replaceAll(writeValue(text), () => writeValue(shown))
+                .replaceAll(quoteLiteral(text), () => quoteLiteral(shown));
         }
         return result;
     }

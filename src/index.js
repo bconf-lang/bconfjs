@@ -9,7 +9,20 @@ import * as modifiers from "./eval/modifiers.js";
 import packageJson from "../package.json" with { type: "json" };
 export const version = packageJson.version;
 
-export { BconfError, BlockValue, FloatValue, fromPlain, toPlain, typeOf } from "./core.js";
+export {
+    BconfError,
+    BlockValue,
+    FloatValue,
+    fromPlain,
+    isSensitive,
+    readItem,
+    readKey,
+    shownText,
+    toPlain,
+    typeOf,
+    unmark,
+    writeValue,
+} from "./core.js";
 
 // Reading a name from a module object is slow, so the built-in functions are copied once.
 const builtinDirectives = { ...directives };

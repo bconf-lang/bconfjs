@@ -1,4 +1,5 @@
 import type { Value } from "../eval/types.d.ts";
+import type { Item } from "../eval/values.js";
 import type { FindMismatchesOpts, Mismatch } from "./types.d.ts";
 
 export type { FindMismatchesOpts, Mismatch };
@@ -18,7 +19,7 @@ export type Check = {
 /** An entry in the data of a type. */
 export type Entry = {
     /** Checks the value of the entry and returns the value to keep, or throws `InvalidType`. */
-    read: (value: Value) => Value;
+    read: (item: Item) => Item;
     /** An entry with this value is left out. */
     default?: Value;
     isRequired?: boolean;

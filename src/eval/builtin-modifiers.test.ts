@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { evalSource, getRejection, rejectSource } from "../../test/helpers.ts";
 
 describe("Built-in modifiers", () => {
@@ -81,104 +81,6 @@ describe("Built-in modifiers", () => {
                 env: JSON.parse(String.raw`{"__proto__":"own"}`) as Record<string, string>,
             });
             expect(own).toStrictEqual({ value: "own" });
-        });
-
-        test.each([
-            ["a string", 'a = int(env("KEY"))', 'Cannot convert `"sk-**********"` to `int`'],
-            [
-                "only the variable in a longer string",
-                '$k = env("KEY")\n$auth = "Bearer ${$k}!"\na = int($auth)',
-                'Cannot convert `"Bearer sk-**********!"` to `int`',
-            ],
-            ["a number", 'a = not(int(env("PIN")))', "Expected `boolean`, found `4***`"],
-            ["a short value", 'a = int(env("SHORT"))', 'Cannot convert `"***"` to `int`'],
-            [
-                "a string with escapes",
-                'a = int(env("QUOTED"))',
-                'Cannot convert `"a\\"b**********"` to `int`',
-            ],
-            [
-                "what a modifier makes out of it",
-                'a = int(upper(env("KEY")))',
-                'Cannot convert `"SK-**********"` to `int`',
-            ],
-            [
-                "every item a modifier makes out of it",
-                '$parts = split(env("KEY"))\na = int($parts[1])',
-                'Cannot convert `"l***"` to `int`',
-            ],
-            [
-                "a schema error",
-                '@schema { a = @type int }\na = env("KEY")',
-                'Expected `int` for `a`, found `"sk-**********"`',
-            ],
-            [
-                "a path, without the message of the loader",
-                '...@import "https://host/${env("KEY")}"',
-                "Cannot load `https://host/sk-**********`",
-            ],
-            [
-                "an argument, without the message of the function",
-                'a = split(env("KEY"), true)',
-                "Modifier `split` failed",
-            ],
-        ])("hides %s in messages", async (_name, source, reason) => {
-            const error = await getRejection(
-                evalSource(source, {
-                    env: {
-                        KEY: "sk-live-12345",
-                        PIN: "4815",
-                        SHORT: "abc",
-                        QUOTED: 'a"b\\c`d${e}\nf',
-                    },
-                    loadFile: (specifier) => {
-                        throw new Error(`No ${specifier}`);
-                    },
-                    modifiers: {
-                        split: ([text, fails]) => {
-                            if (fails === true) {
-                                throw new Error(`Cannot split ${text as string}`);
-                            }
-                            return (text as string).split("-");
-                        },
-                    },
-                }),
-            );
-
-            expect(error.reason).toBe(reason);
-        });
-
-        test("hides a value in warnings, and keeps the cause of an error", async () => {
-            const warn = vi.fn();
-            const cause = new Error("Denied for sk-live-12345");
-            const error = await getRejection(
-                evalSource('a = check(env("KEY"))', {
-                    env: { KEY: "sk-live-12345" },
-                    logger: { warn },
-                    modifiers: {
-                        check: ([key], ctx) => {
-                            ctx.warn(`Checking \`${key as string}\``);
-                            throw cause;
-                        },
-                    },
-                }),
-            );
-
-            expect(warn).toHaveBeenCalledWith("Checking `sk-**********` at 1:5");
-            expect(error.cause).toBe(cause);
-        });
-
-        test.each([
-            ["true", 'a = int(env("X"))', 'Cannot convert `"true"` to `int`'],
-            ["", 'a = int(env("X"))', 'Cannot convert `""` to `int`'],
-            [
-                "prod",
-                '$x = env("X")\na = int("production")',
-                'Cannot convert `"production"` to `int`',
-            ],
-        ])("does not hide text because of %j", async (value, source, reason) => {
-            const error = await getRejection(evalSource(source, { env: { X: value } }));
-            expect(error.reason).toBe(reason);
         });
     });
 

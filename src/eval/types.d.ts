@@ -8,7 +8,7 @@ import type {
     WordNode,
 } from "../parser/ast.d.ts";
 import type { ErrorCode, RelatedInformation, SourceLocation } from "../diagnostics/types.d.ts";
-import type { BlockValue, FloatValue } from "./values.js";
+import type { BlockValue, FloatValue, Item, MarkedValue } from "./values.js";
 
 export type MaybePromise<T> = T | Promise<T>;
 
@@ -34,7 +34,11 @@ export type Value = string | number | bigint | boolean | null | FloatValue | Val
  * A runtime value, or plain JavaScript that is converted to one. A number that is not a safe
  * integer is converted to a `FloatValue`.
  */
-export type ValueInput = Value | readonly ValueInput[] | { readonly [key: string]: ValueInput };
+export type ValueInput =
+    | Value
+    | MarkedValue
+    | readonly ValueInput[]
+    | { readonly [key: string]: ValueInput };
 
 export type LoadedFile = {
     /**
@@ -84,17 +88,31 @@ export type FunctionContext = {
             cause?: unknown;
         },
     ): never;
+    /**
+     * Marks a value that the function returns or exports, so that errors do not show it. If the
+     * function got a sensitive value, everything it returns is sensitive already, unless the result
+     * as a whole is marked with `false`.
+     */
+    sensitive(value: ValueInput, isSensitive?: boolean): MarkedValue;
     /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
     lookup(path: string): Promise<Value | undefined>;
     /** Evaluates an expression, word, or document, which becomes a block. */
     resolve(node: Expression | WordNode | DocumentNode): Promise<Value>;
     /**
+     * The same as `resolve`, but with the mark of the value. It then does not count as a sensitive
+     * value that the function got, so the function has to mark what it makes from it.
+     */
+    resolveItem(node: Expression | WordNode | DocumentNode): Promise<Item>;
+    /**
      * Loads and evaluates a file relative to the calling document. When the loader fails, it throws
      * `eval.file-load-failed`, or with `optional` resolves to `undefined`. Other errors, including
      * those from files it imports, are always thrown.
      */
-    load(specifier: string): Promise<ImportedFile>;
-    load(specifier: string, opts: { optional?: boolean }): Promise<ImportedFile | undefined>;
+    load(specifier: string | MarkedValue): Promise<ImportedFile>;
+    load(
+        specifier: string | MarkedValue,
+        opts: { optional?: boolean },
+    ): Promise<ImportedFile | undefined>;
     /** Logs a warning at the call through the `logger` option. */
     warn(message: string): void;
     /** Adds a variable, including its `$`, to the document's exports. */

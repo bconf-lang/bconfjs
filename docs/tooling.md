@@ -108,11 +108,14 @@ await new Evaluator({
 }).evaluate(document);
 
 const mismatches = findMismatches(fromPlain({ port: "80" }), type);
-mismatches[1]; // { path: ["port"], expected: "an integer", found: "string `80`" }
+mismatches[1]; // { kind: "value", path: ["port"], expected: "`int`", found: '`"80"`' }
 mismatches.map(describeMismatch);
-// Expected a value at `host` but found nothing
-// Expected an integer at `port` but found string `80`
+// Missing key `host` of type `string`
+// Expected `int` for `port`, found `"80"`
 ```
+
+To tell mismatches apart, compare `kind` (`"value"`, `"missing"`, `"unknown"` or `"duplicate"`)
+instead of the text.
 
 If a tool does not know every value, two options keep it from reporting what may be fine:
 

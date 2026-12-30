@@ -90,7 +90,7 @@ describe("subpath exports", () => {
         const opts = { directives: { ...allTypeDirectives } };
 
         expect(await core.parse(`${source}1`, opts)).toStrictEqual({ port: 1 });
-        await expect(core.parse(`${source}"1"`, opts)).rejects.toThrow("Expected an integer");
+        await expect(core.parse(`${source}"1"`, opts)).rejects.toThrow("Expected `int`");
     });
 
     test("the root has the built-in functions, and options can replace them", async () => {

@@ -22,8 +22,8 @@ describe("quoteLiteral", () => {
         expect(quoteLiteral("\n\r\t")).toBe("`\\n\\r\\t`");
     });
 
-    test("escapes backslashes and backticks", () => {
-        expect(quoteLiteral("\\`")).toBe("`\\\\\\``");
+    test("escapes backticks, but not backslashes", () => {
+        expect(quoteLiteral("\\`")).toBe("`\\\\``");
     });
 });
 
@@ -52,7 +52,7 @@ describe("describeToken", () => {
         ["Text", "abc", "text `abc`"],
         ["DoubleQuote", '"', "a string"],
         ["TripleQuote", '"""', "a string"],
-        ["EscapeSequence", "\\n", "escape sequence `\\\\n`"],
+        ["EscapeSequence", "\\n", "escape sequence `\\n`"],
         ["Boolean", "true", "boolean `true`"],
         ["Null", "null", "null"],
         ["Integer", "1", "number `1`"],

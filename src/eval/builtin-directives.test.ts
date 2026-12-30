@@ -168,7 +168,7 @@ describe("Built-in directives", () => {
                 ],
                 [
                     "\\\\server\\share",
-                    "Cannot import `\\\\\\\\server\\\\share`: only paths and file:, http: and https: URLs can be imported",
+                    "Cannot import `\\\\server\\share`: only paths and file:, http: and https: URLs can be imported",
                 ],
                 [
                     "file://host/x",

@@ -19,7 +19,8 @@
 
 // Reads the types written in a document into the data that structure.js describes.
 
-import { describeNode, quoteLiteral } from "../diagnostics/utils.js";
+import { quoteLiteral } from "../diagnostics/utils.js";
+import { describeNode, findEntry } from "../eval/arguments.js";
 import { BlockValue, describeValue, primitiveToString } from "../eval/values.js";
 import { literalType } from "../lexer/literals.js";
 import { describeMismatch } from "./check.js";
@@ -110,31 +111,6 @@ async function readDetails(base, args, at, ctx) {
  */
 function isWord(node, text) {
     return node?.type === "word" && node.text === text;
-}
-
-/**
- * Finds where a detail is written. One that comes from a variable or spread has no place of its
- * own.
- *
- * @param {Node | StringChunk} details
- * @param {string | number | undefined} name
- * @returns {{ start: number }}
- */
-function findEntry(details, name) {
-    /** @type {{ start: number }} */
-    let found = details;
-    for (const statement of details.type === "block" ? details.body : []) {
-        const [key, ...rest] = statement.type === "keyValue" ? statement.path.segments : [];
-        if (
-            statement.type === "keyValue" &&
-            key?.type === "identifier" &&
-            key.name === name &&
-            rest.length === 0
-        ) {
-            found = statement.value ?? statement;
-        }
-    }
-    return found;
 }
 
 /**

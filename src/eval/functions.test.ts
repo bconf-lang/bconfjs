@@ -1407,7 +1407,7 @@ describe("Custom function context", () => {
             );
 
             expect(error.code).toBe("eval.invalid-key");
-            expect(error.reason).toBe("Invalid key path `x..y`: Expected a key but found `.`");
+            expect(error.reason).toBe("Invalid key path `x..y`: Expected a key, found `.`");
         });
 
         test("works from a directive", async () => {

@@ -98,20 +98,19 @@ const SPREADABLE = new Set([
 const ARGUMENT_START = new Set([...KEY_START, ...NESTING, "Word"]);
 
 /** @type {Container} */
-export const DOCUMENT = { name: "document", close: "EOF", expected: "" };
+export const DOCUMENT = { close: "EOF", expected: "" };
 
 /** @type {Container} */
-export const BLOCK = { name: "block", close: "RightCurlyBrace", expected: "`}`" };
+export const BLOCK = { close: "RightCurlyBrace", expected: "`}`" };
 
 /** @type {Container} */
-export const INDEX = { name: "array index", close: "RightSquareBracket", expected: "`]`" };
+export const INDEX = { close: "RightSquareBracket", expected: "`]`" };
 
 /** @type {Container} */
-const EMBEDDED = { name: "embedded value", close: "RightCurlyBrace", expected: "`}`" };
+const EMBEDDED = { close: "RightCurlyBrace", expected: "`}`" };
 
 /** @type {List} */
 const ARRAY = {
-    name: "array",
     close: "RightSquareBracket",
     expected: "`]`",
     separator: "Comma",
@@ -119,14 +118,13 @@ const ARRAY = {
 
 /** @type {List} */
 const ARGUMENTS = {
-    name: "modifier arguments",
     close: "RightParen",
     expected: "`)`",
     separator: "Comma",
 };
 
 /** @type {List} */
-const RESOLVER = { name: "resolver", close: "RightParen", expected: "`)`", separator: "Pipe" };
+const RESOLVER = { close: "RightParen", expected: "`)`", separator: "Pipe" };
 
 /** What the escape sequences that stand for one character become. */
 const ESCAPES = new Map([
@@ -368,7 +366,7 @@ export class TokenCursor {
     expected(what, related) {
         return this.fail(
             "syntax.unexpected",
-            `Expected ${what} but found ${describeToken(this.peek())}`,
+            `Expected ${what}, found ${describeToken(this.peek())}`,
             related,
         );
     }
@@ -381,23 +379,14 @@ export class TokenCursor {
      * @param {string} [separator] What else could come here
      * @returns {BadExpression}
      */
-    failUnclosed({ name, expected }, open, separator) {
-        const related = [
-            { reason: `${name} opened here`, loc: this.#lines.locationAt(open.offset) },
-        ];
+    failUnclosed({ expected }, open, separator) {
+        const what = separator === undefined ? expected : `${separator} or ${expected}`;
 
-        return this.peek().type === "EOF"
-            ? this.fail(
-                  "syntax.unclosed",
-                  `Unclosed ${name}: expected ${expected} before end of input`,
-                  related,
-              )
-            : this.expected(
-                  separator === undefined
-                      ? `${expected} to close the ${name}`
-                      : `${separator} or ${expected}`,
-                  related,
-              );
+        return this.fail(
+            this.peek().type === "EOF" ? "syntax.unclosed" : "syntax.unexpected",
+            `Expected ${what}, found ${describeToken(this.peek())}`,
+            [{ reason: "Opened here", loc: this.#lines.locationAt(open.offset) }],
+        );
     }
 
     /** @returns {boolean} Whether the last error is at the current token. */
@@ -473,7 +462,7 @@ function readStatements(cursor, { close }) {
         }
 
         if (!cursor.isReported()) {
-            cursor.expected("a newline or semicolon after the statement");
+            cursor.expected("a newline or `;`");
         }
 
         if (cursor.isOutside()) {
@@ -633,7 +622,7 @@ function readKey(cursor) {
             const key = readString(cursor);
 
             if (key.type === "string" && key.chunks.length === 0) {
-                return cursor.raise(token, "syntax.empty-key", "Quoted keys cannot be empty");
+                return cursor.raise(token, "syntax.empty-key", "A key cannot be an empty string");
             }
 
             return key;
@@ -669,7 +658,7 @@ function readIndex(cursor) {
             index = cursor.failUnclosed(INDEX, open);
         }
     } else {
-        index = cursor.expected("an integer array index");
+        index = cursor.expected("an array index");
     }
 
     if (cursor.peek().type === INDEX.close) {
@@ -761,7 +750,7 @@ function readLiteral(cursor) {
         cursor.raise(
             { offset },
             "syntax.number-out-of-range",
-            `Numeric literal ${quoteLiteral(literal)} is out of range`,
+            `Number ${quoteLiteral(literal)} is out of range`,
         )
     );
 }
@@ -864,7 +853,7 @@ function readBranch(cursor) {
                 condition = cursor.raise(
                     first,
                     "syntax.invalid-value",
-                    "Resolver conditions must be a boolean or dynamic value",
+                    `Expected \`boolean\`, found \`${value.type}\``,
                 );
         }
 
@@ -903,7 +892,7 @@ function readDirective(cursor) {
             args.push(
                 cursor.fail(
                     "syntax.unexpected",
-                    "Expected whitespace before the directive argument",
+                    `Unexpected ${quoteLiteral(literal)} in a directive`,
                 ),
             );
             break;
@@ -1070,14 +1059,15 @@ function readString(cursor) {
                 break;
             case "EscapeSequence": {
                 cursor.advance();
-                const { value, problem } = decodeEscape(token.literal);
+                const value = decodeEscape(token.literal);
 
                 chunks.push(
                     value === undefined
                         ? cursor.raise(
                               token,
                               "syntax.invalid-escape",
-                              `Invalid escape sequence ${quoteLiteral(token.literal)}: ${problem}`,
+                              // After the backslash there can be a space or a line break.
+                              `Invalid escape sequence ${quoteLiteral(token.literal.trimEnd())}`,
                           )
                         : cursor.finish({
                               type: "escapeSequenceChunk",
@@ -1097,7 +1087,6 @@ function readString(cursor) {
             default:
                 return cursor.failUnclosed(
                     {
-                        name: "string",
                         close: open.type,
                         expected: "a closing quote",
                     },
@@ -1121,7 +1110,7 @@ function readEmbeddedValue(cursor) {
         type === "LeftCurlyBrace" || type === "LeftSquareBracket"
             ? cursor.fail(
                   "syntax.invalid-value",
-                  "Embedded values cannot contain block or array literals",
+                  `Expected \`string | number | boolean | null\`, found \`${type === "LeftCurlyBrace" ? "block" : "array"}\``,
               )
             : readValue(cursor);
 
@@ -1182,24 +1171,22 @@ function trimMultiLine(chunks) {
 
 /**
  * @param {string} sequence
- * @returns {{ value?: string; problem?: string }}
+ * @returns {string | undefined} `undefined` if it is not a valid escape sequence
  */
 function decodeEscape(sequence) {
     const kind = sequence.charAt(1);
 
     if (kind !== "u" && kind !== "U") {
-        const value = ESCAPES.get(kind);
-        return value === undefined ? { problem: "unknown escape sequence" } : { value };
+        return ESCAPES.get(kind);
     }
 
     // The lexer only puts hexadecimal digits after a `\u` or `\U`.
-    const digits = kind === "u" ? 4 : 8;
-    if (sequence.length !== 2 + digits) {
-        return { problem: `expected ${digits} hexadecimal digits` };
+    if (sequence.length !== (kind === "u" ? 6 : 10)) {
+        return undefined;
     }
 
     const codePoint = Number.parseInt(sequence.slice(2), 16);
     return codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)
-        ? { problem: "not a valid Unicode scalar value" }
-        : { value: String.fromCodePoint(codePoint) };
+        ? undefined
+        : String.fromCodePoint(codePoint);
 }

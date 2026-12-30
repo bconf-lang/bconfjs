@@ -469,6 +469,15 @@ describe("Strings", () => {
         ]);
     });
 
+    test.each(['"line\nbreak"', "'line\r\nbreak'"])(
+        "requires a quote on the line of %j",
+        (input) => {
+            expect(() => new Lexer(input).tokenize()).toThrow(
+                "Expected a closing quote before the end of the line at 1:6",
+            );
+        },
+    );
+
     test("still rejects CR in single-line strings", () => {
         expectTokens('"line\r\nbreak"', [
             t("DoubleQuote", '"', 0),
@@ -1302,7 +1311,7 @@ describe("Comments", () => {
     });
 
     test("throws on a disallowed control character without recovery", () => {
-        expect(() => new Lexer("// a\x07b").tokenize()).toThrow(/in a comment/);
+        expect(() => new Lexer("// a\x07b").tokenize()).toThrow("Unexpected character `\\u0007`");
     });
 });
 
@@ -1848,24 +1857,7 @@ describe("Lexer diagnostics", () => {
         ]);
         expect(lexer.diagnostics.length).toBe(1);
         expect(lexer.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(lexer.diagnostics[0]?.reason).toBe("Unexpected character `\\u0001` in a string");
-    });
-
-    test("distinguishes string and comment contexts", () => {
-        const { diagnostics: stringDiagnostics } = new Lexer('"a\x01b"', {
-            recover: true,
-        }).tokenize();
-        const { diagnostics: commentDiagnostics } = new Lexer("// a\x7Fb", {
-            recover: true,
-        }).tokenize();
-
-        const stringDiagnostic = stringDiagnostics[0];
-        const commentDiagnostic = commentDiagnostics[0];
-
-        expect(stringDiagnostic?.code).toBe("syntax.unexpected");
-        expect(stringDiagnostic?.reason).toBe("Unexpected character `\\u0001` in a string");
-        expect(commentDiagnostic?.code).toBe("syntax.unexpected");
-        expect(commentDiagnostic?.reason).toBe("Unexpected character `\\u007f` in a comment");
+        expect(lexer.diagnostics[0]?.reason).toBe("Unexpected character `\\u0001`");
     });
 
     test("uses syntax.unexpected for invalid sigils", () => {

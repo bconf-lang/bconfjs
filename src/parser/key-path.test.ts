@@ -68,12 +68,12 @@ describe("Key paths", () => {
     });
 
     test.each([
-        ["", "Expected a key but found end of input"],
-        ["[0]", "Expected a key but found `[`"],
-        ["'''a'''", "Expected a key but found a string"],
+        ["", "Expected a key, found end of input"],
+        ["[0]", "Expected a key, found `[`"],
+        ["'''a'''", "Expected a key, found `string`"],
         [" a", "Expected nothing before or after the key path"],
         ["\uFEFFa", "Expected nothing before or after the key path"],
-        ["// c\na", "Expected a key but found a comment"],
+        ["// c\na", "Expected a key, found a comment"],
         ["a ", "Expected nothing before or after the key path"],
         ["a\n", "Expected nothing before or after the key path"],
         ["a // comment", "Expected nothing before or after the key path"],

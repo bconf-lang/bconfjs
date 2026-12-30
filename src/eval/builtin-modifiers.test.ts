@@ -61,9 +61,7 @@ describe("Built-in modifiers", () => {
         test("reports an invalid key path at the call", async () => {
             const error = await getRejection(evalSource('x = 1\nvalue = defined("a..b")'));
             expect(error.code).toBe("eval.invalid-key");
-            expect(error.message).toBe(
-                "Invalid key path `a..b`: Expected a key but found `.` at 2:9",
-            );
+            expect(error.message).toBe("Invalid key path `a..b`: Expected a key, found `.` at 2:9");
         });
     });
 

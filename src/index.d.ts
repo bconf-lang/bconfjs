@@ -6,8 +6,13 @@ export {
     FloatValue,
     fromPlain,
     isSensitive,
+    readItem,
+    readKey,
+    shownText,
     toPlain,
     typeOf,
+    unmark,
+    writeValue,
 } from "./core.js";
 
 import type { Bconf } from "./core.js";

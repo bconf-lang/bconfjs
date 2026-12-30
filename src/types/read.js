@@ -88,8 +88,8 @@ async function readDetails(base, args, at, ctx) {
             return wrongArgument("a block of details", second, ctx);
         }
 
-        const item = await ctx.resolveMarked(second);
-        const details = item.value;
+        const item = await ctx.resolveItem(second);
+        const details = unmark(item);
         if (!(details instanceof BlockValue)) {
             return invalidType(`Expected \`block\`, found ${writeValue(item)}`, second, ctx);
         }
@@ -194,7 +194,7 @@ async function readExpression(node, ctx) {
         case "resolver":
             return readUnion(node, ctx);
         default:
-            return convertAt(typeOfValue, await ctx.resolveMarked(node), node, ctx);
+            return convertAt(typeOfValue, await ctx.resolveItem(node), node, ctx);
     }
 }
 
@@ -435,7 +435,7 @@ async function readParts(node, ctx) {
         } else if (chunk.type === "escapeSequenceChunk") {
             part = chunk.value;
         } else {
-            part = await ctx.resolveMarked(chunk.type === "badExpression" ? chunk : chunk.value);
+            part = await ctx.resolveItem(chunk.type === "badExpression" ? chunk : chunk.value);
         }
 
         if (unmark(part) instanceof BlockValue) {

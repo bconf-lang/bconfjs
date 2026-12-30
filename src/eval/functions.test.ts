@@ -1,5 +1,14 @@
 import { describe, expect, test, vi } from "vitest";
-import { BconfError, BlockValue, FloatValue, isSensitive, toPlain, typeOf } from "../index.js";
+import {
+    BconfError,
+    BlockValue,
+    FloatValue,
+    isSensitive,
+    readItem,
+    toPlain,
+    typeOf,
+    writeValue,
+} from "../index.js";
 import { Parser } from "../tooling.js";
 import {
     createEvaluator,
@@ -1156,14 +1165,14 @@ describe("Custom function context", () => {
                         return [
                             typeof args[0],
                             options.get("k") === "sk-live-12345",
-                            isSensitive(args, 0),
-                            isSensitive(options, "k"),
-                            isSensitive(options, "o"),
+                            isSensitive(readItem(args, 0)),
+                            writeValue(readItem(options, "k")),
+                            isSensitive(readItem(options, "o")),
                         ];
                     },
                 },
             });
-            expect(result).toStrictEqual({ a: ["string", true, true, true, false] });
+            expect(result).toStrictEqual({ a: ["string", true, true, '`"sk-**********"`', false] });
         });
     });
 
@@ -1178,7 +1187,7 @@ describe("Custom function context", () => {
         "lookup",
         "node",
         "resolve",
-        "resolveMarked",
+        "resolveItem",
         "scoped",
         "sensitive",
         "state",

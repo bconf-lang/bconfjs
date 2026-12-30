@@ -8,7 +8,7 @@ import type {
     WordNode,
 } from "../parser/ast.d.ts";
 import type { ErrorCode, RelatedInformation, SourceLocation } from "../diagnostics/types.d.ts";
-import type { BlockValue, FloatValue, MarkedValue } from "./values.js";
+import type { BlockValue, FloatValue, Item, MarkedValue } from "./values.js";
 
 export type MaybePromise<T> = T | Promise<T>;
 
@@ -90,8 +90,8 @@ export type FunctionContext = {
     ): never;
     /**
      * Marks a value that the function returns or exports, so that errors do not show it. If the
-     * function got a sensitive value, everything it returns is sensitive already, except what is
-     * marked with `false`.
+     * function got a sensitive value, everything it returns is sensitive already, unless the result
+     * as a whole is marked with `false`.
      */
     sensitive(value: ValueInput, isSensitive?: boolean): MarkedValue;
     /** Reads a key path from the document root, or returns `undefined` when it does not exist. */
@@ -99,10 +99,10 @@ export type FunctionContext = {
     /** Evaluates an expression, word, or document, which becomes a block. */
     resolve(node: Expression | WordNode | DocumentNode): Promise<Value>;
     /**
-     * The same as `resolve`, but tells whether the value is sensitive. It then does not count as a
-     * sensitive value that the function got, so the function has to mark what it makes from it.
+     * The same as `resolve`, but with the mark of the value. It then does not count as a sensitive
+     * value that the function got, so the function has to mark what it makes from it.
      */
-    resolveMarked(node: Expression | WordNode | DocumentNode): Promise<MarkedValue>;
+    resolveItem(node: Expression | WordNode | DocumentNode): Promise<Item>;
     /**
      * Loads and evaluates a file relative to the calling document. When the loader fails, it throws
      * `eval.file-load-failed`, or with `optional` resolves to `undefined`. Other errors, including

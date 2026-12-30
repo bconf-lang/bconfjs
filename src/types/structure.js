@@ -129,22 +129,18 @@ const readNames = listOf("an array of strings", expectValue("`string`", isString
  */
 function readOptional(outer) {
     const names = readNames(outer);
-    const items = names.map((name, index) => readItem(names, index) ?? name);
-    const seen = new Set();
-    for (const [index, item] of items.entries()) {
-        const name = unmark(item);
-        if (seen.has(name)) {
+    /** @type {Map<string, Item>} */
+    const items = new Map();
+    for (const [index, name] of /** @type {string[]} */ (names).entries()) {
+        const item = readItem(names, index) ?? name;
+        if (items.has(name)) {
             throw new InvalidType("duplicate", "nothing", writeValue(item), index);
         }
-        seen.add(name);
+        items.set(name, item);
     }
-    /**
-     * @param {Item} item
-     * @returns {string}
-     */
-    const nameOf = (item) => /** @type {string} */ (unmark(item));
-    items.sort((left, right) => compareCodePoints(nameOf(left), nameOf(right)));
-    return collect(items);
+    const sorted = [...items];
+    sorted.sort(([left], [right]) => compareCodePoints(left, right));
+    return collect(sorted.map(([, item]) => item));
 }
 
 const readParts = listOf("an array of texts and types", (part) =>

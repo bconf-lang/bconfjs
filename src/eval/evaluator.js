@@ -60,6 +60,7 @@ import {
     hasOwnMarks,
     own,
     isFrozen,
+    isSensitive,
     join,
     primitiveToString,
     readItem,
@@ -131,9 +132,7 @@ export class Evaluator {
         return finish(
             source,
             async () =>
-                /** @type {ImportedFile} */ (
-                    await this.loadFrom(new MarkedValue(String(specifier), false), source)
-                ),
+                /** @type {ImportedFile} */ (await this.loadFrom(String(specifier), source)),
         );
     }
 
@@ -141,7 +140,7 @@ export class Evaluator {
      * Loads and evaluates a file that keeps runtime values. Resolves to `undefined` only when
      * `optional` is set and the loader fails; any other error is still thrown.
      *
-     * @param {MarkedValue} path
+     * @param {string | MarkedValue} path
      * @param {Source} from Where the file is loaded from
      * @param {{ start: number }} [node] Node to report if it cannot be loaded
      * @param {boolean} [optional]
@@ -157,7 +156,7 @@ export class Evaluator {
         const failure = (code, reason, cause) =>
             new BconfError(code, reason, { loc: node && locate(node.start), filename, cause });
 
-        const specifier = /** @type {string} */ (path.value);
+        const specifier = /** @type {string} */ (unmark(path));
         const name = quoteLiteral(shownText(path));
         if (this.#loadFile === undefined) {
             throw failure(
@@ -191,7 +190,7 @@ export class Evaluator {
             throw failure(
                 "eval.file-load-failed",
                 // The loader's message can have the path in it, and is still in the cause.
-                `Cannot load ${name}${path.isSensitive ? "" : `: ${messageOf(error)}`}`,
+                `Cannot load ${name}${isSensitive(path) ? "" : `: ${messageOf(error)}`}`,
                 error,
             );
         }
@@ -622,12 +621,12 @@ function receive(item, received) {
  * @param {Received} received
  * @returns {Item}
  */
-function markResult(item, { isSensitive, hasParts }) {
+function markResult(item, received) {
     if (item instanceof MarkedValue) {
         return item.isSensitive ? item : item.value;
     }
     const isShared = typeof item === "object" && item !== null && isFrozen(item);
-    return isSensitive || (hasParts && !isShared) ? new MarkedValue(item) : item;
+    return received.isSensitive || (received.hasParts && !isShared) ? new MarkedValue(item) : item;
 }
 
 /**
@@ -1062,11 +1061,11 @@ class FunctionContextImpl {
 
     /**
      * @param {ValueInput} value
-     * @param {boolean} [isSensitive]
+     * @param {boolean} [marked]
      * @returns {MarkedValue}
      */
-    sensitive(value, isSensitive) {
-        return new MarkedValue(fromPlain(value), isSensitive);
+    sensitive(value, marked) {
+        return new MarkedValue(fromPlain(value), marked);
     }
 
     /**
@@ -1094,31 +1093,22 @@ class FunctionContextImpl {
     }
 
     /**
+     * @param {Expression | WordNode | DocumentNode} node
+     * @returns {Promise<Value>}
+     */
+    async resolve(node) {
+        return receive(await this.resolveItem(node), this.#received);
+    }
+
+    /**
      * Evaluates a node in the calling scope. A document becomes a block. One with a filename
      * reports errors and resolves imports as that file. The offsets of one without a filename mean
      * nothing to the reader, so its errors point at the call.
      *
      * @param {Expression | WordNode | DocumentNode} node
-     * @returns {Promise<Value>}
-     */
-    async resolve(node) {
-        return receive(await this.#evaluate(node), this.#received);
-    }
-
-    /**
-     * @param {Expression | WordNode | DocumentNode} node
-     * @returns {Promise<MarkedValue>}
-     */
-    async resolveMarked(node) {
-        const item = await this.#evaluate(node);
-        return item instanceof MarkedValue ? item : new MarkedValue(item, false);
-    }
-
-    /**
-     * @param {Expression | WordNode | DocumentNode} node
      * @returns {Promise<Item>}
      */
-    async #evaluate(node) {
+    async resolveItem(node) {
         const scope = this.#scope;
         if (node.type !== "doc") {
             return evaluate(node, scope);
@@ -1158,10 +1148,7 @@ class FunctionContextImpl {
      */
     async load(specifier, opts) {
         const { evaluator, source } = this.#scope;
-        const path =
-            specifier instanceof MarkedValue
-                ? specifier
-                : new MarkedValue(specifier, this.#received.isSensitive);
+        const path = /** @type {string | MarkedValue} */ (markResult(specifier, this.#received));
         const file = await evaluator.loadFrom(path, source, this.node, opts?.optional);
         if (file === undefined) {
             return undefined;

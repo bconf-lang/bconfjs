@@ -43,7 +43,7 @@ export declare function typeOf(
     value: Value,
 ): "string" | "int" | "float" | "boolean" | "null" | "array" | "block";
 
-/** What `ctx.sensitive` returns, for a function to return, or to put in what it returns. */
+/** A value that is marked as sensitive, or as not sensitive. It is never in an array or block. */
 export interface MarkedValue {
     readonly value: Value;
     readonly isSensitive: boolean;
@@ -56,29 +56,30 @@ export declare const MarkedValue: {
     new (value: Value, isSensitive?: boolean, shown?: string | null): MarkedValue;
 };
 
-/** Whether the value at a key of a block, or an index of an array, is sensitive. */
-export declare function isSensitive(
-    container: readonly Value[] | ReadonlyMap<string, Value>,
-    key: string | number,
-): boolean;
-
-/** An evaluated value, with its mark if it is sensitive. */
+/** A value, with its mark if it is sensitive. */
 export type Item = Value | MarkedValue;
 
 /**
- * What a message can show. A `Value` alone is a type error, because its mark would be lost: read it
+ * An `Item`. A `Value` alone is a type error, because whether it is sensitive is not known: read it
  * with `readItem`.
  */
-type Shown<T> = T &
+type WithMark<T> = T &
     ([MarkedValue] extends [T] ? unknown : [T] extends [MarkedValue] ? unknown : never);
 
-/** @internal */
+/** Whether a value from `readItem`, `readKey` or `ctx.resolveItem` is sensitive. */
+export declare function isSensitive<T extends Item | undefined>(item: WithMark<T>): boolean;
+
+/** Returns the value without its mark. */
 export declare function unmark<T>(item: T | MarkedValue): Exclude<T, MarkedValue> | Value;
 
 /** @internal */
 export declare function copyMarks<T extends object>(from: object, to: T): T;
 
-/** @internal */
+/**
+ * Reads the value at a key of a block, or an index of an array such as `args`, with its mark.
+ * Everything in a sensitive value is sensitive. Pass `container` when it is not `outer` itself that
+ * has the key, but its variables or a copy.
+ */
 export declare function readItem(
     outer: Item | ReadonlyMap<string, Value>,
     key: string | number,
@@ -92,7 +93,7 @@ export declare function writeItem(
     item: Item,
 ): void;
 
-/** @internal */
+/** Returns a key of a block with its mark. */
 export declare function readKey(
     outer: Item | ReadonlyMap<string, Value>,
     key: string,
@@ -113,8 +114,8 @@ export declare function hasMarks(value: Value | ReadonlyMap<string, Value>): boo
 /** @internal */
 export declare function convertItem(value: unknown): Item;
 
-/** @internal */
-export declare function shownText<T extends Item | undefined>(item: Shown<T>): string;
+/** Converts a primitive to text for an error message, which hides what is sensitive. */
+export declare function shownText<T extends Item | undefined>(item: WithMark<T>): string;
 
 /**
  * Converts any runtime value to the plain JavaScript value it represents. Blocks and floats also
@@ -143,8 +144,11 @@ export declare function own<T extends Value[] | BlockValue>(container: T): T;
 /** @internal */
 export declare function primitiveToString(value: Value): string | undefined;
 
-/** @internal */
-export declare function writeValue<T extends Item | undefined>(item: Shown<T>): string;
+/**
+ * Writes a value for an error message as bconf writes it, in backticks, and hides what is
+ * sensitive. An array or block becomes its type.
+ */
+export declare function writeValue<T extends Item | undefined>(item: WithMark<T>): string;
 
 /**
  * The same as `writeValue`, for a value that cannot be sensitive.

@@ -28,6 +28,7 @@ import {
     BlockValue,
     MarkedValue,
     copyMarks,
+    isSensitive,
     readItem,
     readKey,
     shownText,
@@ -65,8 +66,8 @@ async function readOption(ctx, index, node, option, type) {
         return wrongNode(ctx, index, "`block`", node);
     }
 
-    const item = await ctx.resolveMarked(node);
-    const values = item.value;
+    const item = await ctx.resolveItem(node);
+    const values = unmark(item);
     if (!(values instanceof BlockValue)) {
         return wrongType(ctx, index, "`block`", writeValue(item));
     }
@@ -114,8 +115,8 @@ const importDirective = async (args, ctx) => {
         return wrongNode(ctx, 0, "`string`", pathNode);
     }
 
-    const item = await ctx.resolveMarked(pathNode);
-    const path = item.value;
+    const item = await ctx.resolveItem(pathNode);
+    const path = unmark(item);
     if (typeof path !== "string") {
         return wrongType(ctx, 0, "`string`", writeValue(item));
     }
@@ -144,10 +145,12 @@ const importDirective = async (args, ctx) => {
     const optional =
         options !== undefined &&
         unmark(await readOption(ctx, 1, options, "optional", "boolean")) === true;
-    const shown = item.isSensitive ? shownText(item) : specifier;
-    const file = await ctx.load(new MarkedValue(specifier, item.isSensitive, shown), { optional });
+    const target = isSensitive(item)
+        ? new MarkedValue(specifier, true, shownText(item))
+        : specifier;
+    const file = await ctx.load(target, { optional });
     if (file === undefined) {
-        ctx.warn(`Optional file ${quoteLiteral(shown)} could not be loaded`);
+        ctx.warn(`Optional file ${quoteLiteral(shownText(target))} could not be loaded`);
         return new BlockValue();
     }
 
@@ -184,7 +187,7 @@ const exportDirective = async (args, ctx) => {
             return invalidArgument(ctx, "Cannot export a part of a variable", statement);
         }
 
-        const item = await source.resolveMarked({
+        const item = await source.resolveItem({
             type: "variable",
             segments: [first],
             start: statement.start,

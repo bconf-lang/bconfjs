@@ -96,6 +96,9 @@ export declare function writeItem(
 export declare function collect(items: Item[]): Value[];
 
 /** @internal */
+export declare function hasOwnMarks(container: object): boolean;
+
+/** @internal */
 export declare function hasMarks(value: Value | ReadonlyMap<string, Value>): boolean;
 
 /** @internal */

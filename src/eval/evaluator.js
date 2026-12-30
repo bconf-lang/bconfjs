@@ -57,6 +57,7 @@ import {
     freezeItem,
     fromPlain,
     hasMarks,
+    hasOwnMarks,
     own,
     isFrozen,
     primitiveToString,
@@ -595,10 +596,7 @@ async function evaluateModifier(node, scope) {
 
     const args = await evaluateList(node.args, scope);
     /** @type {Received} */
-    const received = { isSensitive: false, hasParts: false };
-    for (const index of args.keys()) {
-        receive(readItem(args, index) ?? null, received);
-    }
+    const received = { isSensitive: hasOwnMarks(args), hasParts: args.some(hasMarks) };
     // `undefined` is only a result for directives.
     return /** @type {Item} */ (await call(modifier, args, node, scope, received));
 }
@@ -859,12 +857,9 @@ function readSegment(outer, segment) {
             : undefined;
     }
 
-    if (!(value instanceof BlockValue)) {
-        return undefined;
-    }
-    return segment.type === "variableKey"
-        ? readItem(outer, segment.name, value.variables ?? null)
-        : readItem(outer, segment.name);
+    const container =
+        value instanceof BlockValue && segment.type === "variableKey" ? value.variables : value;
+    return container instanceof Map ? readItem(outer, segment.name, container) : undefined;
 }
 
 /**

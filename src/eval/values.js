@@ -11,7 +11,10 @@ import { toInteger } from "../lexer/literals.js";
 
 const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
 
-/** Set on an array or block that never changes, so that it can be shared instead of copied. */
+/**
+ * Set on an array or block that never changes, so that it can be shared instead of copied. It tells
+ * whether there is a sensitive value anywhere in it.
+ */
 const FROZEN = Symbol("frozen");
 
 /**
@@ -19,9 +22,6 @@ const FROZEN = Symbol("frozen");
  * key or index of each to the text a message shows instead, or to `null` to hide all of it.
  */
 const MARKS = Symbol("marks");
-
-/** Whether there is a sensitive value anywhere in a frozen array or block. */
-const HAS_MARKS = Symbol("hasMarks");
 
 /**
  * A value on its way to where it is stored, or to where an error shows it. It is never in an array
@@ -96,18 +96,16 @@ export function isSensitive(container, key) {
  * @returns {Value | MarkedValue | undefined}
  */
 export function readItem(outer, key, container = unmark(outer)) {
-    /** @type {Value | undefined} */
-    let value;
-    if (Array.isArray(container)) {
-        value = container[/** @type {number} */ (key)];
-    } else if (container instanceof Map) {
-        value = container.get(/** @type {string} */ (key));
-    }
-    if (value === undefined) {
-        return undefined;
+    const value = Array.isArray(container)
+        ? container[/** @type {number} */ (key)]
+        : /** @type {Map<unknown, Value>} */ (container).get(key);
+    const marks = marksOf(/** @type {object} */ (container));
+    // Most values are not sensitive, and nothing is made for those.
+    if ((marks === undefined && outer === container) || value === undefined) {
+        return value;
     }
 
-    const shown = marksOf(/** @type {object} */ (container))?.get(key);
+    const shown = marks?.get(key);
     if (shown !== undefined) {
         return new MarkedValue(value, true, shown);
     }
@@ -138,20 +136,31 @@ export function collect(items) {
  * @returns {void}
  */
 export function writeItem(container, key, item) {
-    const value = unmark(item);
+    const isMarked = item instanceof MarkedValue;
+    const value = isMarked ? item.value : item;
     if (Array.isArray(container)) {
         container[/** @type {number} */ (key)] = value;
     } else {
         container.set(/** @type {string} */ (key), value);
     }
 
-    if (item instanceof MarkedValue && item.isSensitive) {
+    if (isMarked && item.isSensitive) {
         const holder = /** @type {{ [MARKS]?: Map<unknown, string | null> }} */ (container);
         holder[MARKS] ??= new Map();
         holder[MARKS].set(key, item.shown);
     } else {
         marksOf(container)?.delete(key);
     }
+}
+
+/**
+ * Whether an array or map holds a sensitive value itself.
+ *
+ * @param {object} container
+ * @returns {boolean}
+ */
+export function hasOwnMarks(container) {
+    return (marksOf(container)?.size ?? 0) > 0;
 }
 
 /**
@@ -166,11 +175,12 @@ export function hasMarks(value) {
         return false;
     }
 
-    if (isFrozen(value)) {
-        return /** @type {{ [HAS_MARKS]?: boolean }} */ (value)[HAS_MARKS] === true;
+    const { [FROZEN]: frozen } = /** @type {{ [FROZEN]?: string }} */ (value);
+    if (frozen) {
+        return frozen === "sensitive";
     }
 
-    if ((marksOf(value)?.size ?? 0) > 0) {
+    if (hasOwnMarks(value)) {
         return true;
     }
     if (Array.isArray(value)) {
@@ -234,7 +244,7 @@ export class FloatValue {
  */
 export class BlockValue extends Map {
     /** @type {Map<string, Value> | null} */ variables;
-    /** @type {boolean} */ [FROZEN] = false;
+    /** @type {false | "plain" | "sensitive"} */ [FROZEN] = false;
     /** @type {Map<unknown, string | null> | undefined} */ [MARKS] = undefined;
 
     /**
@@ -334,7 +344,7 @@ export function typeOf(value) {
  * @returns {boolean}
  */
 export function isFrozen(container) {
-    return /** @type {{ [FROZEN]?: boolean }} */ (container)[FROZEN] === true;
+    return Boolean(/** @type {{ [FROZEN]?: string }} */ (container)[FROZEN]);
 }
 
 /**
@@ -343,10 +353,9 @@ export function isFrozen(container) {
  * @returns {T}
  */
 function markFrozen(container) {
-    if (hasMarks(container)) {
-        /** @type {{ [HAS_MARKS]?: boolean }} */ (container)[HAS_MARKS] = true;
-    }
-    /** @type {{ [FROZEN]?: boolean }} */ (container)[FROZEN] = true;
+    /** @type {{ [FROZEN]?: string }} */ (container)[FROZEN] = hasMarks(container)
+        ? "sensitive"
+        : "plain";
     return container;
 }
 

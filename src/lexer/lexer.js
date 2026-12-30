@@ -140,10 +140,9 @@ export class Lexer {
      * Reads a character that is not allowed here.
      *
      * @param {number} offset
-     * @param {string} [place]
      * @returns {Token}
      */
-    #unexpected(offset, place = "") {
+    #unexpected(offset) {
         const character = this.#input.startsWith("\r\n", offset)
             ? "\r\n"
             : String.fromCodePoint(this.#input.codePointAt(offset) ?? 0);
@@ -151,7 +150,10 @@ export class Lexer {
         return this.#illegal(
             character,
             offset,
-            `Unexpected character ${quoteLiteral(character)}${place}`,
+            // Only a string that cannot span lines gets here with a line break.
+            character === "\n" || character === "\r\n"
+                ? "Expected a closing quote before the end of the line"
+                : `Unexpected character ${quoteLiteral(character)}`,
         );
     }
 
@@ -232,7 +234,7 @@ export class Lexer {
             }
         }
 
-        return this.#unexpected(offset, " in a string");
+        return this.#unexpected(offset);
     }
 
     /**
@@ -248,7 +250,7 @@ export class Lexer {
             if (at === input.length || input[at] === "\n" || input.startsWith("\r\n", at)) {
                 return this.#token("Comment", offset);
             }
-            this.#unexpected(at, " in a comment");
+            this.#unexpected(at);
         }
     }
 
@@ -387,11 +389,7 @@ export class Lexer {
 
         if (!this.#endsWord()) {
             const follower = String.fromCodePoint(this.#input.codePointAt(end) ?? 0);
-            this.#illegal(
-                follower,
-                end,
-                `Expected whitespace or a delimiter after the word but found ${quoteLiteral(follower)}`,
-            );
+            this.#illegal(follower, end, `Unexpected ${quoteLiteral(follower)} in a word`);
 
             // In recovery, skip the malformed text up to the next boundary.
             do {

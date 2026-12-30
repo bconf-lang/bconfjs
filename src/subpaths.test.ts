@@ -154,7 +154,7 @@ describe("subpath exports", () => {
         expect(document.type).toBe("doc");
         expect(result.diagnostics).toHaveLength(1);
         expect(result.diagnostics[0]?.code).toBe("syntax.unexpected");
-        expect(result.diagnostics[0]?.reason).toBe("Expected a value but found end of input");
+        expect(result.diagnostics[0]?.reason).toBe("Expected a value, found end of input");
         expect(result.diagnostics[0]?.filename).toBe("test.bconf");
     });
 

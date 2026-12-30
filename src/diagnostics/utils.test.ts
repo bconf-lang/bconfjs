@@ -44,19 +44,20 @@ describe("describeToken", () => {
         expect(describeToken(token("RightParen", ")", 0))).toBe("`)`");
     });
 
-    test("describes illegal characters safely", () => {
-        expect(describeToken(token("Illegal", "\x01", 0))).toBe("illegal character `\\u0001`");
+    test("escapes the text of a token", () => {
+        expect(describeToken(token("Illegal", "\x01", 0))).toBe("`\\u0001`");
     });
 
     test.each([
-        ["Text", "abc", "text `abc`"],
-        ["DoubleQuote", '"', "a string"],
-        ["TripleQuote", '"""', "a string"],
-        ["EscapeSequence", "\\n", "escape sequence `\\n`"],
-        ["Boolean", "true", "boolean `true`"],
-        ["Null", "null", "null"],
-        ["Integer", "1", "number `1`"],
-        ["Float", "1.5", "number `1.5`"],
+        ["Word", "abc", "word `abc`"],
+        ["DoubleQuote", '"', "`string`"],
+        ["TripleQuote", '"""', "`string`"],
+        ["SingleQuote", "'", "`string`"],
+        ["TripleSingleQuote", "'''", "`string`"],
+        ["Comment", "// c", "a comment"],
+        ["Boolean", "true", "`true`"],
+        ["Null", "null", "`null`"],
+        ["Integer", "1", "`1`"],
     ] satisfies [TokenType, string, string][])(
         "describes the %s token %j",
         (type, literal, expected) => {

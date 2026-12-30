@@ -85,7 +85,7 @@ try {
     await bconf.parse("port = ", { filename: "app.bconf" });
 } catch (error) {
     if (error instanceof BconfError) {
-        error.message; // Expected a value but found end of input at app.bconf:1:8
+        error.message; // Expected a value, found end of input at app.bconf:1:8
         error.code; // syntax.unexpected
         error.filename; // app.bconf
         error.loc; // { offset: 7, row: 1, col: 8 }

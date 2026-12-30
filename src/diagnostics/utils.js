@@ -19,18 +19,12 @@ export function quoteLiteral(value) {
     return `\`${escaped}\``;
 }
 
-/** @type {Partial<Record<Token["type"], string>>} What comes before the text of a token */
+/** @type {Partial<Record<Token["type"], string>>} What comes before a bare name */
 const TOKEN_LABELS = {
-    Illegal: "illegal character ",
-    Text: "text ",
-    EscapeSequence: "escape sequence ",
     Identifier: "identifier ",
     Word: "word ",
     Variable: "variable ",
     Directive: "directive ",
-    Boolean: "boolean ",
-    Integer: "number ",
-    Float: "number ",
 };
 
 /**
@@ -47,13 +41,11 @@ export function describeToken({ type, literal }) {
             return "a newline";
         case "Comment":
             return "a comment";
-        case "Null":
-            return "null";
         case "DoubleQuote":
         case "TripleQuote":
         case "SingleQuote":
         case "TripleSingleQuote":
-            return "a string";
+            return "`string`";
         default:
             return `${TOKEN_LABELS[type] ?? ""}${quoteLiteral(literal)}`;
     }

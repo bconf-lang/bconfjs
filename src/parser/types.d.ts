@@ -50,8 +50,6 @@ export type ParseResult = {
 
 /** Something with an opening and a closing token. */
 export type Container = {
-    /** Used in error messages. */
-    name: string;
     /** The token that ends it. */
     close: TokenType;
     /** The closing token in error messages. */

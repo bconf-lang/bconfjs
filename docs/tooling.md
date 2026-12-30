@@ -20,7 +20,7 @@ instead:
 import { Parser } from "bconfjs/tooling";
 
 const { document, diagnostics } = new Parser("a = ]\nb = 1", { recover: true }).parse();
-diagnostics[0].reason; // Expected a value but found `]`
+diagnostics[0].reason; // Expected a value, found `]`
 ```
 
 What could not be parsed becomes a `badStatement` or `badExpression` node in the document.

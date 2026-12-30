@@ -3,11 +3,26 @@ import type { BlockValue } from "../eval/values.js";
 
 /** What is wrong with a value. */
 export type Mismatch = {
+    /**
+     * What is wrong, for tools to compare instead of the texts:
+     *
+     * - `"missing"`: a required key is not there.
+     * - `"unknown"`: a key that a strict block type does not describe, or an entry that is not part
+     *   of its type.
+     * - `"duplicate"`: an item that is in a `unique` array already, a name twice in `optional`, or a
+     *   pattern with a key that another one has.
+     * - `"value"`: everything else.
+     */
+    kind: "value" | "missing" | "unknown" | "duplicate";
     /** The keys and indexes that lead to it from the value that was checked. */
     path: (string | number)[];
-    /** What the type allows, such as `an integer`. */
+    /**
+     * What the type allows, such as `` `int` ``. It is `nothing` for an unknown key and for a
+     * duplicate. For a missing key it is its type, or empty where no type is known, which is only
+     * so in the data of a type.
+     */
     expected: string;
-    /** What is there instead, such as `int (80)`. */
+    /** What is there instead, such as `` `80` ``. It is `nothing` for a missing key. */
     found: string;
 };
 

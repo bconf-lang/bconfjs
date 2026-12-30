@@ -48,12 +48,14 @@ describe("findMismatches", () => {
         );
     });
 
-    test("returns the path, what was expected and what was found", async () => {
+    test("returns the kind, the path, what was expected and what was found", async () => {
         expect(
             await mismatchesOf(
                 '$T = @type { a = @type array :: { b = @type int } }\n$v = { a = [{ b = 1 }, { b = "1" }] }',
             ),
-        ).toStrictEqual([{ path: ["a", 1, "b"], expected: "an integer", found: "string `1`" }]);
+        ).toStrictEqual([
+            { kind: "value", path: ["a", 1, "b"], expected: "`int`", found: '`"1"`' },
+        ]);
     });
 
     test("finds every mismatch, and `@schema` reports the first one", async () => {
@@ -66,18 +68,31 @@ describe("findMismatches", () => {
         } : { strict; max = 3 }`;
         const body = `tags = ["a", 1, "a"]; x-a = 1; x-b-id = true; other = 1`;
 
-        const texts = await textsOf(`$T = @type ${type}\n$v = { ${body} }`);
+        const mismatches = await mismatchesOf(`$T = @type ${type}\n$v = { ${body} }`);
+        const texts = mismatches.map(describeMismatch);
         expect(texts).toStrictEqual([
-            "Expected a value at `host` but found nothing",
-            "Expected a value at `port` but found nothing",
-            "Expected a block with at most 3 keys but found 4 keys",
-            "Expected an array with 0 to 2 items at `tags` but found 3 items",
-            "Expected a string at `tags[1]` but found int (1)",
-            "Expected a value that is not in the array yet at `tags[2]` but found string `a`",
-            "Expected a string at `x-a` but found int (1)",
-            "Expected a string at `x-b-id` but found boolean (true)",
-            "Expected an integer at `x-b-id` but found boolean (true)",
-            "Expected nothing at `other` but found a key that the type does not describe",
+            "Missing key `host` of type `string`",
+            "Missing key `port` of type `int`",
+            "Expected at most 3 keys, found 4",
+            "Expected at most 2 items for `tags`, found 3",
+            "Expected `string` for `tags[1]`, found `1`",
+            'Duplicate item `"a"` in `tags`',
+            "Expected `string` for `x-a`, found `1`",
+            "Expected `string` for `x-b-id`, found `true`",
+            "Expected `int` for `x-b-id`, found `true`",
+            "Unknown key `other`",
+        ]);
+        expect(mismatches.map(({ kind }) => kind)).toStrictEqual([
+            "missing",
+            "missing",
+            "value",
+            "value",
+            "value",
+            "duplicate",
+            "value",
+            "value",
+            "value",
+            "unknown",
         ]);
 
         const error = await getRejection(evalSource(`@schema ${type}\n${body}`));
@@ -89,8 +104,49 @@ describe("findMismatches", () => {
             await textsOf(
                 "$T = @type { a = ({ b = @type int; c = @type int } | @type string) }\n$v = { a = {} }",
             ),
-        ).toStrictEqual([
-            "Expected a value that matches one of the types at `a` but found a block",
+        ).toStrictEqual(["Expected a value that matches one of the types for `a`, found `block`"]);
+    });
+
+    test.each([
+        ['("a" | 1.0 | null)', "true", 'Expected `"a" | 1.0 | null`, found `true`'],
+        [
+            '(@type ("a" | "b") | @type int | null)',
+            "true",
+            'Expected `"a" | "b" | int | null`, found `true`',
+        ],
+        [
+            '(@type ("a" | "b" | "c" | "d" | "e" | "f") | @type ("g" | "h" | "i" | "j" | "k"))',
+            "true",
+            'Expected `"a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | ...`, found `true`',
+        ],
+        ["int : { values = [1, 2] }", "3", "Expected `1 | 2`, found `3`"],
+        ["([@type int] | [@type string] | null)", "1", "Expected `array | null`, found `1`"],
+        ["(@type number | null)", '"a"', 'Expected `number | null`, found `"a"`'],
+        ["string : { min = 2 }", '"a"', "Expected at least 2 characters, found 1"],
+        ["array : { min = 1; max = 3 }", "[]", "Expected 1 to 3 items, found 0"],
+        ["[@type int]", "[1, 2]", "Expected 1 item, found 2"],
+        ["block : { max = 1 }", "{ a = 1; b = 2 }", "Expected at most 1 key, found 2"],
+        ["number : { min = 2 }", "1.5", "Expected a number of at least 2, found `1.5`"],
+        ["int : { max = 5 }", "6", "Expected a number of at most 5, found `6`"],
+        ["int : { min = 2; max = 2 }", "1", "Expected `2`, found `1`"],
+        ["type", "{}", "Missing key `kind`"],
+        [
+            "type",
+            '{ kind = "block"; keys = {}; optional = ["b", "a", "b"] }',
+            'Duplicate item `"b"` in `optional`',
+        ],
+    ])("describes %s with %s", async (type, value, text) => {
+        expect(await textsOf(`$T = @type ${type}\n$v = ${value}`)).toStrictEqual([text]);
+    });
+
+    test.each([
+        ["(@type any : { values = [1] } | null)", "2", "`2`"],
+        ["(@type number : { max = 1 } | null)", "2", "`2`"],
+        ["(@type type | null)", "{}", "`block`"],
+        ["(@type (@type int : { max = 1 } | @type string) | null)", "2", "`2`"],
+    ])("does not name the types of %s for %s", async (type, value, found) => {
+        expect(await textsOf(`$T = @type ${type}\n$v = ${value}`)).toStrictEqual([
+            `Expected a value that matches one of the types, found ${found}`,
         ]);
     });
 
@@ -100,16 +156,16 @@ describe("findMismatches", () => {
                 "$T = @type { value = @type int; next ?= @type self }\n$v = { value = null; next = { next = {} } }",
             ),
         ).toStrictEqual([
-            "Expected an integer at `value` but found null",
-            "Expected a value at `next.value` but found nothing",
-            "Expected a value at `next.next.value` but found nothing",
+            "Expected `int` for `value`, found `null`",
+            "Missing key `next.value` of type `int`",
+            "Missing key `next.next.value` of type `int`",
         ]);
     });
 
     test("accepts a type that is written as data", () => {
         const type = new BlockValue([["kind", "int"]]);
         expect(findMismatches("1", type).map(describeMismatch)).toStrictEqual([
-            "Expected an integer but found string `1`",
+            'Expected `int`, found `"1"`',
         ]);
     });
 
@@ -141,8 +197,8 @@ describe("findMismatches", () => {
                     { isUnknown },
                 ),
             ).toStrictEqual([
-                "Expected a value that matches one of the types at `b` but found a block",
-                "Expected an array with 0 to 1 items at `d` but found 2 items",
+                "Expected a value that matches one of the types for `b`, found `block`",
+                "Expected at most 1 item for `d`, found 2",
             ]);
         });
     });
@@ -184,7 +240,7 @@ describe("findMismatches", () => {
                 findMismatches(value, type, { isPartial: (other) => other === partial }).map(
                     describeMismatch,
                 ),
-            ).toStrictEqual(["Expected a value at `b.x` but found nothing"]);
+            ).toStrictEqual(["Missing key `b.x` of type `int`"]);
         });
     });
 });

@@ -68,12 +68,6 @@ export declare function primitiveToString(value: Value): string | undefined;
 export declare function writeValue(value: Value): string;
 
 /** @internal */
-export declare function describeValue(value: Value): string;
-
-/** @internal */
-export declare function showValue(value: Value): string;
-
-/** @internal */
 export declare function comparable(value: Value): Exclude<Value, FloatValue>;
 
 /** @internal */

@@ -388,38 +388,6 @@ export function writeValue(value) {
 }
 
 /**
- * Describes a value for an error message.
- *
- * @param {Value} value
- * @returns {string}
- */
-export function describeValue(value) {
-    const primitive = unwrapFloat(value);
-
-    if (primitive === null) {
-        return "null";
-    }
-    if (typeof primitive === "string") {
-        return "a string";
-    }
-    if (typeof primitive === "object") {
-        return Array.isArray(primitive) ? "an array" : "a block";
-    }
-
-    return `${typeOf(value)} (${String(primitive)})`;
-}
-
-/**
- * Describes a value like `describeValue`, but with the text of a string.
- *
- * @param {Value} value
- * @returns {string}
- */
-export function showValue(value) {
-    return typeof value === "string" ? `string ${quoteLiteral(value)}` : describeValue(value);
-}
-
-/**
  * Returns what `===` and `Set` can compare. A whole float becomes the integer it is equal to.
  *
  * @param {Value} value

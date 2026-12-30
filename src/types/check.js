@@ -17,48 +17,38 @@ import {
     comparable,
     constrainedEqual,
     primitiveToString,
-    showValue,
     typeOf,
     unwrapFloat,
+    writeValue,
 } from "../eval/values.js";
 import { InvalidType, TypeValue, toType } from "./structure.js";
 
-/** How the values of each kind are named in messages. */
-const KIND_NAMES = new Map([
-    ["string", "a string"],
-    ["number", "a number"],
-    ["int", "an integer"],
-    ["float", "a float"],
-    ["boolean", "a boolean"],
-    ["array", "an array"],
-    ["block", "a block"],
-    ["type", "a type"],
-]);
-
-/** How many of the allowed values a message names. */
+/** How many of the allowed types or values a message names. */
 const MAX_NAMES = 10;
-
-/**
- * @param {string} expected
- * @param {string} found
- * @param {(string | number)[]} path
- * @returns {Mismatch}
- */
-export function mismatch(expected, found, ...path) {
-    return { path, expected, found };
-}
 
 /**
  * @param {Mismatch} mismatch
  * @returns {string}
  */
-export function describeMismatch({ path, expected, found }) {
-    const text = path
+export function describeMismatch({ kind, path, expected, found }) {
+    // A duplicate is in an array, so the index of the item is left out.
+    const text = (kind === "duplicate" ? path.slice(0, -1) : path)
         .map((part, index) =>
             typeof part === "number" ? `[${part}]` : index === 0 ? part : `.${part}`,
         )
         .join("");
-    return `Expected ${expected}${text && ` at ${quoteLiteral(text)}`} but found ${found}`;
+    const place = text && quoteLiteral(text);
+
+    switch (kind) {
+        case "missing":
+            return `Missing key ${place}${expected && ` of type ${expected}`}`;
+        case "unknown":
+            return `Unknown key ${place}`;
+        case "duplicate":
+            return `Duplicate item ${found}${place && ` in ${place}`}`;
+        default:
+            return `Expected ${expected}${place && ` for ${place}`}, found ${found}`;
+    }
 }
 
 /**
@@ -92,14 +82,25 @@ export function findMismatches(value, type, opts = {}) {
 
 /**
  * @param {Check} check
+ * @param {Mismatch["kind"]} kind
  * @param {string} expected
  * @param {string} found
  * @param {(string | number)[]} path
  * @returns {boolean} Whether to stop
  */
-function fail(check, expected, found, ...path) {
-    check.found.push(mismatch(expected, found, ...path));
+function fail(check, kind, expected, found, ...path) {
+    check.found.push({ kind, path, expected, found });
     return check.isFirstOnly;
+}
+
+/**
+ * @param {Value} value
+ * @param {TypeValue} type A type that the value is not of
+ * @param {Check} check
+ * @returns {boolean}
+ */
+function failType(value, type, check) {
+    return check.isBranch || fail(check, "value", writeAllowed(type), writeValue(value));
 }
 
 /**
@@ -120,10 +121,7 @@ function checkValue(value, type, self, check) {
     const { kind } = type;
     switch (kind) {
         case "literal":
-            return (
-                !constrainedEqual(value, type.literal) &&
-                fail(check, quoteLiteral(primitiveToString(type.literal)), showValue(value))
-            );
+            return !constrainedEqual(value, type.literal) && failType(value, type, check);
         case "union":
             return checkUnion(value, type, self, check);
         case "self":
@@ -132,18 +130,18 @@ function checkValue(value, type, self, check) {
         case "array":
             return Array.isArray(value)
                 ? checkArray(value, type, self, check)
-                : failKind(value, kind, check);
+                : failType(value, type, check);
         case "block":
             return value instanceof BlockValue
                 ? checkBlock(value, type, check)
-                : failKind(value, kind, check);
+                : failType(value, type, check);
         case "type":
             return value instanceof BlockValue
                 ? checkTypeData(value, check)
-                : failKind(value, kind, check);
+                : failType(value, type, check);
         case "word":
         case "void":
-            return fail(check, "nothing", showValue(value));
+            return failType(value, type, check);
         default:
             return checkSimple(value, type, check);
     }
@@ -167,16 +165,6 @@ function checkInside(key, value, type, self, check) {
         found[index]?.path.unshift(key);
     }
     return isDone;
-}
-
-/**
- * @param {Value} value
- * @param {string} kind
- * @param {Check} check
- * @returns {boolean}
- */
-function failKind(value, kind, check) {
-    return fail(check, KIND_NAMES.get(kind) ?? kind, showValue(value));
 }
 
 /**
@@ -225,24 +213,35 @@ export function isWithinLimits(value, type) {
 function checkSimple(value, type, check) {
     const { kind, allowed } = type;
     if (!isOfKind(value, kind)) {
-        return failKind(value, kind, check);
+        return failType(value, type, check);
     }
 
     if (allowed !== null && !allowed.has(comparable(value))) {
-        return fail(check, showValues(allowed), showValue(value));
+        // The values are read from the type, because the set has whole floats as integers.
+        const expected = /** @type {Value[]} */ (type.get("values"));
+        return check.isBranch || fail(check, "value", writeAllowed(expected), writeValue(value));
     }
 
     if (isWithinLimits(value, type)) {
         return false;
     }
     const { min, max } = type;
-    return typeof value === "string"
-        ? fail(
-              check,
-              `a string with ${describeRange(min, max)} characters`,
-              `${codePointLength(value)} characters`,
-          )
-        : fail(check, `a number of ${describeRange(min, max)}`, showValue(value));
+    if (typeof value === "string") {
+        const expected = describeCount(min, max, "character");
+        return fail(check, "value", expected, `${codePointLength(value)}`);
+    }
+
+    const low = min === null ? null : primitiveToString(min);
+    const high = max === null ? null : primitiveToString(max);
+    let expected = `a number from ${low} to ${high}`;
+    if (low === null) {
+        expected = `a number of at most ${high}`;
+    } else if (high === null) {
+        expected = `a number of at least ${low}`;
+    } else if (low === high) {
+        expected = writeValue(min);
+    }
+    return fail(check, "value", expected, writeValue(value));
 }
 
 /**
@@ -259,36 +258,87 @@ function checkUnion(value, type, self, check) {
 
     const { alternatives } = type;
     if (alternatives.length > 0) {
-        const attempt = { ...check, found: [], isFirstOnly: true };
+        const attempt = { ...check, found: [], isFirstOnly: true, isBranch: true };
         if (alternatives.some((branch) => !checkValue(value, branch, self, attempt))) {
             return false;
         }
     }
 
-    const expected =
-        alternatives.length === 0
-            ? showValues(type.allowed)
-            : "a value that matches one of the types";
-    return fail(check, expected, showValue(value));
+    if (check.isBranch) {
+        return true;
+    }
+
+    // Naming the types would not help if the value is of the kind of one of them.
+    const expected = hasKindOf(type, value)
+        ? "a value that matches one of the types"
+        : writeAllowed(type);
+    return fail(check, "value", expected, writeValue(value));
 }
 
 /**
- * Names the first values of a list. A type can be checked against many values that it does not
- * match, so this cannot take long.
+ * Whether a union has a branch, other than a literal, that takes values of the kind of this one.
  *
- * @param {Set<Value> | null} values
+ * @param {TypeValue} type A union
+ * @param {Value} value
+ * @returns {boolean}
+ */
+function hasKindOf(type, value) {
+    return type.alternatives.some((branch) => {
+        switch (branch.kind) {
+            case "union":
+                return hasKindOf(branch, value);
+            case "type":
+            case "self":
+                return value instanceof BlockValue;
+            default:
+                return isOfKind(value, branch.kind);
+        }
+    });
+}
+
+/**
+ * @param {TypeValue | Value[]} allowed
+ * @yields {string} The name of each type or value, as bconf writes it
+ * @returns {Generator<string>}
+ */
+function* namesOf(allowed) {
+    if (!(allowed instanceof TypeValue)) {
+        for (const value of allowed) {
+            yield writeValue(value);
+        }
+    } else if (allowed.kind === "union") {
+        for (const branch of allowed.branches) {
+            yield* namesOf(branch);
+        }
+    } else {
+        yield allowed.kind === "literal" ? writeValue(allowed.literal) : quoteLiteral(allowed.kind);
+    }
+}
+
+/**
+ * Writes a type, or the values that are allowed, such as `"a" | int`. Only the first names are
+ * written. A type can be checked against many values that it does not match, so this cannot take
+ * long, however long the list is.
+ *
+ * @param {TypeValue | Value[]} allowed
  * @returns {string}
  */
-function showValues(values) {
-    const names = [];
-    for (const value of values ?? []) {
-        if (names.length === MAX_NAMES) {
-            names.push("...");
+export function writeAllowed(allowed) {
+    /** @type {Set<string>} */
+    const names = new Set();
+    let count = 0;
+    for (const name of namesOf(allowed)) {
+        if (count === MAX_NAMES) {
+            names.add("`...`");
             break;
         }
-        names.push(quoteLiteral(primitiveToString(value)));
+        names.add(name);
+        count += 1;
     }
-    return names.length === 1 ? names.join("") : `one of ${names.join(", ")}`;
+    if (count === 0) {
+        return "nothing";
+    }
+    return `\`${Array.from(names, (name) => name.slice(1, -1)).join(" | ")}\``;
 }
 
 /**
@@ -308,8 +358,8 @@ function checkTypeData(value, check) {
         if (!(error instanceof InvalidType)) {
             throw error;
         }
-        const { path, expected, found } = error.mismatch;
-        return fail(check, expected, found, ...path);
+        check.found.push(error.mismatch);
+        return check.isFirstOnly;
     }
 }
 
@@ -350,7 +400,7 @@ function checkArray(array, type, self, check) {
     const { length } = array;
     if (
         ((isWhole && length < unwrapFloat(min)) || (max !== null && length > unwrapFloat(max))) &&
-        fail(check, `an array with ${describeRange(min, max)} items`, `${length} items`)
+        fail(check, "value", describeCount(min, max, "item"), `${length}`)
     ) {
         return true;
     }
@@ -372,10 +422,7 @@ function checkArray(array, type, self, check) {
             if ((key !== null && typeof key === "object") || isUnknown?.(item)) {
                 continue;
             }
-            if (
-                seen.has(key) &&
-                fail(check, "a value that is not in the array yet", showValue(item), index)
-            ) {
+            if (seen.has(key) && fail(check, "duplicate", "nothing", writeValue(item), index)) {
                 return true;
             }
             seen.add(key);
@@ -395,7 +442,12 @@ function checkBlock(block, type, check) {
     const isWhole = !check.opts.isPartial?.(block);
     if (isWhole) {
         for (const name of type.required) {
-            if (!block.has(name) && fail(check, "a value", "nothing", name)) {
+            // Every required key is listed, so it has a type.
+            const required = block.has(name) ? undefined : listed.get(name);
+            if (
+                required &&
+                (check.isBranch || fail(check, "missing", writeAllowed(required), "nothing", name))
+            ) {
                 return true;
             }
         }
@@ -405,7 +457,7 @@ function checkBlock(block, type, check) {
     if (
         ((isWhole && min !== null && size < unwrapFloat(min)) ||
             (max !== null && size > unwrapFloat(max))) &&
-        fail(check, `a block with ${describeRange(min, max)} keys`, `${size} keys`)
+        fail(check, "value", describeCount(min, max, "key"), `${size}`)
     ) {
         return true;
     }
@@ -430,7 +482,7 @@ function checkBlock(block, type, check) {
         if (
             isStrict &&
             keyTypes.length === 0 &&
-            fail(check, "nothing", "a key that the type does not describe", name)
+            fail(check, "unknown", "nothing", writeValue(value), name)
         ) {
             return true;
         }
@@ -534,18 +586,23 @@ function matchesText(text, type) {
 }
 
 /**
+ * Writes the limits of a length, such as `1 to 3 items`.
+ *
  * @param {NumberValue | null} min
  * @param {NumberValue | null} max
+ * @param {string} noun What is counted
  * @returns {string}
  */
-function describeRange(min, max) {
-    const low = min === null ? "" : primitiveToString(min);
-    const high = max === null ? "" : primitiveToString(max);
-    if (min === null) {
-        return `at most ${high}`;
-    }
+function describeCount(min, max, noun) {
+    const low = min === null ? "0" : primitiveToString(min);
     if (max === null) {
-        return `at least ${low}`;
+        return `at least ${low} ${noun}${low === "1" ? "" : "s"}`;
     }
-    return low === high ? `exactly ${low}` : `${low} to ${high}`;
+
+    const high = primitiveToString(max);
+    const count = `${high} ${noun}${high === "1" ? "" : "s"}`;
+    if (low === high) {
+        return count;
+    }
+    return low === "0" ? `at most ${count}` : `${low} to ${count}`;
 }

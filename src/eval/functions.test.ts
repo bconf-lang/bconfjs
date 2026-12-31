@@ -1,5 +1,14 @@
 import { describe, expect, test, vi } from "vitest";
-import { BconfError, BlockValue, FloatValue, toPlain, typeOf } from "../index.js";
+import {
+    BconfError,
+    BlockValue,
+    FloatValue,
+    isSensitive,
+    readItem,
+    toPlain,
+    typeOf,
+    writeValue,
+} from "../index.js";
 import { Parser } from "../tooling.js";
 import {
     createEvaluator,
@@ -30,6 +39,7 @@ import {
 } from "../../test/nodes.ts";
 import type { SourceLocation } from "../diagnostics/types.d.ts";
 import type {
+    DirectiveFn,
     DirectiveResult,
     EvaluatorOpts,
     FunctionContext,
@@ -1025,6 +1035,141 @@ describe("Custom function context", () => {
         expect(state).toStrictEqual({ marker: "shared" });
     });
 
+    describe("sensitive values", () => {
+        const env = { KEY: "sk-live-12345", PIN: "4815162342" };
+        const loadFile = makeLoader({
+            "db.bconf": '@export { $key = env("KEY") }\npass = env("KEY")\nname = "db"',
+        });
+        const modifiers: Record<string, ModifierFn> = {
+            get: ([source, name]) => (source as BlockValue).get(name as string) ?? null,
+            id: ([value = null]) => value,
+            hidden: ([source]) => (source as BlockValue).variables?.get("$k") ?? null,
+            wrap: ([value = null]) => ({ value }),
+            vault: (_args, ctx) => ({ user: "admin", pass: ctx.sensitive("sk-live-12345") }),
+            count: ([key], ctx) => ctx.sensitive((key as string).length, false),
+        };
+        const directives: Record<string, DirectiveFn> = {
+            get: async ([node], ctx) => {
+                const resolved = (await ctx.resolve(node as Expression)) as BlockValue;
+                return resolved.get("k");
+            },
+            exported: async ([node], ctx) => {
+                const path = (await ctx.resolve(node as Expression)) as string;
+                return (await ctx.load(path)).exports.get("$key");
+            },
+        };
+
+        const HIDDEN = '"sk-**********"';
+
+        test.each([
+            ["the result of env()", 'not(env("KEY"))', HIDDEN],
+            ["a number", 'not(int(env("PIN")))', "48********"],
+            [
+                "only its part of a string",
+                'not("Bearer ${env("KEY")}!")',
+                '"Bearer sk-**********!"',
+            ],
+            ["a changed value", 'not(upper(env("KEY")))', '"SK-**********"'],
+            ["a value in a copied block", "not($copy.b.k)", HIDDEN],
+            ["a value in a copied array", "not($items[-1])", HIDDEN],
+            ["a value a modifier reads", 'not(get($block, "k"))', HIDDEN],
+            ["a value a directive reads", 'not(@get { k = env("KEY") })', HIDDEN],
+            ["a variable a modifier reads", 'not(hidden({ $k = env("KEY") }))', HIDDEN],
+            ["an export a directive reads", 'not(@exported "db.bconf")', HIDDEN],
+            ["a value in a new block", "not($wrapped.value)", HIDDEN],
+            ["a value from ref()", 'not(ref("top"))', HIDDEN],
+            ["a value from an import", "not($file.pass)", HIDDEN],
+            ["an exported variable", "not($file.$key)", HIDDEN],
+            ["a marked value", "not($vault.pass)", HIDDEN],
+            ["but not what is next to it", "not($vault.user)", '"admin"'],
+            ["but not what is next to it in an import", "not($file.name)", '"db"'],
+            ["but not what is next to it in a passed block", "not($same.open)", '"open"'],
+            ["but not an equal value", "not(4815162342)", "4815162342"],
+            ["but not a value that replaced it", "not($replaced.k)", '"open"'],
+            ["but not what a function says is not", 'not(count(env("KEY")))', "13"],
+        ])("hides %s", async (_name, expression, found) => {
+            const source = `
+                top = env("KEY")
+                $block = { k = env("KEY"); open = "open" }
+                $copy = { b = $block }
+                $copy.b.other = 1
+                $items = [1, ...[env("KEY")]]
+                $wrapped = wrap(env("KEY"))
+                $same = id($block)
+                $vault = vault()
+                $file = @import "db.bconf"
+                $replaced = $block
+                $replaced.k = "open"
+                result = ${expression}
+            `;
+            const options = { env, loadFile, modifiers, directives };
+            const error = await getRejection(evalSource(source, options));
+            expect(error.reason).toBe(`Expected \`boolean\`, found \`${found}\``);
+        });
+
+        test.each([
+            ['...@import "https://host/${env("KEY")}"', "Cannot load `https://host/sk-**********`"],
+            ['a = ref("x.${env("KEY")}")', "Undefined key `x.sk-**********`"],
+            ['$b = {}\na = $b."${env("KEY")}"', "Undefined key `sk-**********`"],
+            [
+                '@schema { a = @type array :: int }\na = [1, env("KEY")]',
+                'Expected `int` for `a[1]`, found `"sk-**********"`',
+            ],
+            ['a = env(env("KEY"))', "Environment variable `sk-**********` is not set"],
+            ['a = @exported env("KEY")', "Cannot load `sk-**********`"],
+            // A type keeps the marks of the values it is made from.
+            ['@schema { a = env("KEY") }\na = 1', 'Expected `"sk-**********"` for `a`, found `1`'],
+            [
+                '$names = [env("KEY"), "x"]\n@schema { a = @type string : { values = $names } }\na = ""',
+                'Expected `"sk-**********" | "x"` for `a`, found `""`',
+            ],
+            [
+                '$t = @type int : { min = int(env("PIN")) }\n@schema { a = $t }\na = 1',
+                "Expected a number of at least 48******** for `a`, found `1`",
+            ],
+            [
+                'a = @type array : { min = 9; max = env("KEY") }',
+                'Expected `int : { min = 0 } | null` for `max`, found `"sk-**********"`',
+            ],
+            [
+                '$t = { kind = "int"; default = env("KEY") }\n@schema { a = $t }',
+                'Expected `int` for `default`, found `"sk-**********"`',
+            ],
+            [
+                '@schema { a = @type type }\na = { kind = env("KEY") }',
+                'Expected a kind of type for `a.kind`, found `"sk-**********"`',
+            ],
+            [
+                '@schema { a = @type block :: (@type int) }\n$b = { "${env("KEY")}" = "x" }\na = { ...$b }',
+                'Expected `int` for `a.sk-**********`, found `"x"`',
+            ],
+            ['@schema { "${env("KEY")}" = 1 }', "Missing key `sk-**********` of type `1`"],
+            ['a = @type int : { "${env("KEY")}" = 1 }', "Unknown detail `sk-**********` of `int`"],
+        ])("hides them in %j", async (source, reason) => {
+            const error = await getRejection(evalSource(source, { env, directives, loadFile }));
+            expect(error.reason).toBe(reason);
+        });
+
+        test("gives functions ordinary values, and tells which are sensitive", async () => {
+            const result = await evalSource('a = check(env("PIN"), { k = env("KEY"); o = 1 })', {
+                env,
+                modifiers: {
+                    check: (args) => {
+                        const options = args[1] as BlockValue;
+                        return [
+                            typeof args[0],
+                            options.get("k") === "sk-live-12345",
+                            isSensitive(readItem(args, 0)),
+                            writeValue(readItem(options, "k")),
+                            isSensitive(readItem(options, "o")),
+                        ];
+                    },
+                },
+            });
+            expect(result).toStrictEqual({ a: ["string", true, true, '`"sk-**********"`', false] });
+        });
+    });
+
     const contextMembers = new Set([
         "after",
         "env",
@@ -1036,7 +1181,9 @@ describe("Custom function context", () => {
         "lookup",
         "node",
         "resolve",
+        "resolveItem",
         "scoped",
+        "sensitive",
         "state",
         "warn",
     ]);

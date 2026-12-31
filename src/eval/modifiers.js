@@ -27,6 +27,8 @@ import {
     constrainedEqual,
     freeze,
     primitiveToString,
+    readItem,
+    shownText,
     unwrapFloat,
     writeValue,
 } from "./values.js";
@@ -84,7 +86,7 @@ function modifier(types, run, { min = types.length, max = types.length } = {}) {
             const type = /** @type {ArgumentType} */ (types[index] ?? types.at(-1));
             if (!hasType(value, type)) {
                 const expected = type === "list" ? "`string | array`" : `\`${type}\``;
-                wrongType(ctx, index, expected, writeValue(value));
+                wrongType(ctx, index, expected, writeValue(readItem(args, index)));
             }
         }
         return run(/** @type {Arguments<T>} */ (args), ctx);
@@ -114,12 +116,12 @@ function variadic(type, run) {
  */
 // @__NO_SIDE_EFFECTS__
 function conversion(target, convert) {
-    return modifier(["any"], ([value], ctx) => {
+    return modifier(["any"], (args, ctx) => {
         return (
-            convert(value) ??
+            convert(args[0]) ??
             invalidArgument(
                 ctx,
-                `Cannot convert ${writeValue(value)} to \`${target}\``,
+                `Cannot convert ${writeValue(readItem(args, 0))} to \`${target}\``,
                 argumentAt(ctx, 0),
             )
         );
@@ -197,10 +199,12 @@ function sortedEntries(block) {
     return entries;
 }
 
-export const ref = modifier(["string"], async ([path], ctx) => {
-    const value = await ctx.lookup(path);
+export const ref = modifier(["string"], async (args, ctx) => {
+    const value = await ctx.lookup(args[0]);
     return value === undefined
-        ? ctx.fail(`Undefined key ${quoteLiteral(path)}`, { code: "eval.undefined-key" })
+        ? ctx.fail(`Undefined key ${quoteLiteral(shownText(readItem(args, 0)))}`, {
+              code: "eval.undefined-key",
+          })
         : value;
 });
 
@@ -211,12 +215,19 @@ export const defined = modifier(
 
 export const env = modifier(
     ["string", "string"],
-    (/** @type {[string, string?]} */ [name, fallback], ctx) =>
-        (Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined) ??
-        fallback ??
-        ctx.fail(`Environment variable ${quoteLiteral(name)} is not set`, {
-            code: "eval.missing-env",
-        }),
+    (/** @type {string[]} */ args, ctx) => {
+        const [name = "", fallback] = args;
+        const value = Object.hasOwn(ctx.env, name) ? ctx.env[name] : undefined;
+        if (value !== undefined) {
+            return ctx.sensitive(value);
+        }
+
+        const shown = quoteLiteral(shownText(readItem(args, 0)));
+        return (
+            fallback ??
+            ctx.fail(`Environment variable ${shown} is not set`, { code: "eval.missing-env" })
+        );
+    },
     { min: 1 },
 );
 
@@ -254,14 +265,15 @@ export const coalesce = variadic(
         args.find((value) => value !== null) ?? invalidArgument(ctx, "Every argument is `null`"),
 );
 
-export const contains = modifier(["list", "any"], ([source, item], ctx) => {
+export const contains = modifier(["list", "any"], (args, ctx) => {
+    const [source, item] = args;
     if (typeof source !== "string") {
         return source.some((candidate) => constrainedEqual(candidate, item));
     }
 
     return typeof item === "string"
         ? source.includes(item)
-        : wrongType(ctx, 1, "`string`", writeValue(item));
+        : wrongType(ctx, 1, "`string`", writeValue(readItem(args, 1)));
 });
 
 export const len = modifier(["list"], ([value]) =>
@@ -280,11 +292,12 @@ export const entries = modifier(["block"], ([block]) =>
 
 export const trim = modifier(
     ["string", "string"],
-    (/** @type {[string, string?]} */ [source, side = "both"], ctx) => {
+    (/** @type {string[]} */ args, ctx) => {
+        const [source = "", side = "both"] = args;
         if (side !== "start" && side !== "end" && side !== "both") {
             return invalidArgument(
                 ctx,
-                `Expected \`"start" | "end" | "both"\`, found ${writeValue(side)}`,
+                `Expected \`"start" | "end" | "both"\`, found ${writeValue(readItem(args, 1))}`,
                 argumentAt(ctx, 1),
             );
         }
@@ -308,11 +321,12 @@ export const max = variadic("number", (args) =>
     args.reduce((best, item) => (isLess(best, item) ? item : best)),
 );
 
-export const clamp = modifier(["number", "number", "number"], ([value, low, high], ctx) => {
+export const clamp = modifier(["number", "number", "number"], (args, ctx) => {
+    const [value, low, high] = args;
     if (isLess(high, low)) {
         return invalidArgument(
             ctx,
-            `Expected a minimum of at most ${writeValue(high)}, found ${writeValue(low)}`,
+            `Expected a minimum of at most ${writeValue(readItem(args, 2))}, found ${writeValue(readItem(args, 1))}`,
             argumentAt(ctx, 1),
         );
     }

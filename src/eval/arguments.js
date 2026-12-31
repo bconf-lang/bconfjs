@@ -11,7 +11,7 @@
 // Checks and errors for the arguments of built-in functions.
 
 import { quoteLiteral } from "../diagnostics/utils.js";
-import { FloatValue, writeValue } from "./values.js";
+import { FloatValue, writeLiteral } from "./values.js";
 
 /**
  * Where argument `index` is written. The place is not known if a spread comes before it or is it.
@@ -82,12 +82,12 @@ export function describeNode(node) {
                 ? `word ${quoteLiteral(node.text)}`
                 : describeNode(node.value);
         case "null":
-            return writeValue(null);
+            return writeLiteral(null);
         case "int":
         case "boolean":
-            return writeValue(node.value);
+            return writeLiteral(node.value);
         case "float":
-            return writeValue(new FloatValue(node.value));
+            return writeLiteral(new FloatValue(node.value));
         case "string": {
             let text = "";
             for (const chunk of node.chunks) {
@@ -99,7 +99,7 @@ export function describeNode(node) {
                     return "`string`";
                 }
             }
-            return writeValue(text);
+            return writeLiteral(text);
         }
         case "array":
         case "block":

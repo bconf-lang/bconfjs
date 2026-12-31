@@ -23,3 +23,4 @@ export type {
     Value,
     ValueInput,
 } from "./eval/types.d.ts";
+export type { Item, MarkedValue } from "./eval/values.js";
